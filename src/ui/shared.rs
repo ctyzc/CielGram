@@ -370,11 +370,11 @@ impl Cielgram {
                     .gap_3()
                     .cursor_pointer()
                     .hover(|s| s.bg(c(theme::DIALOG_OVER)))
-                    .on_click(move |_, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(u) = &first {
-                            crate::desktop::open_url(cx, u);
+                            this.open_link(u, window, cx);
                         }
-                    })
+                    }))
                     .child(square)
                     .child(
                         div()

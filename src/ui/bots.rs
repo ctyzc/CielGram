@@ -198,6 +198,18 @@ impl Cielgram {
         cx.notify();
     }
 
+    /// Ссылка из переписки: своё открывается здесь же, прочее — в браузере.
+    pub(super) fn open_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::mtproxy::is_link(url) {
+            return crate::desktop::open_url(cx, url);
+        }
+        // Остальное (`file:`, `javascript:`) не открываем.
+        let Some(url) = crate::find::web(url).or_else(|| crate::find::page(url)) else { return };
+        if !self.open_bot_link(&url, window, cx) {
+            crate::desktop::open_url(cx, &url);
+        }
+    }
+
     /// Ссылка `t.me/<бот>` открывается здесь же. `false` — это что-то другое.
     pub(super) fn open_bot_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some((username, source)) = miniapp::app_link(url) {

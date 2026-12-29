@@ -45,6 +45,64 @@ pub fn public_link(url: &str) -> Option<(String, Option<i32>)> {
     parts.next().is_none().then(|| (name.to_string(), msg))
 }
 
+/// Чат и сообщение из ссылки закрытого чата: `t.me/c/<номер>/<сообщение>` или `t.me/c/<номер>/<тема>/<сообщение>`.
+pub fn private_link(url: &str) -> Option<(i64, i32)> {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
+    let rest = rest.strip_prefix("t.me/c/").or_else(|| rest.strip_prefix("telegram.me/c/"))?;
+    let rest = rest.split('?').next()?.trim_end_matches('/');
+    let numbers = rest.split('/').map(|n| n.parse::<i64>().ok().filter(|n| *n > 0)).collect::<Option<Vec<_>>>()?;
+    let (channel, msg) = match numbers[..] {
+        [channel, msg] | [channel, _, msg] => (channel, msg),
+        _ => return None,
+    };
+    Some((-1_000_000_000_000i64.checked_add(channel)?, i32::try_from(msg).ok()?))
+}
+
+/// Адрес страницы: Telegram присылает и ссылки без `https://` («example.com/a»). `None` — это не страница.
+pub fn page(url: &str) -> Option<String> {
+    if crate::bots::web_link(url) {
+        return Some(url.to_string());
+    }
+    let host = url.split(['/', '?', '#']).next()?;
+    let (name, port) = host.split_once(':').unwrap_or((host, "0"));
+    let good = name.contains('.')
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '.')
+        && port.parse::<u16>().is_ok();
+    good.then(|| format!("https://{url}"))
+}
+
+/// Внутренняя ссылка `tg://…` в виде обычной `https://t.me/…`. `None` — такие мы не открываем.
+pub fn web(url: &str) -> Option<String> {
+    let (what, query) = url.strip_prefix("tg://")?.split_once('?')?;
+    let word = |s: &&str| !s.is_empty() && s.len() <= 512 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    let get = |key: &str| query.split('&').filter_map(|p| p.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| v).filter(word);
+    Some(match what.trim_end_matches('/') {
+        "resolve" => {
+            let name = get("domain")?;
+            let base = format!("https://t.me/{name}");
+            public_link(&base)?;
+            if let Some(app) = get("appname") {
+                let start = get("startapp").map(|s| format!("?startapp={s}")).unwrap_or_default();
+                format!("{base}/{app}{start}")
+            } else if let Some(post) = get("post") {
+                format!("{base}/{post}")
+            } else if let Some(start) = get("start") {
+                format!("{base}?start={start}")
+            } else if let Some(start) = get("startapp") {
+                format!("{base}?startapp={start}")
+            } else {
+                base
+            }
+        }
+        "join" => format!("https://t.me/+{}", get("invite")?),
+        "addstickers" => format!("https://t.me/addstickers/{}", get("set")?),
+        "addemoji" => format!("https://t.me/addemoji/{}", get("set")?),
+        _ => return None,
+    })
+}
+
 /// Ссылка, по которой сначала спрашивают согласия.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Invite {
@@ -80,7 +138,7 @@ pub struct Preview {
 
 #[cfg(test)]
 mod tests {
-    use super::{Invite, invite_link, public_link, query};
+    use super::{Invite, invite_link, page, private_link, public_link, query};
 
     #[test]
     fn invites() {
@@ -101,6 +159,37 @@ mod tests {
             "https://t.me/c/123/4", "https://t.me/durov/abc", "https://t.me/bot_name?start=1", "https://evil.example/t.me/durov",
         ] {
             assert_eq!(public_link(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn private_links() {
+        assert_eq!(private_link("https://t.me/c/123/4"), Some((-1_000_000_000_123, 4)));
+        assert_eq!(private_link("t.me/c/123/7/45?single"), Some((-1_000_000_000_123, 45)));
+        for other in ["https://t.me/c/123", "https://t.me/c/a/4", "https://t.me/durov/4", "https://t.me/c/1/2/3/4"] {
+            assert_eq!(private_link(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn pages() {
+        assert_eq!(page("example.com/a?b=1"), Some("https://example.com/a?b=1".into()));
+        assert_eq!(page("t.me/durov"), Some("https://t.me/durov".into()));
+        assert_eq!(page("пример.рф:8080"), Some("https://пример.рф:8080".into()));
+        assert_eq!(page("http://a.b"), Some("http://a.b".into()));
+        for other in ["javascript:alert(1.2)", "file:///c:/x.exe", "a@b.com", "mailto:a@b.com", "просто", "C:\\x.exe"] {
+            assert_eq!(page(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn inner_links_become_web_ones() {
+        let web = |s: &str| super::web(s);
+        assert_eq!(web("tg://resolve?domain=durov&post=12"), Some("https://t.me/durov/12".into()));
+        assert_eq!(web("tg://resolve?domain=ciel_bot&start=a-1"), Some("https://t.me/ciel_bot?start=a-1".into()));
+        assert_eq!(web("tg://join?invite=AbC"), Some("https://t.me/+AbC".into()));
+        for other in ["tg://resolve?domain=x", "tg://resolve?domain=a/../b", "tg://login?token=1", "https://t.me/durov"] {
+            assert_eq!(web(other), None, "{other}");
         }
     }
 

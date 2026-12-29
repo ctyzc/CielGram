@@ -3550,7 +3550,7 @@ impl Cielgram {
             let id = m.id;
             let weak = this.clone();
             let (w_close, w_open) = (weak.clone(), weak.clone());
-            let card = link_card(&m, &media_state.borrow());
+            let card = link_card(&m, &media_state.borrow(), &weak);
             let card = translate::under(&translations.borrow(), &m, card);
             let text = (!m.text.is_empty()).then(|| message_text(&m, &media_state.borrow(), &weak));
             let (mut visual, mut extra) = (None, None);
@@ -4166,11 +4166,8 @@ fn rich_text(m: &Msg, open: bool, weak: &WeakEntity<Cielgram>) -> (AnyElement, O
                     })
                     .ok();
                 }
-                // Открываем только обычные веб-ссылки.
-                SpanKind::Link(u) if u.starts_with("http://") || u.starts_with("https://") || crate::mtproxy::is_link(u) => {
-                    if !weak.update(cx, |this, cx| this.open_bot_link(u, window, cx)).unwrap_or(false) {
-                        crate::desktop::open_url(cx, u);
-                    }
+                SpanKind::Link(u) => {
+                    weak.update(cx, |this, cx| this.open_link(u, window, cx)).ok();
                 }
                 SpanKind::BotCommand => {
                     let line = text.get(range.clone()).unwrap_or_default().to_string();
@@ -4235,11 +4232,11 @@ fn demo_paste() -> Option<PathBuf> {
 }
 
 /// Карточка ссылки под текстом: сайт, заголовок, описание и маленькая картинка.
-fn link_card(m: &Msg, st: &MediaState) -> Option<AnyElement> {
+fn link_card(m: &Msg, st: &MediaState, weak: &WeakEntity<Cielgram>) -> Option<AnyElement> {
     let p = m.link.as_ref()?;
     let picture = p.photo.then(|| st.previews.get(&(m.chat_id, m.id)).cloned()).flatten();
     let (accent, sub) = if m.outgoing { (c(theme::link(true)), c(theme::out_date())) } else { (c(theme::link(false)), c(theme::IN_DATE)) };
-    let url = p.url.clone();
+    let (url, weak) = (p.url.clone(), weak.clone());
     Some(
         div()
             .id(("link", m.id as usize))
@@ -4250,10 +4247,8 @@ fn link_card(m: &Msg, st: &MediaState) -> Option<AnyElement> {
             .flex()
             .gap_3()
             .cursor_pointer()
-            .on_click(move |_, _, cx| {
-                if url.starts_with("http://") || url.starts_with("https://") || crate::mtproxy::is_link(&url) {
-                    crate::desktop::open_url(cx, &url);
-                }
+            .on_click(move |_, window, cx| {
+                weak.update(cx, |this, cx| this.open_link(&url, window, cx)).ok();
             })
             .child(
                 div()

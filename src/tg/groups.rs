@@ -31,7 +31,13 @@ pub(super) fn remember(user: tl::enums::User) -> Option<(Person, bool)> {
     let tl::enums::User::User(u) = user else { return None };
     let id = PeerId::user(u.id)?;
     let auth = PeerAuth::from_hash(u.access_hash.unwrap_or(0));
-    people().insert(u.id, PeerRef { id, auth });
+    // У «урезанного» человека ключ другой: полученный раньше настоящий им не затираем.
+    let known = PeerRef { id, auth };
+    if u.min {
+        people().entry(u.id).or_insert(known);
+    } else {
+        people().insert(u.id, known);
+    }
     let name = [u.first_name.unwrap_or_default(), u.last_name.unwrap_or_default()].join(" ").trim().to_string();
     let name = if u.deleted || name.is_empty() { tr("Удалённый аккаунт", "Deleted account").to_string() } else { name };
     Some((Person { id: u.id, name }, u.is_self))

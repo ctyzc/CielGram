@@ -33,7 +33,13 @@ fn peers() -> MutexGuard<'static, HashMap<i64, PeerRef>> {
 fn user(raw: tl::enums::User) -> Option<(Person, bool)> {
     let tl::enums::User::User(u) = raw else { return None };
     let id = PeerId::user(u.id)?;
-    peers().insert(id.bot_api_dialog_id_unchecked(), PeerRef { id, auth: PeerAuth::from_hash(u.access_hash.unwrap_or(0)) });
+    // Ключ «урезанного» человека не годится для запросов: полученный раньше настоящий им не затираем.
+    let (key, known) = (id.bot_api_dialog_id_unchecked(), PeerRef { id, auth: PeerAuth::from_hash(u.access_hash.unwrap_or(0)) });
+    if u.min {
+        peers().entry(key).or_insert(known);
+    } else {
+        peers().insert(key, known);
+    }
     let name = [u.first_name.unwrap_or_default(), u.last_name.unwrap_or_default()].join(" ").trim().to_string();
     let name = if u.deleted || name.is_empty() { tr("Удалённый аккаунт", "Deleted account").to_string() } else { name };
     Some((Person { id: u.id, name }, u.is_self))
