@@ -58,6 +58,9 @@ fn scaled(w: u32, h: u32, fit: (u32, u32)) -> (u32, u32) {
     (even(w as f32 * k), even(h as f32 * k))
 }
 
+/// Конец имени файла с чёткой картинкой видео.
+pub const FRAME: &str = "_frame.jpg";
+
 struct RawFrame {
     pts: Duration,
     w: u32,
@@ -565,39 +568,6 @@ pub fn gif_frames(path: PathBuf) -> Option<mpsc::Receiver<GifFrame>> {
     Some(rx)
 }
 
-/// Играющий GIF в пузыре.
-pub fn gif(
-    id: i32,
-    (w, h): (f32, f32),
-    frame: Arc<RenderImage>,
-    click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    div()
-        .id(("media", id as usize))
-        .relative()
-        .w(px(w))
-        .h(px(h))
-        .mb_1()
-        .rounded(px(12.))
-        .overflow_hidden()
-        .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, click)
-        .child(img(ImageSource::from(frame)).w(px(w)).h(px(h)).object_fit(ObjectFit::Cover))
-        .child(
-            div()
-                .absolute()
-                .left(px(8.))
-                .bottom(px(8.))
-                .px_2()
-                .rounded_full()
-                .bg(hsla(0., 0., 0.0, 0.55))
-                .text_xs()
-                .text_color(hsla(0., 0., 1.0, 0.95))
-                .child("GIF"),
-        )
-        .into_any_element()
-}
-
 /// Первый кадр как обычная картинка (миниатюра в демо-режиме).
 pub fn poster(path: &Path, to: &Path) -> anyhow::Result<()> {
     init_thread()?;
@@ -608,6 +578,23 @@ pub fn poster(path: &Path, to: &Path) -> anyhow::Result<()> {
     let img = image::RgbaImage::from_raw(f.w, f.h, f.data).ok_or_else(|| anyhow::anyhow!(tr("кадр обрезан", "truncated frame")))?;
     img.save(to)?;
     Ok(())
+}
+
+/// Первый кадр недокачанного видео в JPEG. `None`: кадр не годится вместо миниатюры — он почти
+/// чёрный (ролик начинается с затемнения) или повёрнут не так, как видео размером `shape`.
+pub fn first_frame(stream: &Arc<Stream>, cancel: Arc<AtomicBool>, shape: (i32, i32)) -> anyhow::Result<Option<Vec<u8>>> {
+    init_thread()?;
+    let mut video = VideoStream::over(reader(&Input::Stream(stream.clone(), cancel), VIDEO)?, (960, 960), 4096)?;
+    let frame = video.next()?.ok_or_else(|| anyhow::anyhow!(tr("нет кадров", "no frames")))?;
+    let light: u64 = frame.data.chunks_exact(4).map(|p| u64::from(p[0].max(p[1]).max(p[2]))).sum();
+    let dark = light / (u64::from(frame.w) * u64::from(frame.h)).max(1) < 12;
+    if dark || (frame.w > frame.h) != (shape.0 > shape.1) {
+        return Ok(None);
+    }
+    let rgb: Vec<u8> = frame.data.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 88).encode(&rgb, frame.w, frame.h, image::ExtendedColorType::Rgb8)?;
+    Ok(Some(jpeg))
 }
 
 /// Открытое окно просмотра.
@@ -868,60 +855,6 @@ impl Viewer {
     }
 }
 
-/// Значок «играть» или «пауза», нарисованный без эмодзи.
-fn play_icon(playing: bool) -> Div {
-    if playing {
-        let bar = || div().w(px(4.)).h(px(14.)).rounded(px(1.)).bg(hsla(0., 0., 1.0, 0.95));
-        div().flex().gap(px(4.)).child(bar()).child(bar())
-    } else {
-        div().child(crate::audio::play_mark(17., hsla(0., 0., 1.0, 0.95)))
-    }
-}
-
-/// Миниатюра видео в пузыре: картинка, значок воспроизведения и длительность.
-pub fn thumb(
-    id: i32,
-    (w, h): (f32, f32),
-    picture: Option<PathBuf>,
-    note: String,
-    click: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
-) -> AnyElement {
-    let holder = div()
-        .id(("media", id as usize))
-        .relative()
-        .w(px(w))
-        .h(px(h))
-        .mb_1()
-        .rounded(px(12.))
-        .overflow_hidden()
-        .bg(hsla(0., 0., 0.5, 0.15))
-        .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, click);
-    let holder = match picture {
-        Some(p) => holder.child(img(crate::photo::file(p)).w(px(w)).h(px(h)).object_fit(ObjectFit::Cover)),
-        None => holder,
-    };
-    holder
-        .child(
-            div().absolute().inset_0().flex().items_center().justify_center().child(
-                div().size(px(48.)).flex().items_center().justify_center().rounded_full().bg(hsla(0., 0., 0.0, 0.55)).child(play_icon(false)),
-            ),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(px(8.))
-                .bottom(px(8.))
-                .px_2()
-                .rounded_full()
-                .bg(hsla(0., 0., 0.0, 0.55))
-                .text_xs()
-                .text_color(hsla(0., 0., 1.0, 0.95))
-                .child(note),
-        )
-        .into_any_element()
-}
-
 #[cfg(test)]
 mod tests {
     // Не `*`: вместе с ним пришёл бы макрос `test` из gpui.
@@ -978,6 +911,26 @@ mod tests {
         while s.frames.recv_timeout(Duration::from_secs(10)).is_ok() {}
         server.join().unwrap();
         assert!(stream.done());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_first_frame_needs_only_a_part_of_the_file() {
+        init_thread().unwrap();
+        let dir = std::env::temp_dir().join(format!("ciel-test-first-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plain = dir.join("source.mp4");
+        make_demo_of(&plain, 120).unwrap();
+        let data = std::fs::read(&plain).unwrap();
+        for (shape, fits) in [((320, 240), true), ((240, 320), false)] {
+            let stream = Stream::new(dir.join("video.mp4"), data.len() as u64, 16 * 1024).unwrap();
+            let server = crate::stream::serve_wanted(&stream, data.clone());
+            let jpeg = super::first_frame(&stream, Default::default(), shape).unwrap();
+            assert_eq!(jpeg.map(|j| image::load_from_memory(&j).unwrap().width()), fits.then_some(320));
+            assert!(stream.percent() < 60, "скачано {}%", stream.percent());
+            stream.close();
+            server.join().unwrap();
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 

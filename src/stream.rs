@@ -110,6 +110,17 @@ impl Stream {
         Some(next)
     }
 
+    /// Кусок, которого декодер ждёт прямо сейчас: для первого кадра остальной файл не нужен.
+    pub fn take_wanted(&self) -> Option<usize> {
+        let mut s = self.lock();
+        if s.closed || s.error.is_some() {
+            return None;
+        }
+        let next = s.waiting.iter().rev().copied().find(|&i| !s.have[i] && !s.flying[i])?;
+        s.flying[next] = true;
+        Some(next)
+    }
+
     /// Пришёл кусок. Последний переименовывает файл в окончательный.
     pub fn store(&self, i: usize, data: &[u8]) -> io::Result<()> {
         let mut s = self.lock();
@@ -269,10 +280,7 @@ pub(crate) fn serve_wanted(stream: &Arc<Stream>, data: Vec<u8>) -> std::thread::
     std::thread::spawn(move || {
         while !stream.done() && !stream.closed() {
             std::thread::sleep(Duration::from_millis(1));
-            if stream.lock().waiting.is_empty() {
-                continue;
-            }
-            let Some(i) = stream.take_next() else { continue };
+            let Some(i) = stream.take_wanted() else { continue };
             let from = i * stream.chunk;
             let _ = stream.store(i, &data[from..(from + stream.chunk).min(data.len())]);
         }

@@ -125,6 +125,44 @@ pub async fn stream(client: &Client, tx: &async_channel::Sender<Event>, media: &
     }
 }
 
+/// Первый кадр видео в `to`: качается только то, что просит декодер. `false`: кадр не понадобился.
+pub async fn first_frame(client: &Client, media: &Media, size: u64, shape: (i32, i32), to: &Path) -> anyhow::Result<bool> {
+    const PART: usize = 256 * 1024;
+    /// У обычного видео кадр лежит в первых кусках; ради одной картинки больше не качаем.
+    const MOST: usize = 12;
+    let head = to.with_extension("head");
+    let stream = Stream::new(head.clone(), size, PART)?;
+    let _abandoned = Abandoned(stream.clone());
+    let source = stream.clone();
+    let mut decoding = tokio::task::spawn_blocking(move || crate::video::first_frame(&source, Default::default(), shape));
+    let mut spent = 0;
+    let frame = loop {
+        while let Some(i) = stream.take_wanted() {
+            spent += 1;
+            if spent > MOST {
+                stream.fail("too much for one frame".into());
+                break;
+            }
+            match part(client, media, i, PART).await.and_then(|bytes| Ok(stream.store(i, &bytes)?)) {
+                Ok(()) => {}
+                Err(e) => stream.fail(e.to_string()),
+            }
+        }
+        tokio::select! {
+            frame = &mut decoding => break frame,
+            _ = stream.wake.notified() => {}
+        }
+    };
+    stream.close();
+    // Маленькое видео могло скачаться целиком.
+    let _ = std::fs::remove_file(&head);
+    let Some(jpeg) = frame?? else { return Ok(false) };
+    let part = to.with_extension("part");
+    crate::vault::write(&part, &jpeg)?;
+    std::fs::rename(&part, to)?;
+    Ok(true)
+}
+
 /// Качает в `path` через временный файл. `false`: отменили, на диске ничего не осталось.
 pub async fn fetch(
     client: &Client,

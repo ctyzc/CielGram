@@ -81,7 +81,7 @@ use crate::{
     sticker,
     video,
     model::{
-        Chat, ChatInfo, ChatKind, Cmd, Drafts, Event, Folder, Link, MediaKind, Msg, Phase, Span, SpanKind, fit_box, fmt_date, fmt_duration,
+        Chat, ChatInfo, ChatKind, Cmd, Drafts, Event, Folder, Link, MediaKind, Msg, Phase, Span, SpanKind, fmt_date, fmt_duration,
         fmt_size, fmt_time,
     },
     theme::{self, c},
@@ -111,6 +111,8 @@ struct MediaState {
     revealed: std::collections::HashSet<(i64, i32)>,
     /// Где в окне сейчас нарисованы фото: оттуда просмотр их открывает.
     places: Rc<RefCell<HashMap<(i64, i32), Bounds<Pixels>>>>,
+    /// Видео, для которых уже просили чёткий кадр.
+    framed: std::collections::HashSet<(i64, i32)>,
 }
 
 fn open_path(path: &std::path::Path) {
@@ -3620,7 +3622,7 @@ impl Cielgram {
                 let (state, weak) = (media_state.clone(), weak.clone());
                 let draw = move |corners| album::grid(&members, &state.borrow(), &weak, corners);
                 visual = Some(Visual { width: album::WIDTH, draw: Box::new(draw) });
-            } else if let Some(mi) = m.media.as_ref().filter(|i| i.kind == MediaKind::Photo) {
+            } else if let Some(mi) = m.media.as_ref().filter(|i| matches!(i.kind, MediaKind::Photo | MediaKind::Video) && !i.round) {
                 // С подписью или шапкой пузырь не бывает уже строки текста.
                 let framed = author.is_some() || text.is_some() || card.is_some() || quote.is_some() || m.forwarded.is_some() || !m.reactions.is_empty();
                 let size = crate::photo::frame(mi.w, mi.h, framed);
@@ -4331,17 +4333,6 @@ fn link_card(m: &Msg, st: &MediaState, weak: &WeakEntity<Cielgram>) -> Option<An
 
 /// Клик по вложению: открыть, скачать или отменить скачивание.
 /// Записывает, где на экране оказалась картинка сообщения.
-fn remembered(st: &MediaState, key: (i64, i32), (w, h): (f32, f32), child: AnyElement) -> AnyElement {
-    let places = st.places.clone();
-    div()
-        .relative()
-        .child(child)
-        .child(canvas(move |bounds, _, _| {
-            places.borrow_mut().insert(key, bounds);
-        }, |_, _, _, _| {}).absolute().top_0().left_0().w(px(w)).h(px(h)))
-        .into_any_element()
-}
-
 fn media_press(chat: i64, id: i32, w: WeakEntity<Cielgram>) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
     move |ev: &MouseDownEvent, window: &mut Window, cx: &mut App| {
         // Иначе клик заберёт фокус себе, и Esc в окне видео не сработает.
@@ -4408,8 +4399,9 @@ fn media_block(m: &Msg, st: &MediaState, weak: &WeakEntity<Cielgram>) -> Option<
     let click = media_press(chat, id, weak.clone());
     let loading = st.progress.get(&key).map(|p| tf!("загрузка {p}% · отменить", "loading {p}% · cancel"));
     Some(match mi.kind {
-        // Фото рисует пузырь сам: от него зависят ширина и скругления.
+        // Фото и видео рисует пузырь сам: от него зависят ширина и скругления.
         MediaKind::Photo => return None,
+        MediaKind::Video if !mi.round => return None,
         MediaKind::Sticker => {
             let (w, h) = sticker_size(mi.w, mi.h);
             let holder = div().id(("media", id as usize)).w(px(w)).h(px(h));
@@ -4472,7 +4464,7 @@ fn media_block(m: &Msg, st: &MediaState, weak: &WeakEntity<Cielgram>) -> Option<
                 .ok();
             }, speed)
         }
-        MediaKind::Video if mi.round => {
+        MediaKind::Video => {
             // Цвета того, на чём лежит кружок: без подписи и шапок это фон переписки.
             let bare = m.text.is_empty() && m.reply_to.is_none() && m.forwarded.is_none() && m.history.is_empty();
             let colors = match (bare, m.outgoing) {
@@ -4481,27 +4473,6 @@ fn media_block(m: &Msg, st: &MediaState, weak: &WeakEntity<Cielgram>) -> Option<
                 (false, false) => audio::Colors { ink: theme::FG, paper: theme::IN_BG },
             };
             circle::bubble(id, key, mi, st, loading, colors, click)
-        }
-        MediaKind::Video => {
-            if let Some(frame) = mi.animated.then(|| st.gifs.show(key)).flatten() {
-                return Some(remembered(st, key, fit_box(mi.w, mi.h), video::gif(id, fit_box(mi.w, mi.h), frame, click)));
-            }
-            let mut note = if mi.animated {
-                "GIF".to_string()
-            } else if mi.duration > 0 {
-                fmt_duration(mi.duration)
-            } else {
-                tr("Видео", "Video").to_string()
-            };
-            if let Some(l) = &loading {
-                note = format!("{note} · {l}");
-            } else if st.busy.contains(&key) {
-                note.push_str(tr(" · загрузка…", " · loading…"));
-            } else if !st.done.contains_key(&key) && mi.size > 0 {
-                note = format!("{note} · {}", fmt_size(mi.size));
-            }
-            let size = fit_box(mi.w, mi.h);
-            remembered(st, key, size, video::thumb(id, size, st.previews.get(&key).cloned(), note, click))
         }
         MediaKind::File => {
             let (ink, paper) = if m.outgoing { (theme::out_fg(), theme::out_bg()) } else { (theme::FG, theme::IN_BG) };
@@ -4546,7 +4517,7 @@ fn media_block(m: &Msg, st: &MediaState, weak: &WeakEntity<Cielgram>) -> Option<
     })
 }
 
-/// Фото или альбом в пузыре: занимают всю его ширину, скругления подбирает пузырь.
+/// Фото, видео или альбом в пузыре: занимают всю его ширину, скругления подбирает пузырь.
 struct Visual {
     width: f32,
     draw: Box<dyn FnOnce(Corners<Pixels>) -> AnyElement>,

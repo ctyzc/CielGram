@@ -554,7 +554,7 @@ impl Previews {
         let (chat, id) = (shown.chat, shown.id);
         if let Media::Document(d) = &media {
             if media_info(m).is_some_and(|i| i.kind == MediaKind::Video) {
-                self.want_thumb(client, tx, chat, id, d);
+                self.want_thumb(client, tx, chat, id, d, cover(m));
                 if media_info(m).is_some_and(|i| i.animated && i.size <= GIF_AUTO) && d.mime_type() == Some("video/mp4") {
                     self.want_gif(client, tx, chat, id, d);
                 }
@@ -627,8 +627,8 @@ impl Previews {
 }
 
 impl Previews {
-    /// Миниатюра видео: самая крупная из тех, что Telegram прислал вместе с файлом.
-    fn want_thumb(&self, client: &Client, tx: &Tx, chat: i64, id: i32, d: &grammers_client::media::Document) {
+    /// Миниатюра видео: обложка от автора, а без неё самая крупная из тех, что пришли с файлом.
+    fn want_thumb(&self, client: &Client, tx: &Tx, chat: i64, id: i32, d: &grammers_client::media::Document, cover: Option<grammers_client::media::Photo>) {
         use grammers_client::media::PhotoSize as S;
         let Some(size) = d
             .thumbs()
@@ -638,9 +638,10 @@ impl Previews {
         else {
             return;
         };
-        // Своё имя, чтобы не столкнуться с самим видео и его недокачанным файлом.
-        let path = self.dir.join(format!("{chat}_{id}_thumb.jpg"));
-        if path.exists() {
+        // Свои имена, чтобы не столкнуться с самим видео и его недокачанным файлом.
+        let sharp = frame_path(&self.dir, chat, id);
+        let path = if cover.is_some() { sharp.clone() } else { self.dir.join(format!("{chat}_{id}_thumb.jpg")) };
+        if let Some(path) = [&sharp, &path].into_iter().find(|p| p.exists()).cloned() {
             let tx = tx.clone();
             tokio::spawn(async move {
                 let _ = tx.send(Event::MediaReady { chat, id, path }).await;
@@ -655,7 +656,11 @@ impl Previews {
         tokio::spawn(async move {
             let Ok(_permit) = gate.acquire().await else { return };
             let part = path.with_extension("part");
-            let ready = save_sealed(&client, &size, &part).await.is_ok() && std::fs::rename(&part, &path).is_ok();
+            let saved = match &cover {
+                Some(cover) => save_sealed(&client, cover, &part).await,
+                None => save_sealed(&client, &size, &part).await,
+            };
+            let ready = saved.is_ok() && std::fs::rename(&part, &path).is_ok();
             if let Ok(mut a) = asked.lock() {
                 a.remove(&(chat, id));
             }
@@ -664,6 +669,38 @@ impl Previews {
             }
         });
     }
+}
+
+/// Чёткая картинка видео: обложка или первый кадр.
+fn frame_path(dir: &std::path::Path, chat: i64, id: i32) -> PathBuf {
+    dir.join(format!("{chat}_{id}{}", crate::video::FRAME))
+}
+
+/// Обложка, которую автор выбрал для видео.
+fn cover(m: &grammers_client::message::Message) -> Option<grammers_client::media::Photo> {
+    use grammers_client::tl::enums as e;
+    let e::Message::Message(raw) = &m.raw else { return None };
+    let Some(e::MessageMedia::Document(d)) = &raw.media else { return None };
+    d.video_cover.clone().filter(|p| matches!(p, e::Photo::Photo(_))).map(grammers_client::media::Photo::from_raw)
+}
+
+/// Миниатюра видео у Telegram не больше 320 точек и в пузыре мутная: берём первый кадр самого видео.
+async fn video_frame(client: Client, tx: Tx, refs: HashMap<i64, PeerRef>, chat: i64, id: i32) -> anyhow::Result<()> {
+    static GATE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+    let Some(previews) = previews() else { return Ok(()) };
+    let path = frame_path(&previews.dir, chat, id);
+    if !path.exists() {
+        let _permit = GATE.acquire().await?;
+        let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
+        let (peer, real) = migrated::route(&client, chat, peer, id).await?;
+        let Some(m) = client.get_messages_by_id(peer, &[real]).await?.into_iter().flatten().next() else { return Ok(()) };
+        let (Some(info), Some(media)) = (media_info(&m), m.media()) else { return Ok(()) };
+        if info.kind != MediaKind::Video || info.size == 0 || !download::first_frame(&client, &media, info.size, (info.w, info.h), &path).await? {
+            return Ok(());
+        }
+    }
+    let _ = tx.send(Event::MediaReady { chat, id, path }).await;
+    Ok(())
 }
 
 /// GIF крупнее этого сам не скачивается: только по клику.
@@ -731,7 +768,7 @@ async fn save_chunks(mut chunks: grammers_client::client::DownloadIter, part: &s
 /// когда приходит свежий ответ.
 pub fn cached_preview(chat: i64, id: i32) -> Option<PathBuf> {
     let dir = &previews()?.dir;
-    [".jpg", ".png", ".webp", ".bmp", ".tgs", ".webm", "_thumb.jpg"]
+    ["_frame.jpg", ".jpg", ".png", ".webp", ".bmp", ".tgs", ".webm", "_thumb.jpg"]
         .iter()
         .map(|tail| dir.join(format!("{chat}_{id}{tail}")))
         .find(|p| p.is_file())
@@ -2291,6 +2328,10 @@ async fn handle_cmd(
             let _ = groups::mentions(client, tx, chat, peer).await;
         }
         Cmd::CancelDownload { chat, id } => download::cancel((chat, id)),
+        Cmd::VideoFrame { chat, id } => {
+            // Не вышло: остаётся миниатюра.
+            tokio::spawn(video_frame(client.clone(), tx.clone(), refs.clone(), chat, id));
+        }
         Cmd::Export(request) => export::run(client, tx, refs, request).await,
         Cmd::Shared(request) => shared::run(client, tx, refs, request).await,
         cmd @ (Cmd::Download { chat, id } | Cmd::Stream { chat, id }) => {
@@ -3356,7 +3397,9 @@ pub fn demo() -> Handle {
                             }
                         }
                         // CIEL_DEMO_PHOTO=1: в конце переписки фото во всех видах: без подписи, с подписью, пересланное, ответ.
-                        let photos = std::env::var_os("CIEL_DEMO_PHOTO").is_some();
+                        // CIEL_DEMO_VIDEO=1: то же с видео.
+                        let videos = std::env::var_os("CIEL_DEMO_VIDEO").is_some();
+                        let photos = videos || std::env::var_os("CIEL_DEMO_PHOTO").is_some();
                         if photos {
                             for m in msgs.iter_mut().filter(|m| (26..=30).contains(&m.id)) {
                                 m.outgoing = matches!(m.id, 27 | 30);
@@ -3370,6 +3413,9 @@ pub fn demo() -> Handle {
                                 (m.spans, m.reactions, m.link, m.service, m.edited) = (Vec::new(), Vec::new(), None, None, false);
                                 m.media = demo_media(11).map(|mut i| {
                                     (i.w, i.h) = demo_photo_size(m.id);
+                                    if videos {
+                                        (i.kind, i.duration, i.size) = (MediaKind::Video, 11, 9_650_000);
+                                    }
                                     i
                                 });
                             }

@@ -512,6 +512,8 @@ pub enum Cmd {
     Archive { chat: i64, on: bool },
     MarkUnread { chat: i64, on: bool },
     CancelDownload { chat: i64, id: i32 },
+    /// Чёткий первый кадр видео вместо мелкой миниатюры.
+    VideoFrame { chat: i64, id: i32 },
     Forward { from: i64, to: i64, id: i32 },
     Info { chat: i64 },
     /// Спросить последнее сообщение чата для списка.
@@ -791,13 +793,6 @@ pub fn fmt_duration(sec: i32) -> String {
     } else {
         format!("{}:{:02}", sec / 60, sec % 60)
     }
-}
-
-/// Размер картинки в пузыре: вписываем в 320×360 с сохранением пропорций.
-pub fn fit_box(w: i32, h: i32) -> (f32, f32) {
-    let (w, h) = if w > 0 && h > 0 { (w as f32, h as f32) } else { (320., 240.) };
-    let k = (320. / w).min(360. / h).min(1.0).max(0.05);
-    ((w * k).max(60.), (h * k).max(60.))
 }
 
 /// «14.11.2023» по местному времени.
@@ -1256,10 +1251,6 @@ mod tests {
         assert_eq!(fmt_size(1_300_000), "1,2 МБ");
         assert_eq!(fmt_duration(7), "0:07");
         assert_eq!(fmt_duration(3909), "1:05:09");
-        let (w, h) = fit_box(1280, 960);
-        assert!(w <= 320.0 && h <= 360.0 && (w / h - 4.0 / 3.0).abs() < 0.01);
-        let (w, h) = fit_box(100, 100);
-        assert_eq!((w, h), (100.0, 100.0));
     }
 
     #[test]
