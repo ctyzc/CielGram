@@ -1,5 +1,26 @@
 # Список изменений / Changelog
 
+## Не выпущено / Unreleased
+
+- **Избранные стикеры и сохранённые GIF:** отдельные разделы в панели, добавить можно из меню сообщения.
+- Чаты, в которые вы вступили или из которых вышли на другом устройстве, меняются в списке сразу, без перезапуска.
+- Сообщения, отправленные без звука, приходят без звука; настройка «не показывать текст» в уведомлениях соблюдается.
+- Ссылки без `https://`, ссылки `tg://` и ссылки на сообщения в закрытых группах открываются по щелчку; карточка ссылки ведёт туда же, куда и сама ссылка.
+- Фото и стикеры, которые не загрузились с первого раза, загружаются снова.
+- При правке сообщения не теряются кастомные эмодзи, а у запланированного — оформление.
+- Скачанные программы и скрипты не запускаются щелчком, а показываются в папке.
+- Слишком большие и вытянутые картинки отправляются файлом.
+- Значок в трее возвращается после перезапуска Проводника, развёрнутое окно остаётся развёрнутым.
+- **Favourite stickers and saved GIFs:** their own sections in the panel; add them from the message menu.
+- Chats you join or leave on another device change in the list at once, without a restart.
+- Messages sent silently arrive silently; the setting that hides text in notifications is respected.
+- Links without `https://`, `tg://` links and links to messages in private groups open on click; a link card leads to the same place as the link.
+- Photos and stickers that failed to load are loaded again.
+- Editing a message keeps custom emoji, and editing a scheduled one keeps its formatting.
+- Downloaded programs and scripts are shown in their folder instead of being started by a click.
+- Pictures that are too large or too long are sent as files.
+- The tray icon returns after Explorer restarts, and a maximised window stays maximised.
+
 ## 0.2.1
 
 - Программа ставится в `%LOCALAPPDATA%\Programs\cielgram`. Уже установленная 0.2.0 переезжает туда из `cielgram-rs` при обновлении; вход, настройки и сообщения остаются.

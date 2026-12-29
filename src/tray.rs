@@ -85,7 +85,10 @@ pub fn show_main() {
     if !w.is_null() {
         unsafe {
             ShowWindow(w, SW_SHOW);
-            ShowWindow(w, SW_RESTORE);
+            // Развёрнутое на весь экран окно `SW_RESTORE` сделало бы обычным.
+            if IsIconic(w) != 0 {
+                ShowWindow(w, SW_RESTORE);
+            }
             SetForegroundWindow(w);
         }
     }
@@ -173,10 +176,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 PostQuitMessage(0);
                 0
             }
+            // Проводник перезапустился: значков прежнего трея больше нет.
+            _ if msg != 0 && msg == TRAY_BORN.load(Ordering::SeqCst) => {
+                show_icon(hwnd, SHOWN.load(Ordering::SeqCst), true);
+                0
+            }
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         }
     }
 }
+
+/// Номер сообщения, которым проводник объявляет о новой панели задач.
+static TRAY_BORN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Запускает поток со скрытым окном и значком в трее.
 pub fn start() {
@@ -207,6 +218,7 @@ pub fn start() {
             if hwnd.is_null() {
                 return;
             }
+            TRAY_BORN.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::SeqCst);
             show_icon(hwnd, 0, true);
             HIDDEN.store(hwnd as isize, Ordering::SeqCst);
             SetTimer(hwnd, 1, 1000, None);
@@ -346,6 +358,8 @@ pub struct Note {
     /// Автор внутри группы: отдельной строкой.
     pub sender: Option<String>,
     pub text: String,
+    /// Без звука: так отправили или так настроен чат.
+    pub silent: bool,
 }
 
 static NOTES: std::sync::LazyLock<(async_channel::Sender<Note>, async_channel::Receiver<Note>)> = std::sync::LazyLock::new(async_channel::unbounded);
@@ -357,17 +371,17 @@ pub fn notes() -> async_channel::Receiver<Note> {
 
 /// Просит показать окошко уведомления.
 pub fn notify(chat: i64, title: &str, text: &str) {
-    notify_for(ACCOUNT.load(Ordering::SeqCst), chat, title, text);
+    notify_for(ACCOUNT.load(Ordering::SeqCst), chat, title, text, false);
 }
 
 /// То же для неоткрытого аккаунта.
-pub fn notify_for(account: u32, chat: i64, title: &str, text: &str) {
-    let _ = NOTES.0.try_send(Note { account, chat, title: title.to_string(), sender: None, text: text.to_string() });
+pub fn notify_for(account: u32, chat: i64, title: &str, text: &str, silent: bool) {
+    let _ = NOTES.0.try_send(Note { account, chat, title: title.to_string(), sender: None, text: text.to_string(), silent });
 }
 
 /// То же с автором сообщения в группе.
-pub fn notify_from(chat: i64, title: &str, sender: Option<&str>, text: &str) {
-    let _ = NOTES.0.try_send(Note { account: account(), chat, title: title.to_string(), sender: sender.map(str::to_string), text: text.to_string() });
+pub fn notify_from(chat: i64, title: &str, sender: Option<&str>, text: &str, silent: bool) {
+    let _ = NOTES.0.try_send(Note { account: account(), chat, title: title.to_string(), sender: sender.map(str::to_string), text: text.to_string(), silent });
 }
 
 /// Щёлкнули по уведомлению: показываем окно и чат, о котором оно было.

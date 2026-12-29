@@ -158,6 +158,9 @@ impl Cielgram {
         self.msgs.remove(&chat);
         self.loaded.remove(&chat);
         self.synced.remove(&chat);
+        self.outside.remove(&chat);
+        self.readonly.remove(&chat);
+        self.mentions.remove(&chat);
         self.drafts.save(chat, "");
         self.chats.retain(|c| c.id != chat);
         if self.selected == Some(chat) {
@@ -165,6 +168,33 @@ impl Cielgram {
             self.info_open = false;
             self.cancel_staged(cx);
             self.refresh_list(true, true, cx);
+        }
+        cx.notify();
+    }
+
+    /// Группа или канал изменились. Вышли с телефона — чат уходит из списка, вступили — появляется.
+    pub(super) fn room_changed(&mut self, chat: i64, found: Option<crate::find::Found>, cx: &mut Context<Self>) {
+        let listed = self.chats.iter().any(|c| c.id == chat);
+        // Просматриваемый канал или обсуждение, где меня и не было, остаётся открытым.
+        let visiting = self.outside.contains(&chat) || self.comments.on(chat);
+        let Some(found) = found.filter(|f| !f.outside) else {
+            if listed && !visiting {
+                self.chat_gone(chat, cx);
+            }
+            return;
+        };
+        self.outside.remove(&chat);
+        if found.readonly {
+            self.readonly.insert(chat);
+        } else {
+            self.readonly.remove(&chat);
+        }
+        match self.chats.iter_mut().find(|c| c.id == chat) {
+            Some(c) => (c.name, c.username, c.forum) = (found.chat.name, found.chat.username, found.chat.forum),
+            None => {}
+        }
+        if !listed || visiting {
+            let _ = self.tg.cmds.send(Cmd::Reload);
         }
         cx.notify();
     }

@@ -379,7 +379,7 @@ pub(super) async fn demo(cmd: &Cmd, tx: &Tx, sent: &mut i32) -> bool {
         topic,
         sender_id: 0, views: 0, signature: String::new(), markup: None,
         thread: 0,
-        replies: None, quote: None,
+        replies: None, quote: None, silent: false,
     };
     match cmd {
         Cmd::Topics { chat } => {

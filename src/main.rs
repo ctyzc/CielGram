@@ -18,6 +18,7 @@ mod desktop;
 mod emoji;
 mod errors;
 mod export;
+mod files;
 mod find;
 mod extras;
 mod rates;

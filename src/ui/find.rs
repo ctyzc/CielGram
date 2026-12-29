@@ -88,8 +88,11 @@ impl Cielgram {
             let _ = self.tg.cmds.send(Cmd::CheckInvite(link));
             return true;
         }
-        // Ссылка для участников: группу без имени открываем, только если она уже в списке.
-        if let Some((id, msg)) = crate::find::member_link(url).filter(|(id, _)| self.chats.iter().any(|c| c.id == *id)) {
+        // Ссылка для участников. Чужой закрытый чат здесь не открыть: пусть страница в браузере сама скажет об этом.
+        if let Some((id, msg)) = crate::find::private_link(url) {
+            if !self.chats.iter().any(|c| c.id == id) {
+                return false;
+            }
             self.open_at(id, Some(msg), window, cx);
             return true;
         }

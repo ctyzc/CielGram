@@ -25,6 +25,19 @@ pub fn kind_of(path: &Path, size: u64) -> Kind {
     }
 }
 
+/// Слишком большие и слишком вытянутые картинки Telegram как фото не принимает: их отправляем файлом.
+pub fn fitting(path: &Path, kind: Kind) -> Kind {
+    let size = (kind == Kind::Photo).then(|| image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_dimensions().ok()).flatten();
+    match size {
+        Some((w, h)) if !photo_size(w, h) => Kind::File,
+        _ => kind,
+    }
+}
+
+fn photo_size(w: u32, h: u32) -> bool {
+    u64::from(w) + u64::from(h) <= 10_000 && u64::from(w.max(h)) <= 20 * u64::from(w.min(h))
+}
+
 /// Фото и видео идут вместе, музыка и прочие файлы — отдельными альбомами.
 /// Порядок внутри каждого вида сохраняется.
 pub fn albums(files: Vec<(PathBuf, Kind)>) -> Vec<Vec<(PathBuf, Kind)>> {
@@ -76,6 +89,12 @@ mod tests {
 
     fn file(name: &str) -> (PathBuf, Kind) {
         (PathBuf::from(name), kind_of(Path::new(name), 100))
+    }
+
+    #[test]
+    fn a_long_screenshot_is_not_a_photo() {
+        assert!(photo_size(1920, 1080) && photo_size(100, 2000));
+        assert!(!photo_size(1080, 30_000) && !photo_size(50, 2000) && !photo_size(8000, 8000));
     }
 
     #[test]

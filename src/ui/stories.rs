@@ -7,7 +7,7 @@ use std::{
 };
 
 use gpui_kit::{
-    component::input::{Input, InputEvent, InputState},
+    component::input::{InputEvent, InputState},
     prelude::FluentBuilder as _,
     *,
 };

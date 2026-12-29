@@ -81,6 +81,15 @@ pub(super) fn room(refs: &Refs, peer: &tl::enums::Peer, chats: &[tl::enums::Chat
     describe(peer, &[], chats).map(|f| remember(refs, f))
 }
 
+/// То же, но ничего не запоминает: чат уже известен.
+pub(super) fn seen_room(id: PeerId, chats: &[tl::enums::Chat]) -> Option<Found> {
+    let peer = match id.kind() {
+        grammers_session::types::PeerKind::Channel => tl::types::PeerChannel { channel_id: id.bare_id()? }.into(),
+        _ => tl::types::PeerChat { chat_id: id.bare_id()? }.into(),
+    };
+    describe(&peer, &[], chats).map(|(found, _)| found)
+}
+
 /// Группа обсуждения из ответа Telegram: запись для окна и ключ доступа в общих адресах.
 pub(super) fn discussion(refs: &Refs, peer: &tl::enums::Peer, chats: &[tl::enums::Chat]) -> Option<Found> {
     matches!(peer, tl::enums::Peer::Channel(_)).then(|| describe(peer, &[], chats)).flatten().map(|f| remember(refs, f))
@@ -161,7 +170,7 @@ async fn run_one(client: &Client, tx: &Tx, refs: &Refs, cmd: Cmd) -> anyhow::Res
         }
         Cmd::AcceptInvite(Invite::Stickers(name)) => {
             client.invoke(&tl::functions::messages::InstallStickerSet { stickerset: by_name(name.clone()), archived: false }).await?;
-            let _ = tx.send(Event::StickersAdded(name)).await;
+            let _ = tx.send(Event::StickersChanged).await;
         }
         _ => {}
     }

@@ -79,6 +79,7 @@ pub fn web_link(url: &str) -> bool {
 }
 
 pub fn url_action(url: String) -> Action {
+    let url = crate::find::web(&url).unwrap_or(url);
     if web_link(&url) { Action::Url(url) } else { Action::Unsupported(Why::Link) }
 }
 

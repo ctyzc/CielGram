@@ -128,7 +128,15 @@ fn open_path(path: &std::path::Path) {
     } else {
         path
     };
-    let _ = std::process::Command::new("explorer.exe").arg(path).spawn();
+    let mut explorer = std::process::Command::new("explorer.exe");
+    if crate::files::runs(path) {
+        // Программу не запускаем, а показываем в папке. Кавычки — только вокруг пути: иначе проводник откроет не то.
+        use std::os::windows::process::CommandExt as _;
+        explorer.raw_arg(format!("/select,\"{}\"", path.display()));
+    } else {
+        explorer.arg(path);
+    }
+    let _ = explorer.spawn();
 }
 
 /// Копирует файл из кэша в «Загрузки», не перезаписывая то, что там уже есть.
@@ -840,7 +848,8 @@ impl Cielgram {
             Event::SendFailed { chat, text, reply_to, edit, error } => {
                 self.error = Some(tf!("Не отправлено: {error}", "Not sent: {error}"));
                 if !text.is_empty() && !self.failed_elsewhere(chat, &text, reply_to, edit) {
-                    if self.selected == Some(chat) {
+                    // Пока правят другое сообщение, возвращённый текст ждёт в черновике, а не лезет в правку.
+                    if self.selected == Some(chat) && (self.editing.is_none() || self.editing == edit) {
                         // Неудачная правка не должна склеиваться с черновиком.
                         let typed = if edit.is_some() && self.editing.is_none() {
                             self.keep_draft(cx);
@@ -873,6 +882,10 @@ impl Cielgram {
                 }
                 self.audio.forget((chat, id));
                 self.sync_audio(cx);
+                // Просмотр без снимка просил бы его снова и снова.
+                if self.photo_viewer.as_ref().is_some_and(|v| (v.chat, v.id) == (chat, id)) {
+                    self.close_photo(window, cx);
+                }
                 self.error = Some(tf!("Не скачалось: {error}", "Download failed: {error}"));
                 if self.selected == Some(chat) {
                     self.refresh_list(false, false, cx);
@@ -881,6 +894,7 @@ impl Cielgram {
             Event::Error(e) => {
                 // Иначе подгрузка старых сообщений не повторится.
                 self.older_pending = None;
+                self.reading.retry();
                 self.searching = false;
                 self.accounts.failed(&e);
                 self.error = Some(e);
@@ -923,9 +937,15 @@ impl Cielgram {
                     self.refresh_list(false, false, cx);
                 }
             }
-            Event::StickerLists { recent, sets } => {
+            Event::StickerLists { faved, recent, sets } => {
                 let mut st = self.sticker_tab.borrow_mut();
-                (st.recent, st.sets) = (recent, sets);
+                (st.faved, st.recent, st.sets) = (faved, recent, sets);
+                st.settle();
+                cx.notify();
+            }
+            Event::Done(text) => self.toast(text, cx),
+            Event::Gifs(gifs) => {
+                self.sticker_tab.borrow_mut().gifs = Some(gifs);
                 cx.notify();
             }
             Event::StickerSet { set, stickers } => {
@@ -1187,7 +1207,7 @@ impl Cielgram {
             }
             Event::Invite(preview) => self.invite = Some(*preview),
             // Вкладка стикеров спросит список наборов заново.
-            Event::StickersAdded(_) => self.sticker_tab.borrow_mut().reopen(),
+            Event::StickersChanged => self.sticker_tab.borrow_mut().reopen(),
             Event::Mentioned(list) => {
                 // В режиме призрака отметки не уходят, и сервер вернёт уже увиденное: так и должно быть.
                 self.mentions = list.into_iter().collect();
@@ -1227,7 +1247,10 @@ impl Cielgram {
             Event::Avatar { chat, path } => {
                 self.avatars.insert(chat, path);
             }
-            Event::Chats(chats) => {
+            Event::Room { chat, found } => self.room_changed(chat, found.map(|f| *f), cx),
+            Event::Chats(mut chats) => {
+                // Список собирается секунды: пришедшее за это время в нём ещё старое.
+                crate::model::keep_newer(&self.chats, &mut chats, |chat, id| self.live.contains(&(chat, id)));
                 for ch in chats.iter().filter(|c| !c.forum) {
                     let e = self.read_out.entry(ch.id).or_insert(0);
                     *e = (*e).max(ch.read_outbox);
@@ -1469,6 +1492,11 @@ impl Cielgram {
                 // Пока спрашивали, могло прийти новое сообщение: его не затираем.
                 let newer = self.msgs.get(&chat).is_some_and(|l| l.iter().any(|m| m.id > top && !m.deleted && self.live.contains(&(chat, m.id))));
                 if !newer {
+                    // Личный чат или обычная группа без единого сообщения: удалили на другом устройстве.
+                    if top == 0 && chat > -1_000_000_000_000 && self.selected != Some(chat) {
+                        self.chat_gone(chat, cx);
+                        return;
+                    }
                     crate::model::set_preview(&mut self.chats, chat, top, &text, date, out);
                 }
             }
@@ -1592,14 +1620,14 @@ impl Cielgram {
             Event::ContentsRead { chat, ids } => self.contents_read(chat, &ids, cx),
             Event::Deleted { chat, ids } => {
                 self.shared.remove(chat, &ids);
-                if self.circle.as_ref().is_some_and(|p| chat.is_none_or(|c| c == p.key.0) && ids.contains(&p.key.1)) {
+                if self.circle.as_ref().is_some_and(|p| chat.map_or(p.key.0 > -1_000_000_000_000, |c| c == p.key.0) && ids.contains(&p.key.1)) {
                     self.stop_circle(cx);
                 }
                 if let Some(hits) = &mut self.hits {
                     hits.remove(chat, &ids);
                 }
                 let playing = self.media.borrow().playback.map(|p| p.key);
-                if let Some(key) = playing.filter(|(c, id)| chat.is_none_or(|x| x == *c) && ids.contains(id)) {
+                if let Some(key) = playing.filter(|(c, id)| chat.map_or(*c > -1_000_000_000_000, |x| x == *c) && ids.contains(id)) {
                     self.audio.forget(key);
                     self.sync_audio(cx);
                 }
@@ -1722,19 +1750,28 @@ impl Cielgram {
     /// Мигание и окошко о новом сообщении.
     fn announce(&mut self, m: &Msg) {
         let chat = m.chat_id;
-        if crate::settings::flash() {
+        let manner = crate::tg::manner(chat);
+        let silent = m.silent || manner.silent;
+        if crate::settings::flash() && !silent {
             flash_if_unfocused();
         }
         if !crate::settings::notify() {
             return;
         }
-        let name = self.chats.iter().find(|c| c.id == chat).map(|c| c.name.clone()).unwrap_or_default();
+        // Первое сообщение нового чата приходит раньше, чем он появится в списке.
+        let name = self.chats.iter().find(|c| c.id == chat).map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| m.sender.clone());
         let name = self.rang_in(m, name);
         let sender = self.chats.iter().any(|c| c.id == chat && c.kind == ChatKind::Group).then(|| m.sender.clone()).filter(|s| !s.is_empty() && !privacy::on());
         let line = m.line();
-        let body = if line.is_empty() { tr("Вложение", "Attachment").to_string() } else { short(&line, 120) };
+        let body = if manner.hidden {
+            tr("Новое сообщение", "New message").to_string()
+        } else if line.is_empty() {
+            tr("Вложение", "Attachment").to_string()
+        } else {
+            short(&line, 120)
+        };
         let (name, body) = privacy::notification(privacy::on(), name, body);
-        crate::tray::notify_from(chat, &name, sender.as_deref(), &body);
+        crate::tray::notify_from(chat, &name, sender.as_deref(), &body, silent);
     }
 
     fn open_notified(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -2990,11 +3027,6 @@ impl Cielgram {
         }
     }
 
-    fn picked_msg(&self) -> Option<Msg> {
-        let id = self.picked.get()?;
-        self.shown.borrow().iter().find(|m| m.id == id).cloned()
-    }
-
     // ---- отрисовка ----
 
     /// Ошиблись номером или аккаунтом: вернуться к первому шагу без перезапуска.
@@ -3177,7 +3209,7 @@ impl Cielgram {
             self.emoji_tab,
             std::rc::Rc::new(move |tab, cx: &mut App| {
                 tabs.update(cx, |this, cx| {
-                    if tab == crate::emoji::STICKERS {
+                    if tab >= crate::emoji::STICKERS {
                         this.sticker_tab.borrow_mut().reopen();
                     }
                     this.emoji_tab = tab;
@@ -3196,8 +3228,9 @@ impl Cielgram {
                     })
                     .ok();
             }),
-            move || {
+            move |gifs| {
                 sticker_tab::view(
+                    gifs,
                     &state,
                     &cmds,
                     std::rc::Rc::new(move |id, cx: &mut App| {
@@ -3568,7 +3601,7 @@ impl Cielgram {
             let id = m.id;
             let weak = this.clone();
             let (w_close, w_open) = (weak.clone(), weak.clone());
-            let card = link_card(&m, &media_state.borrow());
+            let card = link_card(&m, &media_state.borrow(), &weak);
             let card = translate::under(&translations.borrow(), &m, card);
             let text = (!m.text.is_empty()).then(|| message_text(&m, &media_state.borrow(), &weak));
             let (mut visual, mut extra) = (None, None);
@@ -4184,11 +4217,8 @@ fn rich_text(m: &Msg, open: bool, weak: &WeakEntity<Cielgram>) -> (AnyElement, O
                     })
                     .ok();
                 }
-                // Открываем только обычные веб-ссылки.
-                SpanKind::Link(u) if u.starts_with("http://") || u.starts_with("https://") || crate::mtproxy::is_link(u) => {
-                    if !weak.update(cx, |this, cx| this.open_bot_link(u, window, cx)).unwrap_or(false) {
-                        crate::desktop::open_url(cx, u);
-                    }
+                SpanKind::Link(u) => {
+                    weak.update(cx, |this, cx| this.open_link(u, window, cx)).ok();
                 }
                 SpanKind::BotCommand => {
                     let line = text.get(range.clone()).unwrap_or_default().to_string();
@@ -4253,11 +4283,11 @@ fn demo_paste() -> Option<PathBuf> {
 }
 
 /// Карточка ссылки под текстом: сайт, заголовок, описание и маленькая картинка.
-fn link_card(m: &Msg, st: &MediaState) -> Option<AnyElement> {
+fn link_card(m: &Msg, st: &MediaState, weak: &WeakEntity<Cielgram>) -> Option<AnyElement> {
     let p = m.link.as_ref()?;
     let picture = p.photo.then(|| st.previews.get(&(m.chat_id, m.id)).cloned()).flatten();
     let (accent, sub) = if m.outgoing { (c(theme::link(true)), c(theme::out_date())) } else { (c(theme::link(false)), c(theme::IN_DATE)) };
-    let url = p.url.clone();
+    let (url, weak) = (p.url.clone(), weak.clone());
     Some(
         div()
             .id(("link", m.id as usize))
@@ -4268,10 +4298,8 @@ fn link_card(m: &Msg, st: &MediaState) -> Option<AnyElement> {
             .flex()
             .gap_3()
             .cursor_pointer()
-            .on_click(move |_, _, cx| {
-                if url.starts_with("http://") || url.starts_with("https://") || crate::mtproxy::is_link(&url) {
-                    crate::desktop::open_url(cx, &url);
-                }
+            .on_click(move |_, window, cx| {
+                weak.update(cx, |this, cx| this.open_link(&url, window, cx)).ok();
             })
             .child(
                 div()

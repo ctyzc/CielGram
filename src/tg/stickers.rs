@@ -62,6 +62,37 @@ pub(super) async fn run(
 ) -> anyhow::Result<()> {
     match cmd {
         Cmd::Stickers => lists(client, tx).await?,
+        Cmd::Gifs => {
+            let list = gifs(client).await?;
+            let _ = tx.send(Event::Gifs(list)).await;
+        }
+        Cmd::KeepMedia { chat, id } => {
+            let peer = *refs.get(&chat).context(tr("чат не найден", "chat not found"))?;
+            let (peer, id) = super::migrated::route(client, chat, peer, id).await?;
+            let message = client.get_messages_by_id(peer, &[id]).await?.into_iter().flatten().next();
+            let media = message.and_then(|m| m.media()).context(tr("сообщение не найдено", "message not found"))?;
+            use grammers_client::media::Media;
+            let (raw, gif) = match media {
+                Media::Sticker(s) => (s.document.raw.document, false),
+                Media::Document(d) => (d.raw.document, true),
+                _ => (None, false),
+            };
+            let Some(tl::enums::Document::Document(d)) = raw else { anyhow::bail!(tr("сообщение не найдено", "message not found")) };
+            keep(client, &d, gif, true).await?;
+            let _ = tx.send(Event::StickersChanged).await;
+            let _ = tx.send(Event::Done(kept_text(gif).into())).await;
+        }
+        Cmd::ForgetMedia { id, gif } => {
+            let find = || known().documents.get(&id).cloned().context(tr("стикер не найден", "sticker not found"));
+            match keep(client, &find()?, gif, false).await {
+                Err(e) if e.to_string().contains("FILE_REFERENCE") => {
+                    refresh(client, id).await?;
+                    keep(client, &find()?, gif, false).await?;
+                }
+                done => done?,
+            }
+            let _ = tx.send(Event::StickersChanged).await;
+        }
         Cmd::StickerSet { set } => {
             let access_hash = *known().sets.get(&set).context(tr("набор не найден", "set not found"))?;
             let input = tl::types::InputStickerSetId { id: set, access_hash }.into();
@@ -83,13 +114,79 @@ pub(super) async fn run(
     Ok(())
 }
 
-async fn lists(client: &Client, tx: &Tx) -> anyhow::Result<()> {
-    use tl::enums::messages::{AllStickers, RecentStickers};
-    let recent = client.invoke(&tl::functions::messages::GetRecentStickers { attached: false, hash: 0 }).await?;
-    let recent = match recent {
+pub(super) fn kept_text(gif: bool) -> &'static str {
+    if gif { tr("GIF сохранён", "GIF saved") } else { tr("Стикер в избранных", "Added to favourites") }
+}
+
+/// Добавляет стикер в избранные (GIF — в сохранённые) или убирает его оттуда.
+async fn keep(client: &Client, d: &tl::types::Document, gif: bool, on: bool) -> anyhow::Result<()> {
+    let id = tl::types::InputDocument { id: d.id, access_hash: d.access_hash, file_reference: d.file_reference.clone() }.into();
+    if gif {
+        client.invoke(&tl::functions::messages::SaveGif { id, unsave: !on }).await?;
+    } else {
+        client.invoke(&tl::functions::messages::FaveSticker { id, unfave: !on }).await?;
+    }
+    Ok(())
+}
+
+async fn faved(client: &Client) -> anyhow::Result<Vec<Sticker>> {
+    use tl::enums::messages::FavedStickers;
+    Ok(match client.invoke(&tl::functions::messages::GetFavedStickers { hash: 0 }).await? {
+        FavedStickers::Stickers(f) => remember(f.stickers),
+        FavedStickers::NotModified => Vec::new(),
+    })
+}
+
+async fn recent(client: &Client) -> anyhow::Result<Vec<Sticker>> {
+    use tl::enums::messages::RecentStickers;
+    Ok(match client.invoke(&tl::functions::messages::GetRecentStickers { attached: false, hash: 0 }).await? {
         RecentStickers::Stickers(r) => remember(r.stickers),
         RecentStickers::NotModified => Vec::new(),
+    })
+}
+
+async fn gifs(client: &Client) -> anyhow::Result<Vec<Sticker>> {
+    use tl::enums::messages::SavedGifs;
+    let list = match client.invoke(&tl::functions::messages::GetSavedGifs { hash: 0 }).await? {
+        SavedGifs::Gifs(g) => g.gifs,
+        SavedGifs::NotModified => Vec::new(),
     };
+    let mut known = known();
+    Ok(list
+        .into_iter()
+        .filter_map(|document| {
+            let tl::enums::Document::Document(d) = document else { return None };
+            let id = d.id;
+            known.documents.insert(id, d);
+            Some(Sticker { id, emoji: "GIF".into() })
+        })
+        .collect())
+}
+
+/// Ссылка на файл со временем устаревает: перечитываем то место, откуда он взялся.
+async fn refresh(client: &Client, id: i64) -> anyhow::Result<()> {
+    let set = known().documents.get(&id).and_then(|d| {
+        d.attributes.iter().find_map(|a| match a {
+            tl::enums::DocumentAttribute::Sticker(s) => Some(s.stickerset.clone()),
+            _ => None,
+        })
+    });
+    match set {
+        None => drop(gifs(client).await?),
+        // Стикер без набора бывает только в избранных и недавних.
+        Some(tl::enums::InputStickerSet::Empty) => {
+            faved(client).await?;
+            recent(client).await?;
+        }
+        Some(set) => drop(fetch_set(client, set).await?),
+    }
+    Ok(())
+}
+
+async fn lists(client: &Client, tx: &Tx) -> anyhow::Result<()> {
+    use tl::enums::messages::AllStickers;
+    let faved = faved(client).await?;
+    let recent = recent(client).await?;
     let all = client.invoke(&tl::functions::messages::GetAllStickers { hash: 0 }).await?;
     let mut sets = Vec::new();
     if let AllStickers::Stickers(all) = all {
@@ -101,7 +198,7 @@ async fn lists(client: &Client, tx: &Tx) -> anyhow::Result<()> {
             }
         }
     }
-    let _ = tx.send(Event::StickerLists { recent, sets }).await;
+    let _ = tx.send(Event::StickerLists { faved, recent, sets }).await;
     Ok(())
 }
 
@@ -245,15 +342,8 @@ async fn send(
         Ok(InputMessage::new().media(tl::enums::InputMedia::Document(media)).reply_to(reply_to))
     };
     let sent = match client.send_message(peer, message()?).await {
-        // Ссылка на файл со временем устаревает: берём набор заново и повторяем.
         Err(e) if e.to_string().contains("FILE_REFERENCE") => {
-            let set = known().documents.get(&id).and_then(|d| {
-                d.attributes.iter().find_map(|a| match a {
-                    tl::enums::DocumentAttribute::Sticker(s) => Some(s.stickerset.clone()),
-                    _ => None,
-                })
-            });
-            fetch_set(client, set.context(tr("стикер не найден", "sticker not found"))?).await?;
+            refresh(client, id).await?;
             client.send_message(peer, message()?).await?
         }
         sent => sent?,

@@ -28,10 +28,13 @@ type OnPick = Rc<dyn Fn(&'static str, &mut Window, &mut App)>;
 /// Номер вкладки стикеров: она идёт после эмодзи.
 pub const STICKERS: usize = TABS.len();
 
+/// Сохранённые GIF — следом за стикерами.
+pub const GIFS: usize = STICKERS + 1;
+
 /// Панель правой колонкой: сверху разделы, посередине сетка, снизу переключатель
-/// «Эмодзи / Стикеры». `stickers` рисует вкладку стикеров.
-pub fn panel(tab: usize, on_tab: OnTab, on_pick: OnPick, stickers: impl FnOnce() -> AnyElement) -> AnyElement {
-    let tab = tab.min(STICKERS);
+/// «Эмодзи / Стикеры / GIF». `stickers` рисует вкладку стикеров или GIF (`true`).
+pub fn panel(tab: usize, on_tab: OnTab, on_pick: OnPick, stickers: impl FnOnce(bool) -> AnyElement) -> AnyElement {
+    let tab = tab.min(GIFS);
     // Значки разделов одноцветные; порядок тот же, что в TABS.
     let icons = [IconName::FaceSlightlySmiling, IconName::Hand, IconName::Heart, IconName::Cat, IconName::Pizza, IconName::Volleyball];
     let names = [
@@ -88,7 +91,7 @@ pub fn panel(tab: usize, on_tab: OnTab, on_pick: OnPick, stickers: impl FnOnce()
                 .child(div().id(("emoji-grid", tab)).flex_1().min_h_0().overflow_y_scroll().child(div().flex().flex_wrap().pb(px(56.)).children(grid)))
                 .into_any_element()
         }
-        None => stickers(),
+        None => stickers(tab == GIFS),
     };
     let segment = |id: &'static str, label: &'static str, to: usize, on: bool| {
         let on_tab = on_tab.clone();
@@ -114,7 +117,8 @@ pub fn panel(tab: usize, on_tab: OnTab, on_pick: OnPick, stickers: impl FnOnce()
             .border_color(c(theme::BORDER))
             .occlude()
             .child(segment("panel-emoji", tr("Эмодзи", "Emoji"), 0, tab < STICKERS))
-            .child(segment("panel-stickers", tr("Стикеры", "Stickers"), STICKERS, tab == STICKERS)),
+            .child(segment("panel-stickers", tr("Стикеры", "Stickers"), STICKERS, tab == STICKERS))
+            .child(segment("panel-gifs", "GIF", GIFS, tab == GIFS)),
     );
     div()
         .size_full()

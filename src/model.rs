@@ -331,12 +331,15 @@ pub struct Msg {
     /// Подпись автора поста в канале.
     #[serde(default)]
     pub signature: String,
+    /// Отправлено без звука. Нужно только в миг прихода, поэтому не хранится.
+    #[serde(skip)]
+    pub silent: bool,
 }
 
 impl Msg {
     /// Пустое сообщение: основа для демо и проверок.
     pub fn blank(id: i32) -> Msg {
-        Msg { id, chat_id: 1, outgoing: false, sender: String::new(), text: String::new(), date: 0, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None }
+        Msg { id, chat_id: 1, outgoing: false, sender: String::new(), text: String::new(), date: 0, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false }
     }
 }
 
@@ -496,6 +499,8 @@ pub enum Cmd {
     Find { query: String },
     /// Открыть `t.me/<имя>`, при `msg` — на этом сообщении.
     OpenLink { username: String, msg: Option<i32> },
+    /// Перечитать список чатов: появился новый.
+    Reload,
     /// Вступить в группу или подписаться на канал.
     Join { chat: i64 },
     Archive { chat: i64, on: bool },
@@ -519,8 +524,14 @@ pub enum Cmd {
     /// Загрузить историю вокруг сообщения (переход из поиска).
     Jump { chat: i64, id: i32 },
     Pin { chat: i64, topic: Option<i32>, id: i32, pin: bool },
-    /// Недавние стикеры и список установленных наборов.
+    /// Избранные и недавние стикеры и список установленных наборов.
     Stickers,
+    /// Сохранённые GIF.
+    Gifs,
+    /// Стикер из сообщения — в избранные, GIF — в сохранённые.
+    KeepMedia { chat: i64, id: i32 },
+    /// Убрать стикер из избранных или GIF из сохранённых; `id` — номер файла.
+    ForgetMedia { id: i64, gif: bool },
     /// Стикеры одного набора.
     StickerSet { set: i64 },
     /// Картинки стикеров для сетки.
@@ -653,8 +664,8 @@ pub enum Event {
     /// Черновики из Telegram.
     Drafts(Vec<(i64, String)>),
     Invite(Box<crate::find::Preview>),
-    /// Набор добавлен.
-    StickersAdded(String),
+    /// Наборы, избранное, недавние или сохранённые GIF изменились, возможно, на другом устройстве.
+    StickersChanged,
     /// В этом сообщении меня упомянули; приходит перед ним самим.
     Mention { chat: i64, id: i32 },
     /// Порядок закреплённых чатов сверху вниз.
@@ -702,8 +713,11 @@ pub enum Event {
     StillReady { chat: i64, id: i32, path: std::path::PathBuf },
     /// Файл кастомного эмодзи скачан.
     EmojiReady { id: i64, path: std::path::PathBuf },
-    StickerLists { recent: Vec<Sticker>, sets: Vec<(i64, String)> },
+    StickerLists { faved: Vec<Sticker>, recent: Vec<Sticker>, sets: Vec<(i64, String)> },
     StickerSet { set: i64, stickers: Vec<Sticker> },
+    Gifs(Vec<Sticker>),
+    /// Сделано по просьбе: короткая строка внизу окна.
+    Done(String),
     StickerThumb { id: i64, path: std::path::PathBuf },
     Group(crate::groups::Reply),
     Mentions { chat: i64, list: Vec<Mention> },
@@ -713,6 +727,9 @@ pub enum Event {
     Preview { chat: i64, top: i32, text: String, date: i64, out: bool },
     /// Чат удалён или покинут.
     ChatGone { chat: i64 },
+    /// Группа или канал изменились, возможно, с другого устройства: вступили, вышли, сменили
+    /// название или права. `None` — доступа больше нет.
+    Room { chat: i64, found: Option<Box<crate::find::Found>> },
     Manage { chat: i64, reply: crate::manage::Reply },
     Account(crate::account::Reply),
     Me(crate::me::Reply),
@@ -864,6 +881,17 @@ pub fn set_pinned(chats: &mut Vec<Chat>, chat: i64, on: bool) {
 }
 
 /// Куда встаёт незакреплённый чат с такой датой среди своих: архив и общий список не смешиваются.
+/// В собранном списке `new` чаты, где за время сборки пришло новое (`live`), остаются как на экране.
+pub fn keep_newer(old: &[Chat], new: &mut Vec<Chat>, live: impl Fn(i64, i32) -> bool) {
+    for o in old.iter().rev().filter(|o| live(o.id, o.top)) {
+        let Some(at) = new.iter().position(|n| n.id == o.id && n.top < o.top) else { continue };
+        let mut c = new.remove(at);
+        (c.top, c.last_text, c.last_date, c.last_out, c.unread) = (o.top, o.last_text.clone(), o.last_date, o.last_out, o.unread);
+        let to = if c.pinned { at } else { place(new, c.archived, c.last_date) };
+        new.insert(to, c);
+    }
+}
+
 fn place(chats: &[Chat], archived: bool, date: i64) -> usize {
     let own = |x: &Chat| x.archived == archived;
     chats
@@ -1136,7 +1164,7 @@ mod tests {
 
     #[test]
     fn kept_messages_come_back() {
-        let msg = |id: i32| Msg { id, chat_id: 1, outgoing: false, sender: String::new(), text: format!("{id}"), date: 0, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None };
+        let msg = |id: i32| Msg { id, chat_id: 1, outgoing: false, sender: String::new(), text: format!("{id}"), date: 0, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false };
         let mut kept = std::collections::BTreeMap::new();
         kept.insert(2, Msg { deleted: true, ..msg(2) });
         kept.insert(3, Msg { history: vec!["было".into()], ..msg(3) });
@@ -1235,7 +1263,7 @@ mod tests {
             reply_to: Some(3), edited: true,
             spans: vec![Span { range: 0..4, kind: SpanKind::Link("https://x.y".into()) }],
             reactions: vec![Reaction { emoji: "👍".into(), count: 2, mine: true }],
-            service: None, read: true, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None };
+            service: None, read: true, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false };
         let json = serde_json::to_string(&vec![m.clone()]).unwrap();
         let back: Vec<Msg> = serde_json::from_str(&json).unwrap();
         assert_eq!(back, vec![m]);
@@ -1366,6 +1394,16 @@ mod archive_tests {
 #[cfg(test)]
 mod folder_pin_tests {
     use super::*;
+
+    #[test]
+    fn a_slow_list_does_not_undo_what_has_just_arrived() {
+        let chat = |id, top| Chat { id, name: String::new(), last_text: format!("{top}"), last_date: top as i64, unread: 0, kind: ChatKind::Contact, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, forum: false, top };
+        let on_screen = [Chat { unread: 1, ..chat(3, 50) }, chat(1, 40), chat(2, 30)];
+        let mut fresh = vec![chat(1, 35), chat(2, 30), chat(3, 20)];
+        // У первого чата 40-е удалили, пока программа была закрыта: оно не «живое».
+        keep_newer(&on_screen, &mut fresh, |id, top| (id, top) == (3, 50));
+        assert_eq!(fresh.iter().map(|c| (c.id, c.top, c.unread)).collect::<Vec<_>>(), [(3, 50, 1), (1, 35, 0), (2, 30, 0)]);
+    }
 
     #[test]
     fn pin_in_folder_adds_the_chat_to_it() {
