@@ -42,6 +42,7 @@ pub(super) fn event(u: &tl::enums::Update) -> Option<Event> {
             }).collect();
             Some(Event::PinOrder { order, archived: x.folder_id == Some(1) })
         }
+        U::StickerSets(_) | U::StickerSetsOrder(_) | U::NewStickerSet(_) | U::FavedStickers | U::RecentStickers | U::SavedGifs => Some(Event::StickersChanged),
         // Черновики тем форума и переписок внутри каналов пока не переносим.
         U::DraftMessage(x) if x.top_msg_id.is_none() && x.saved_peer_id.is_none() => {
             Some(Event::Drafts(vec![(peer_id(&x.peer), draft_text(&x.draft))]))

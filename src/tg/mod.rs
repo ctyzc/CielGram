@@ -2383,7 +2383,7 @@ async fn handle_cmd(
                 .into_iter()
                 .map(|p| {
                     let size = std::fs::metadata(&p).map_or(0, |m| m.len());
-                    let kind = outgoing::kind_of(&p, size);
+                    let kind = outgoing::fitting(&p, outgoing::kind_of(&p, size));
                     (p, kind)
                 })
                 .collect();
@@ -2636,7 +2636,7 @@ async fn handle_cmd(
             let msg = latest_pinned(client, tx, chat, peer).await;
             let _ = tx.send(Event::Pinned { chat, msg }).await;
         }
-        cmd @ (Cmd::Stickers | Cmd::StickerSet { .. } | Cmd::StickerThumbs { .. } | Cmd::SendSticker { .. }) => {
+        cmd @ (Cmd::Stickers | Cmd::Gifs | Cmd::KeepMedia { .. } | Cmd::ForgetMedia { .. } | Cmd::StickerSet { .. } | Cmd::StickerThumbs { .. } | Cmd::SendSticker { .. }) => {
             stickers::run(client, tx, refs, cmd).await?
         }
         cmd @ (Cmd::Topics { .. } | Cmd::OpenTopic { .. } | Cmd::TopicOlder { .. } | Cmd::ReadTopic { .. }) => {
@@ -2962,6 +2962,8 @@ pub fn demo() -> Handle {
             }
             // Сколько стикеров отправлено в демо: для номеров сообщений.
             let mut sent = 0;
+            let mut kept_stickers = vec![Sticker { id: 300, emoji: "🙂".into() }, Sticker { id: 301, emoji: "🌀".into() }];
+            let mut kept_gifs: Vec<Sticker> = (400..407).map(|id| Sticker { id, emoji: "GIF".into() }).collect();
             let mut forum_sent = 0;
             let mut comments_sent = 0;
             let mut demo_calls = calls::Demo::default();
@@ -3456,8 +3458,8 @@ pub fn demo() -> Handle {
                         let title = match &link { crate::find::Invite::Chat(_) => "Клуб любителей ciel", crate::find::Invite::Stickers(_) => "Коты" };
                         let _ = ev_tx.send(Event::Invite(Box::new(crate::find::Preview { link, title: title.into(), count: 24, channel }))).await;
                     }
-                    Cmd::AcceptInvite(crate::find::Invite::Stickers(name)) => {
-                        let _ = ev_tx.send(Event::StickersAdded(name)).await;
+                    Cmd::AcceptInvite(crate::find::Invite::Stickers(_)) => {
+                        let _ = ev_tx.send(Event::StickersChanged).await;
                     }
                     Cmd::Join { chat } => {
                         let _ = ev_tx.send(Event::Joined { chat }).await;
@@ -3488,7 +3490,23 @@ pub fn demo() -> Handle {
                     Cmd::Stickers => {
                         let stickers = |from: i64, n: i64| (from..from + n).map(|id| Sticker { id, emoji: ["🔵", "🙂", "🌀"][(id % 3) as usize].into() }).collect::<Vec<_>>();
                         let sets = vec![(1, "Круги".to_string()), (2, "Набор с длинным названием".to_string())];
-                        let _ = ev_tx.send(Event::StickerLists { recent: stickers(0, 5), sets }).await;
+                        let _ = ev_tx.send(Event::StickerLists { faved: kept_stickers.clone(), recent: stickers(0, 5), sets }).await;
+                    }
+                    Cmd::Gifs => {
+                        let _ = ev_tx.send(Event::Gifs(kept_gifs.clone())).await;
+                    }
+                    Cmd::KeepMedia { id, .. } => {
+                        // Номер файла в демо — номер сообщения; 27–29 — стикеры.
+                        let gif = !(27..=29).contains(&id);
+                        let (list, emoji) = if gif { (&mut kept_gifs, "GIF") } else { (&mut kept_stickers, "🙂") };
+                        list.retain(|s| s.id != id as i64);
+                        list.insert(0, Sticker { id: id as i64, emoji: emoji.into() });
+                        let _ = ev_tx.send(Event::StickersChanged).await;
+                        let _ = ev_tx.send(Event::Done(stickers::kept_text(gif).into())).await;
+                    }
+                    Cmd::ForgetMedia { id, gif } => {
+                        if gif { &mut kept_gifs } else { &mut kept_stickers }.retain(|s| s.id != id);
+                        let _ = ev_tx.send(Event::StickersChanged).await;
                     }
                     Cmd::StickerSet { set } => {
                         let stickers = (set * 100..set * 100 + 60).map(|id| Sticker { id, emoji: "🙂".into() }).collect();

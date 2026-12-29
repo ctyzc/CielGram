@@ -130,7 +130,7 @@ async fn send_files(
         .into_iter()
         .map(|p| {
             let size = std::fs::metadata(&p).map_or(0, |m| m.len());
-            let kind = outgoing::kind_of(&p, size);
+            let kind = outgoing::fitting(&p, outgoing::kind_of(&p, size));
             (p, kind)
         })
         .collect();
@@ -320,8 +320,9 @@ async fn list(client: &Client, peer: PeerRef) -> anyhow::Result<(Vec<Item>, bool
         .filter_map(|raw| {
             let tl::enums::Message::Message(m) = &raw else { return None };
             let (id, date, text, silent, group) = (m.id, i64::from(m.date), m.message.clone(), m.silent, m.grouped_id);
+            let source = crate::markup::unparse(&text, &super::spans(&text, m.entities.as_ref()));
             let media = m.media.as_ref().and_then(media_label);
-            Some(Item { id, date, text, media, silent, group })
+            Some(Item { id, date, text, source, media, silent, group })
         })
         .collect();
     Ok((items, peer.id == me))
@@ -374,16 +375,18 @@ async fn act(client: &Client, peer: PeerRef, action: &Request) -> anyhow::Result
 /// Правка запланированного. `schedule_date` есть всегда: без него Telegram взял бы обычное сообщение с тем же номером.
 async fn edit(client: &Client, peer: PeerRef, id: i32, text: Option<&String>, at: i64) -> anyhow::Result<()> {
     let at = still_ahead(client, at).await?;
+    let parsed = text.map(|t| crate::markup::parse(t));
+    let entities = parsed.as_ref().map(|(text, spans)| super::entities(text, spans));
     client
         .invoke(&tl::functions::messages::EditMessage {
             no_webpage: false,
             invert_media: false,
             peer: peer.into(),
             id,
-            message: text.cloned(),
+            message: parsed.map(|(text, _)| text),
             media: None,
             reply_markup: None,
-            entities: None,
+            entities,
             schedule_date: Some(at),
             schedule_repeat_period: None,
             quick_reply_shortcut_id: None,
@@ -433,7 +436,7 @@ impl Demo {
             }
             Request::Edit { chat, id, text, .. } => {
                 if let Some((_, i)) = self.items.iter_mut().find(|(c, i)| *c == chat && i.id == id) {
-                    i.text = text;
+                    (i.source, i.text) = (text.clone(), crate::markup::parse(&text).0);
                 }
                 vec![done(Reply::Changed { chat })]
             }
@@ -461,7 +464,7 @@ impl Demo {
 
     fn add(&mut self, chat: i64, date: i64, text: String, media: Option<String>, silent: bool, group: Option<i64>) {
         self.next += 1;
-        self.items.push((chat, Item { id: self.next, date, text, media, silent, group }));
+        self.items.push((chat, Item { id: self.next, date, source: text.clone(), text, media, silent, group }));
     }
 
     fn arrived(&mut self, chat: i64, text: String) -> Event {

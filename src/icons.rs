@@ -42,7 +42,7 @@ impl AssetSource for Icons {
 mod tests {
     use super::{Icons, variant};
     use crate::extras::IconSet;
-    use gpui_kit::{AssetSource, assets::IconName, component::IconNamed};
+    use gpui_kit::{AssetSource, assets::IconName};
 
     #[test]
     fn variants_change_only_the_line_width() {

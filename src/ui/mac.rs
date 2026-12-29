@@ -3,7 +3,7 @@
 use gpui_kit::{
     assets::IconName,
     component::{
-        Icon, IconNamed as _,
+        Icon,
         input::{Input, InputState},
     },
     prelude::FluentBuilder as _,

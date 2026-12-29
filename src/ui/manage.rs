@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{
     assets::IconName,
-    component::input::{Input, InputEvent, InputState},
+    component::input::{InputEvent, InputState},
     prelude::FluentBuilder as _,
     *,
 };

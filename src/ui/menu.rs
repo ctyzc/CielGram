@@ -178,6 +178,20 @@ impl Element for Scaled {
     }
 }
 
+/// Стикер — в избранные, GIF — в сохранённые.
+fn keep_entry(m: &Msg) -> Option<Entry> {
+    let info = m.media.as_ref()?;
+    let label = match info.kind {
+        MediaKind::Sticker => tr("В избранные стикеры", "Add to favourites"),
+        MediaKind::Video if info.animated => tr("Сохранить GIF", "Save GIF"),
+        _ => return None,
+    };
+    let (chat, id) = (m.chat_id, m.id);
+    Some(entry(IconName::Star, label, move |this, _, _| {
+        let _ = this.tg.cmds.send(Cmd::KeepMedia { chat, id });
+    }))
+}
+
 impl Cielgram {
     /// Что открыто сейчас и где.
     pub(super) fn popup(&self) -> Option<(Which, Point<Pixels>)> {
@@ -311,6 +325,7 @@ impl Cielgram {
         }
         content.extend(self.copy_photo_entry(&m));
         content.extend(self.save_entry(&m));
+        content.extend(keep_entry(&m));
         content.extend(history);
         let (pin_icon, pin_label) = if is_pinned { (IconName::PinOff, tr("Открепить", "Unpin")) } else { (IconName::Pin, tr("Закрепить", "Pin")) };
         let mut acts = Vec::new();

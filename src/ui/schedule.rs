@@ -538,7 +538,7 @@ impl Cielgram {
             div().text_sm().child(privacy::preview(privacy::on(), short(&e.text, 300)))
         }));
 
-        let (ids, at, text_id, text, has_media) = (e.ids.clone(), e.date, e.text_id, e.text.clone(), e.media.is_some());
+        let (ids, at, text_id, text, has_media) = (e.ids.clone(), e.date, e.text_id, e.source.clone(), e.media.is_some());
         let move_ids = ids.clone();
         let now_ids = ids.clone();
         let sure = self.schedule.deleting == Some(id);

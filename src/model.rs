@@ -489,8 +489,14 @@ pub enum Cmd {
     /// Загрузить историю вокруг сообщения (переход из поиска).
     Jump { chat: i64, id: i32 },
     Pin { chat: i64, id: i32, pin: bool },
-    /// Недавние стикеры и список установленных наборов.
+    /// Избранные и недавние стикеры и список установленных наборов.
     Stickers,
+    /// Сохранённые GIF.
+    Gifs,
+    /// Стикер из сообщения — в избранные, GIF — в сохранённые.
+    KeepMedia { chat: i64, id: i32 },
+    /// Убрать стикер из избранных или GIF из сохранённых; `id` — номер файла.
+    ForgetMedia { id: i64, gif: bool },
     /// Стикеры одного набора.
     StickerSet { set: i64 },
     /// Картинки стикеров для сетки.
@@ -612,8 +618,8 @@ pub enum Event {
     /// Черновики из Telegram.
     Drafts(Vec<(i64, String)>),
     Invite(Box<crate::find::Preview>),
-    /// Набор добавлен.
-    StickersAdded(String),
+    /// Наборы, избранное, недавние или сохранённые GIF изменились, возможно, на другом устройстве.
+    StickersChanged,
     /// В этом сообщении меня упомянули; приходит перед ним самим.
     Mention { chat: i64, id: i32 },
     /// Порядок закреплённых чатов сверху вниз.
@@ -661,8 +667,11 @@ pub enum Event {
     StillReady { chat: i64, id: i32, path: std::path::PathBuf },
     /// Файл кастомного эмодзи скачан.
     EmojiReady { id: i64, path: std::path::PathBuf },
-    StickerLists { recent: Vec<Sticker>, sets: Vec<(i64, String)> },
+    StickerLists { faved: Vec<Sticker>, recent: Vec<Sticker>, sets: Vec<(i64, String)> },
     StickerSet { set: i64, stickers: Vec<Sticker> },
+    Gifs(Vec<Sticker>),
+    /// Сделано по просьбе: короткая строка внизу окна.
+    Done(String),
     StickerThumb { id: i64, path: std::path::PathBuf },
     Group(crate::groups::Reply),
     Mentions { chat: i64, list: Vec<Mention> },

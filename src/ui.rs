@@ -881,6 +881,10 @@ impl Cielgram {
                 }
                 self.audio.forget((chat, id));
                 self.sync_audio(cx);
+                // Просмотр без снимка просил бы его снова и снова.
+                if self.photo_viewer.as_ref().is_some_and(|v| (v.chat, v.id) == (chat, id)) {
+                    self.close_photo(window, cx);
+                }
                 self.error = Some(tf!("Не скачалось: {error}", "Download failed: {error}"));
                 if self.selected == Some(chat) {
                     self.refresh_list(false, false, cx);
@@ -889,6 +893,7 @@ impl Cielgram {
             Event::Error(e) => {
                 // Иначе подгрузка старых сообщений не повторится.
                 self.older_pending = None;
+                self.reading.retry();
                 self.searching = false;
                 self.accounts.failed(&e);
                 self.error = Some(e);
@@ -931,9 +936,15 @@ impl Cielgram {
                     self.refresh_list(false, false, cx);
                 }
             }
-            Event::StickerLists { recent, sets } => {
+            Event::StickerLists { faved, recent, sets } => {
                 let mut st = self.sticker_tab.borrow_mut();
-                (st.recent, st.sets) = (recent, sets);
+                (st.faved, st.recent, st.sets) = (faved, recent, sets);
+                st.settle();
+                cx.notify();
+            }
+            Event::Done(text) => self.toast(text, cx),
+            Event::Gifs(gifs) => {
+                self.sticker_tab.borrow_mut().gifs = Some(gifs);
                 cx.notify();
             }
             Event::StickerSet { set, stickers } => {
@@ -1156,7 +1167,7 @@ impl Cielgram {
             }
             Event::Invite(preview) => self.invite = Some(*preview),
             // Вкладка стикеров спросит список наборов заново.
-            Event::StickersAdded(_) => self.sticker_tab.borrow_mut().reopen(),
+            Event::StickersChanged => self.sticker_tab.borrow_mut().reopen(),
             Event::Mentioned(list) => {
                 // В режиме призрака отметки не уходят, и сервер вернёт уже увиденное: так и должно быть.
                 self.mentions = list.into_iter().collect();
@@ -2965,11 +2976,6 @@ impl Cielgram {
         }
     }
 
-    fn picked_msg(&self) -> Option<Msg> {
-        let id = self.picked.get()?;
-        self.shown.borrow().iter().find(|m| m.id == id).cloned()
-    }
-
     // ---- отрисовка ----
 
     /// Ошиблись номером или аккаунтом: вернуться к первому шагу без перезапуска.
@@ -3152,7 +3158,7 @@ impl Cielgram {
             self.emoji_tab,
             std::rc::Rc::new(move |tab, cx: &mut App| {
                 tabs.update(cx, |this, cx| {
-                    if tab == crate::emoji::STICKERS {
+                    if tab >= crate::emoji::STICKERS {
                         this.sticker_tab.borrow_mut().reopen();
                     }
                     this.emoji_tab = tab;
@@ -3171,8 +3177,9 @@ impl Cielgram {
                     })
                     .ok();
             }),
-            move || {
+            move |gifs| {
                 sticker_tab::view(
+                    gifs,
                     &state,
                     &cmds,
                     std::rc::Rc::new(move |id, cx: &mut App| {

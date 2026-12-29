@@ -55,6 +55,11 @@ impl Reading {
         }
     }
 
+    /// Запрос не удался: продолжение можно просить снова.
+    pub(super) fn retry(&mut self) {
+        self.newer = None;
+    }
+
     fn held(&self, chat: i64) -> bool {
         self.held == Some(chat)
     }
@@ -193,7 +198,13 @@ impl Cielgram {
         if self.selected != Some(chat) || msgs.is_empty() || self.threaded(chat) {
             return;
         }
-        self.msgs.insert(chat, msgs);
+        let last = msgs.last().map_or(0, |m| m.id);
+        let old = self.msgs.insert(chat, msgs).unwrap_or_default();
+        if end {
+            // Пришедшее, пока ждали ответа, в него не попало.
+            let live = old.into_iter().filter(|m| m.id > last && self.live.contains(&(chat, m.id)));
+            self.msgs.entry(chat).or_default().extend(live);
+        }
         self.restore(chat, false);
         self.loaded.insert(chat);
         self.ready.insert(chat);
@@ -229,6 +240,10 @@ impl Cielgram {
         }
         self.reading.newer = None;
         let Some(list) = self.msgs.get_mut(&chat).filter(|l| l.last().is_some_and(|m| m.id == after)) else { return };
+        // Пока ждали ответа, пришло ещё: в оторванную ленту оно не легло, конец ещё впереди.
+        let last = msgs.last().map(|m| m.id);
+        let top = self.chats.iter().find(|c| c.id == chat).map_or(0, |c| c.top);
+        let end = end && !last.is_some_and(|last| top > last && self.live.contains(&(chat, top)));
         list.extend(msgs);
         if end {
             self.detached.remove(&chat);

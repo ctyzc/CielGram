@@ -152,14 +152,14 @@ async fn write_parts(
     media: &Media,
     size: u64,
     ticket: &Ticket,
-    part: &Path,
+    file: &Path,
 ) -> anyhow::Result<bool> {
     let (chat, id) = ticket.key;
     // В кэш — зашифрованным, в папку пользователя — обычным файлом.
-    let mut file: Box<dyn std::io::Write + Send> = if part.starts_with(crate::outgoing::temp_media()) {
-        Box::new(crate::vault::Writer::create(part)?)
+    let mut file: Box<dyn std::io::Write + Send> = if file.starts_with(crate::outgoing::temp_media()) {
+        Box::new(crate::vault::Writer::create(file)?)
     } else {
-        Box::new(std::fs::File::create(part)?)
+        Box::new(std::fs::File::create(file)?)
     };
     let mut got = 0u64;
     let mut shown = None;
@@ -183,12 +183,12 @@ async fn write_parts(
             it.next().await?
         } else {
             while queue.len() < PARALLEL && next < chunks {
-                let mut it = client.iter_download(media).chunk_size(CHUNK).skip_chunks(next as i32);
-                queue.push_back(tokio::spawn(async move { it.next().await }));
+                let (client, media, i) = (client.clone(), media.clone(), next as usize);
+                queue.push_back(tokio::spawn(async move { part(&client, &media, i, CHUNK as usize).await }));
                 next += 1;
             }
             match queue.pop_front() {
-                Some(task) => task.await??,
+                Some(task) => Some(task.await??),
                 None => None,
             }
         };

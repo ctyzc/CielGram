@@ -85,7 +85,10 @@ pub fn show_main() {
     if !w.is_null() {
         unsafe {
             ShowWindow(w, SW_SHOW);
-            ShowWindow(w, SW_RESTORE);
+            // Развёрнутое на весь экран окно `SW_RESTORE` сделало бы обычным.
+            if IsIconic(w) != 0 {
+                ShowWindow(w, SW_RESTORE);
+            }
             SetForegroundWindow(w);
         }
     }
@@ -173,10 +176,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 PostQuitMessage(0);
                 0
             }
+            // Проводник перезапустился: значков прежнего трея больше нет.
+            _ if msg != 0 && msg == TRAY_BORN.load(Ordering::SeqCst) => {
+                show_icon(hwnd, SHOWN.load(Ordering::SeqCst), true);
+                0
+            }
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         }
     }
 }
+
+/// Номер сообщения, которым проводник объявляет о новой панели задач.
+static TRAY_BORN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Запускает поток со скрытым окном и значком в трее.
 pub fn start() {
@@ -207,6 +218,7 @@ pub fn start() {
             if hwnd.is_null() {
                 return;
             }
+            TRAY_BORN.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::SeqCst);
             show_icon(hwnd, 0, true);
             HIDDEN.store(hwnd as isize, Ordering::SeqCst);
             SetTimer(hwnd, 1, 1000, None);

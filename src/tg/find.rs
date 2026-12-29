@@ -170,7 +170,7 @@ async fn run_one(client: &Client, tx: &Tx, refs: &Refs, cmd: Cmd) -> anyhow::Res
         }
         Cmd::AcceptInvite(Invite::Stickers(name)) => {
             client.invoke(&tl::functions::messages::InstallStickerSet { stickerset: by_name(name.clone()), archived: false }).await?;
-            let _ = tx.send(Event::StickersAdded(name)).await;
+            let _ = tx.send(Event::StickersChanged).await;
         }
         _ => {}
     }

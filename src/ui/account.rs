@@ -3,7 +3,7 @@
 
 use gpui_kit::{
     assets::IconName,
-    component::input::{Input, InputState},
+    component::input::InputState,
     *,
 };
 
