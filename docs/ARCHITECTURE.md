@@ -34,7 +34,7 @@ src/
                      manage, me, migrated, polls, qr, schedule, shared, stickers, stories, translate;
                      heavy.rs and *_demo.rs are demo data
   ui.rs              the window: login, chat list, message list, menus, panels
-  ui/                one file per screen or window; motion.rs (animation), mac.rs (shared controls),
+  ui/                one file per screen or window; motion.rs (animation), mac.rs (shared controls), feed.rs (message list),
                      bench.rs and perf.rs (timing runs in demo)
 ```
 

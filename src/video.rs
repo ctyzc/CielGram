@@ -874,7 +874,7 @@ fn play_icon(playing: bool) -> Div {
         let bar = || div().w(px(4.)).h(px(14.)).rounded(px(1.)).bg(hsla(0., 0., 1.0, 0.95));
         div().flex().gap(px(4.)).child(bar()).child(bar())
     } else {
-        div().text_color(hsla(0., 0., 1.0, 0.95)).child("▶")
+        div().child(crate::audio::play_mark(17., hsla(0., 0., 1.0, 0.95)))
     }
 }
 

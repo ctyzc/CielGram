@@ -7,6 +7,7 @@ use std::{
 };
 
 use gpui_kit::{
+    assets::IconName,
     component::input::{InputEvent, InputState},
     prelude::FluentBuilder as _,
     *,
@@ -671,7 +672,7 @@ impl Cielgram {
                     this.start_viewer((chat, id), true, window, cx);
                 }))
                 .children(picture.map(|p| img(crate::photo::file(p)).w(px(96.)).h(px(160.)).object_fit(ObjectFit::Cover)))
-                .children(video.then(|| div().absolute().right(px(6.)).bottom(px(4.)).text_xs().text_color(hsla(0., 0., 1., 0.95)).child("▶")))
+                .children(video.then(|| div().absolute().right(px(6.)).bottom(px(6.)).child(crate::audio::play_mark(12., hsla(0., 0., 1.0, 0.95)))))
         });
         let more = (person.stories.len() as i32) < self.stories.total;
         let before = person.stories.last().map_or(0, |s| s.id);
@@ -752,7 +753,7 @@ impl Cielgram {
         }));
         let picture = person.avatar.clone().or_else(|| self.avatars.get(&at.0).cloned());
         let button = |id: &'static str| {
-            div().id(id).px_3().py_1().rounded(px(10.)).bg(white(0.12)).hover(|s| s.bg(white(0.24))).cursor_pointer().text_sm()
+            div().id(id).px_3().py_1().rounded_full().bg(white(0.12)).hover(|s| s.bg(white(0.24))).cursor_pointer().text_sm()
         };
         let (peer, me, hidden) = (person.id, person.me, person.hidden);
         let header = div()
@@ -783,7 +784,9 @@ impl Cielgram {
                     }))
                     .child(if deleting { tr("Точно удалить?", "Delete for good?") } else { tr("Удалить", "Delete") })
             }))
-            .child(button("story-close").on_click(cx.listener(|this, _, window, cx| this.close_story(window, cx))).child("✕"));
+            .child(
+                button("story-close").px(px(6.)).py(px(6.)).rounded_full().on_click(cx.listener(|this, _, window, cx| this.close_story(window, cx))).child(mac::icon(IconName::X, 16., 0xffffff)),
+            );
 
         let frame = div()
             .id("story-frame")
@@ -877,7 +880,7 @@ impl Cielgram {
             .children((!me).then_some(answer))
             .children(hint.map(|h| div().text_xs().text_center().text_color(white(0.55)).child(h)));
 
-        let arrow = |id: &'static str, glyph: &'static str, by: isize, whole: bool, cx: &mut Context<Self>| {
+        let arrow = |id: &'static str, glyph: IconName, by: isize, whole: bool, cx: &mut Context<Self>| {
             div()
                 .id(id)
                 .size(px(40.))
@@ -888,8 +891,7 @@ impl Cielgram {
                 .bg(white(0.12))
                 .hover(|s| s.bg(white(0.24)))
                 .cursor_pointer()
-                .text_xl()
-                .child(glyph)
+                .child(mac::icon(glyph, 20., 0xffffff))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.story_step(by, whole, window, cx);
@@ -904,8 +906,8 @@ impl Cielgram {
                 .flex_col()
                 .items_center()
                 .gap_3()
-                .child(arrow(one, if by < 0 { "‹" } else { "›" }, by, false, cx))
-                .children(person.then(|| arrow(many, if by < 0 { "«" } else { "»" }, by, true, cx)))
+                .child(arrow(one, if by < 0 { IconName::ChevronLeft } else { IconName::ChevronRight }, by, false, cx))
+                .children(person.then(|| arrow(many, if by < 0 { IconName::ChevronsLeft } else { IconName::ChevronsRight }, by, true, cx)))
         };
         let (left, right) = (side(-1, cx), side(1, cx));
 

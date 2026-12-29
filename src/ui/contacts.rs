@@ -61,7 +61,7 @@ impl Cielgram {
                         }
                     }))
                     .child(mac::avatar(id, &name, picture, 36.))
-                    .child(div().flex_1().min_w_0().truncate().child(name));
+                    .child(div().flex_1().min_w_0().truncate().text_size(theme::text(theme::T_NAME)).font_weight(FontWeight::SEMIBOLD).child(name));
                 // Отступ по бокам у обёртки: у строк списка внешние поля не работают.
                 div().w_full().px_2().child(row).into_any_element()
                 })

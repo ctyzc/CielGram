@@ -387,6 +387,8 @@ pub struct Topic {
     pub id: i32,
     pub title: String,
     pub last_text: String,
+    /// Когда пришло последнее сообщение; 0 — неизвестно.
+    pub last_date: i64,
     pub unread: i32,
     pub read_outbox: i32,
     /// Цвет значка, 0xRRGGBB.
@@ -406,7 +408,7 @@ pub fn topic_muted(quiet: Option<i32>, chat_muted: bool, now: i64) -> bool {
 
 /// Новое сообщение темы: счётчик, подпись и место в списке — первой после закреплённых.
 /// `false` — такой темы в списке нет.
-pub fn bump_topic(list: &mut Vec<Topic>, topic: i32, id: i32, text: &str, outgoing: bool) -> bool {
+pub fn bump_topic(list: &mut Vec<Topic>, topic: i32, (id, date): (i32, i64), text: &str, outgoing: bool) -> bool {
     let Some(at) = list.iter().position(|t| t.id == topic) else { return false };
     // Уже учтено вместе со списком.
     if id <= list[at].top {
@@ -415,6 +417,7 @@ pub fn bump_topic(list: &mut Vec<Topic>, topic: i32, id: i32, text: &str, outgoi
     let mut t = list.remove(at);
     t.top = id;
     t.last_text = text.to_string();
+    t.last_date = date;
     t.unread += i32::from(!outgoing);
     let to = if t.pinned { at } else { list.iter().position(|x| !x.pinned).unwrap_or(list.len()) };
     list.insert(to, t);
@@ -1133,16 +1136,16 @@ mod tests {
 
     #[test]
     fn a_new_message_lifts_its_topic_under_the_pinned_ones() {
-        let topic = |id, pinned| super::Topic { id, title: String::new(), last_text: String::new(), unread: 0, read_outbox: 0, color: 0, pinned, closed: false, top: 10, quiet: None };
+        let topic = |id, pinned| super::Topic { id, title: String::new(), last_text: String::new(), last_date: 0, unread: 0, read_outbox: 0, color: 0, pinned, closed: false, top: 10, quiet: None };
         let mut list = vec![topic(1, true), topic(2, false), topic(3, false)];
-        assert!(super::bump_topic(&mut list, 3, 11, "новое", false));
+        assert!(super::bump_topic(&mut list, 3, (11, 70), "новое", false));
         assert_eq!(list.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 3, 2]);
         assert_eq!((list[1].unread, list[1].last_text.as_str()), (1, "новое"));
-        assert!(super::bump_topic(&mut list, 3, 11, "новое", false));
+        assert!(super::bump_topic(&mut list, 3, (11, 70), "новое", false));
         assert_eq!(list[1].unread, 1, "одно сообщение считается один раз");
-        assert!(super::bump_topic(&mut list, 1, 12, "моё", true));
+        assert!(super::bump_topic(&mut list, 1, (12, 80), "моё", true));
         assert_eq!((list[0].id, list[0].unread), (1, 0));
-        assert!(!super::bump_topic(&mut list, 9, 13, "", false), "темы ещё нет в списке");
+        assert!(!super::bump_topic(&mut list, 9, (13, 90), "", false), "темы ещё нет в списке");
     }
 
     #[test]

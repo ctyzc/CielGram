@@ -125,7 +125,7 @@ pub(super) fn tile(m: &Msg, (w, h): (f32, f32), st: &MediaState, weak: &WeakEnti
     }, |_, _, _, _| {}).absolute().top_0().left_0().size_full());
     holder
         .children(video.map(|_| {
-            div().absolute().size(px(40.)).flex().items_center().justify_center().rounded_full().bg(hsla(0., 0., 0.0, 0.55)).text_color(hsla(0., 0., 1.0, 0.95)).child("▶")
+            div().absolute().size(px(40.)).flex().items_center().justify_center().rounded_full().bg(hsla(0., 0., 0.0, 0.55)).child(crate::audio::play_mark(17., hsla(0., 0., 1.0, 0.95)))
         }))
         .children(note.map(|n| {
             div().absolute().left(px(6.)).bottom(px(6.)).px_2().rounded_full().bg(hsla(0., 0., 0.0, 0.55)).text_xs().text_color(hsla(0., 0., 1.0, 0.95)).child(n)

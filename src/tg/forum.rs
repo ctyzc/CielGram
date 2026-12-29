@@ -112,7 +112,7 @@ async fn topics(client: &Client, peer: PeerRef) -> anyhow::Result<Listed> {
             })
             .collect();
         let total = answer.count.max(0) as usize;
-        read_page(answer, &mut found);
+        read_page(answer, &dates, &mut found);
         // Ничего нового не пришло или пришло всё.
         if known.len() == before || known.len() >= total {
             found.all = true;
@@ -124,7 +124,7 @@ async fn topics(client: &Client, peer: PeerRef) -> anyhow::Result<Listed> {
     Ok(found)
 }
 
-fn read_page(answer: tl::types::messages::ForumTopics, found: &mut Listed) {
+fn read_page(answer: tl::types::messages::ForumTopics, dates: &HashMap<i32, i32>, found: &mut Listed) {
     // Последние сообщения тем: у события и у вложения без подписи своего текста нет.
     let names: HashMap<i64, String> = answer
         .users
@@ -162,6 +162,7 @@ fn read_page(answer: tl::types::messages::ForumTopics, found: &mut Listed) {
         found.list.push(Topic {
             id: t.id,
             last_text: last.get(&t.top_message).cloned().unwrap_or_default(),
+            last_date: dates.get(&t.top_message).map_or(0, |d| i64::from(*d)),
             unread: t.unread_count,
             read_outbox: t.read_outbox_max_id,
             color: t.icon_color as u32,
@@ -387,6 +388,7 @@ pub(super) async fn demo(cmd: &Cmd, tx: &Tx, sent: &mut i32) -> bool {
                 id,
                 title: title.into(),
                 last_text: format!("Последнее сообщение в теме «{title}»"),
+                last_date: crate::days::now() - i64::from(id) * 600,
                 unread,
                 read_outbox: 0,
                 color,

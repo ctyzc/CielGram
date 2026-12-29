@@ -2,6 +2,11 @@
 
 ## Не выпущено / Unreleased
 
+- **Вид ближе к Telegram для macOS:** переписка проходит под плавающей шапкой и мягко гаснет у краёв, а не обрывается.
+- **Группы с темами:** новый список тем со значками, временем и счётчиками; в открытой теме под шапкой есть вкладки, чтобы сразу перейти в другую.
+- Время на стикерах стоит в их углу, у голосовых показывается только длительность, стикеры в панели помещаются в свои столбцы.
+- В профиле человека есть кнопка звонка, в комментариях к посту — круглая кнопка «назад».
+- На экране входа кнопка возврата к другому аккаунту больше не закрывает кнопки окна.
 - **Избранные стикеры и сохранённые GIF:** отдельные разделы в панели, добавить можно из меню сообщения.
 - Чаты, в которые вы вступили или из которых вышли на другом устройстве, меняются в списке сразу, без перезапуска.
 - Сообщения, отправленные без звука, приходят без звука; настройка «не показывать текст» в уведомлениях соблюдается.
@@ -11,6 +16,11 @@
 - Скачанные программы и скрипты не запускаются щелчком, а показываются в папке.
 - Слишком большие и вытянутые картинки отправляются файлом.
 - Значок в трее возвращается после перезапуска Проводника, развёрнутое окно остаётся развёрнутым.
+- **Closer to Telegram for macOS:** the chat scrolls under the floating header and fades at the edges instead of being cut off.
+- **Groups with topics:** a new topic list with icons, times and counters; an open topic has tabs under the header to jump to another one.
+- The time sits in the corner of stickers, voice messages show only their length, and stickers in the panel fit their columns.
+- A person's profile has a call button, and post comments have a round back button.
+- On the sign-in screen the button back to another account no longer covers the window buttons.
 - **Favourite stickers and saved GIFs:** their own sections in the panel; add them from the message menu.
 - Chats you join or leave on another device change in the list at once, without a restart.
 - Messages sent silently arrive silently; the setting that hides text in notifications is respected.

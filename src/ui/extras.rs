@@ -102,7 +102,7 @@ fn pill(id: (&'static str, usize), label: &str, chosen: bool) -> Stateful<Div> {
         .px_2()
         .py_1()
         .rounded(px(theme::R_BUTTON))
-        .text_sm()
+        .text_size(theme::text(theme::T_BODY))
         .cursor_pointer()
         .text_color(c(theme::FG))
         .when(chosen, |d| d.bg(c(theme::DIALOG_ACTIVE)))
@@ -111,7 +111,7 @@ fn pill(id: (&'static str, usize), label: &str, chosen: bool) -> Stateful<Div> {
 
 /// Строка карточки с рядом вариантов под подписью.
 fn choice(label: &str, pills: Vec<Stateful<Div>>) -> AnyElement {
-    div().px_3().py_2().child(div().child(label.to_string())).child(div().flex().flex_wrap().gap_1().children(pills)).into_any_element()
+    div().px_3().py_2().text_size(theme::text(theme::T_SETTING)).child(div().child(label.to_string())).child(div().mt_1().flex().flex_wrap().gap_1().children(pills)).into_any_element()
 }
 
 impl Cielgram {

@@ -68,10 +68,14 @@ impl Cielgram {
         cx.notify();
     }
 
+    /// Звонят только живым людям: не себе, не ботам и не в группы.
+    pub(super) fn can_call(&self, id: i64) -> bool {
+        self.myself != Some(id) && id != crate::replies::CHAT && self.chats.iter().any(|c| c.id == id && matches!(c.kind, ChatKind::Contact | ChatKind::NonContact))
+    }
+
     /// Кнопка в шапке личного чата с человеком.
     pub(super) fn call_button(&self, id: i64, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let person = self.myself != Some(id) && id != crate::replies::CHAT && self.chats.iter().any(|c| c.id == id && matches!(c.kind, ChatKind::Contact | ChatKind::NonContact));
-        person.then(|| {
+        self.can_call(id).then(|| {
             mac::icon_button("call-start", IconName::Phone).on_click(cx.listener(move |this, _, _, cx| this.start_call(id, cx)))
         })
     }

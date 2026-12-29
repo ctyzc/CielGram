@@ -50,6 +50,22 @@ pub(super) fn capsule() -> Div {
     div().rounded(px(24.)).bg(c(theme::COMPOSE)).border_1().border_color(c(theme::BORDER))
 }
 
+/// Слой шапки поверх ленты: уходящее под него гаснет в цвет фона. `height` — высота шапки.
+pub(super) fn over_feed(height: f32) -> Div {
+    let back = c(theme::BACKDROP);
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .block_mouse_except_scroll()
+        .child(div().absolute().top_0().left_0().right_0().h(px(height + 14.)).bg(linear_gradient(
+            180.,
+            linear_color_stop(Hsla { a: 0.92, ..back }, 0.45),
+            linear_color_stop(Hsla { a: 0., ..back }, 1.),
+        )))
+}
+
 /// Значок-кнопка без фона, для капсул и шапки боковой панели.
 pub(super) fn icon_button(id: &'static str, name: IconName) -> Stateful<Div> {
     icon_button_id(id, name)
@@ -106,7 +122,7 @@ pub(super) fn colors(id: i64) -> (u32, u32) {
 
 /// Что написать в кружке без фото: первая буква или цифра имени, иначе значок-эмодзи.
 /// `None`: в имени только знаки, которые по одному не читаются (вышел бы пунктирный кружок).
-fn initial(name: &str) -> Option<String> {
+pub(super) fn initial(name: &str) -> Option<String> {
     let pictograph = |c: &char| matches!(u32::from(*c), 0x2600..=0x27bf | 0x1f000..=0x1faff);
     let ch = name.chars().find(|c| c.is_alphanumeric()).or_else(|| name.chars().find(pictograph))?;
     Some(ch.to_uppercase().to_string())
@@ -180,7 +196,7 @@ impl Cielgram {
             .h(px(theme::TAB_BAR))
             .p(px(3.))
             .rounded_full()
-            .bg(Hsla { a: 0.94, ..c(theme::DIALOG_OVER) })
+            .bg(Hsla { a: 0.985, ..c(theme::DIALOG_OVER) })
             .border_1()
             .border_color(c(theme::BORDER))
             .occlude()

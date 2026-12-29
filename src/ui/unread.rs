@@ -110,12 +110,13 @@ pub(super) fn line() -> Div {
     )
 }
 
-/// Следит, побывала ли строка на экране: видеть надо её низ, а окно должно быть активным.
-pub(super) fn watch(row: AnyElement, chat: i64, id: i32, this: WeakEntity<Cielgram>) -> AnyElement {
+/// Следит, побывала ли строка на экране: видеть надо её низ (не под шапкой высотой `header`),
+/// а окно должно быть активным.
+pub(super) fn watch(row: AnyElement, chat: i64, id: i32, header: f32, this: WeakEntity<Cielgram>) -> AnyElement {
     let probe = canvas(
         move |bounds, window, _| {
             let view = window.content_mask().bounds;
-            if bounds.bottom() <= view.bottom() + px(8.) && bounds.bottom() > view.top() + px(8.) {
+            if bounds.bottom() <= view.bottom() + px(8.) && bounds.bottom() > view.top() + px(header + 8.) {
                 let this = this.clone();
                 window.on_next_frame(move |_, cx| {
                     this.update(cx, |this, cx| this.saw(chat, id, cx)).ok();
@@ -326,12 +327,14 @@ impl Cielgram {
                 }
                 cx.notify();
             });
-            move |shown| mac::capsule()
-                .id("to-bottom")
+            // Счётчик рядом с кнопкой, а не внутри: кромка кнопки рисуется поверх её содержимого.
+            move |shown| div()
                 .absolute()
                 .right(px(16.))
                 .bottom(px(10. - (1. - shown) * 12.))
                 .opacity(shown.clamp(0., 1.))
+                .child(mac::capsule()
+                .id("to-bottom")
                 .size(px(theme::CAPSULE))
                 .rounded_full()
                 .flex()
@@ -341,7 +344,7 @@ impl Cielgram {
                 .occlude()
                 .hover(|s| s.bg(c(theme::DIALOG_OVER)))
                 .on_click(move |event, window, cx| click(event, window, cx))
-                .child(Icon::new(IconName::ArrowDown).size_5())
+                .child(Icon::new(IconName::ArrowDown).size_5()))
                 .children((unread > 0).then(|| {
                     div()
                         .absolute()
@@ -362,7 +365,12 @@ impl Cielgram {
                 }))
                 .into_any_element()
         });
-        div().relative().size_full().child(list).child(button).into_any_element()
+        // Строка, обрезанная полем ввода, гаснет, а не обрывается. На своём фоне затемнение было бы видно.
+        let fade = (away && extras::wallpaper().is_none()).then(|| {
+            let back = c(theme::BACKDROP);
+            div().absolute().left_0().right_0().bottom_0().h(px(18.)).bg(linear_gradient(180., linear_color_stop(Hsla { a: 0., ..back }, 0.), linear_color_stop(back, 1.)))
+        });
+        div().relative().size_full().child(list).children(fade).child(button).into_any_element()
     }
 }
 

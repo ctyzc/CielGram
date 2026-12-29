@@ -575,7 +575,7 @@ impl Cielgram {
         let other = self.accounts.list.iter().find(|a| a.id != current)?;
         let (id, label) = (other.id, title(other));
         let label = tf!("← Вернуться: {label}", "← Back to {label}");
-        Some(div().absolute().top(px(16.)).left(px(16.)).child(self.pill("account-back", &label, cx, move |_, _, cx| cx.emit(Action::Switch(id)))))
+        Some(div().absolute().top(px(48.)).left(px(16.)).child(self.pill("account-back", &label, cx, move |_, _, cx| cx.emit(Action::Switch(id)))))
     }
 }
 

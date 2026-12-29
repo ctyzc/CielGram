@@ -65,7 +65,7 @@ impl Cielgram {
                     }))
             })
             .collect();
-        let row = |title: &str, line: Div| div().px_3().py_2().child(div().child(title.to_string())).child(line).into_any_element();
+        let row = |title: &str, line: Div| div().px_3().py_2().text_size(theme::text(theme::T_SETTING)).child(div().child(title.to_string())).child(line.mt_1()).into_any_element();
         [
             row(tr("Размер шрифта", "Font size"), div().flex().flex_wrap().gap_1().children(sizes)),
             row(tr("Цвет акцента", "Accent colour"), div().flex().flex_wrap().gap_2().pt_1().children(accents)),
@@ -80,7 +80,7 @@ fn pill(id: (&'static str, usize), label: String, chosen: bool) -> Stateful<Div>
         .px_2()
         .py_1()
         .rounded(px(theme::R_BUTTON))
-        .text_sm()
+        .text_size(theme::text(theme::T_BODY))
         .cursor_pointer()
         .text_color(c(theme::FG))
         .when(chosen, |d| d.bg(c(theme::DIALOG_ACTIVE)))

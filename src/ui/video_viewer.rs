@@ -116,7 +116,7 @@ fn play_glyph(playing: bool) -> Div {
         let bar = || div().w(px(6.)).h(px(22.)).rounded(px(1.5)).bg(white(0.95));
         div().flex().gap(px(6.)).child(bar()).child(bar())
     } else {
-        div().text_size(px(24.)).text_color(white(0.95)).child("▶")
+        div().child(audio::play_mark(26., white(0.95)))
     }
 }
 

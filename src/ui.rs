@@ -20,6 +20,7 @@ mod contacts;
 mod emoji_text;
 mod export;
 mod extras;
+mod feed;
 mod filters;
 mod forum;
 mod gifs;
@@ -71,10 +72,7 @@ use gpui_kit::{
     assets::IconName,
     base::ElementExt as _,
     prelude::FluentBuilder as _,
-    component::{
-        input::{Input, InputEvent, InputState},
-        message_scroller::{MessageScroller, MessageScrollerState},
-    },
+    component::input::{Input, InputEvent, InputState},
     *,
 };
 
@@ -343,7 +341,7 @@ pub struct Cielgram {
     menu_input: Option<Entity<InputState>>,
     reply: Option<i32>,
     editing: Option<i32>,
-    scroller: Entity<MessageScrollerState>,
+    scroller: Entity<feed::FeedState>,
     phone: Entity<InputState>,
     code: Entity<InputState>,
     password: Entity<InputState>,
@@ -362,6 +360,8 @@ pub struct Cielgram {
     drafts: Drafts,
     search: Entity<InputState>,
     /// Где на экране вкладки папок: по ним переезжает черта под выбранной.
+    /// Поле ввода сейчас служит подписью к отправляемому: подсказка в нём другая.
+    captioning: bool,
     folder_marks: Rc<RefCell<Vec<gpui_kit::Bounds<Pixels>>>>,
     /// То же для вкладок поиска.
     search_marks: Rc<RefCell<Vec<gpui_kit::Bounds<Pixels>>>>,
@@ -467,9 +467,7 @@ impl Cielgram {
         // Список контактов отбирается по мере набора.
         cx.subscribe_in(&contacts_search, window, |_, _, _: &InputEvent, _, cx| cx.notify()).detach();
         let msg_search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Поиск по сообщениям, Enter", "Search messages, Enter")));
-        let scroller = cx.new(|cx| {
-            MessageScrollerState::new(0, cx).with_alignment(ListAlignment::Bottom)
-        });
+        let scroller = cx.new(feed::FeedState::new);
 
         let on_enter = |kind: u8| {
             move |this: &mut Self,
@@ -664,6 +662,7 @@ impl Cielgram {
             kept: crate::kept::Kept::new(crate::accounts::current_dir()),
             accounts: Default::default(),
             own_deleted: Default::default(),
+            captioning: false,
             folder_marks: Default::default(),
             search_marks: Default::default(),
             search_tab: 0,
@@ -3289,6 +3288,12 @@ impl Cielgram {
     /// Чаты открытой папки, подходящие под поиск, в порядке списка.
     fn main_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         self.stories_fetch();
+        let captioning = !self.staged.is_empty();
+        if captioning != self.captioning {
+            self.captioning = captioning;
+            let hint = if captioning { tr("Добавить подпись…", "Add a caption…") } else { tr("Написать сообщение…", "Write a message…") };
+            self.compose.update(cx, |s, cx| s.set_placeholder(hint, window, cx));
+        }
         let q = self.search.read(cx).value().to_lowercase();
         // Поиск открыт, пока в поле есть курсор или набранное. Ищет он по всем чатам, не по папке.
         let search_open = !q.is_empty() || self.search.focus_handle(cx).is_focused(window);
@@ -3482,7 +3487,12 @@ impl Cielgram {
         let line = self.reading.line.filter(|(c, _)| *c == chat_open && !in_thread).map(|(_, id)| id);
         let mark = self.reading.mark(chat_open);
         let detached = self.detached.contains(&chat_open);
-        let list = MessageScroller::new("history", self.scroller.clone(), move |ix, window, cx| {
+        // Лента проходит под шапкой: первая строка и переходы к сообщению отступают на её высоту.
+        let tabs = self.selected.and_then(|id| self.topic_tabs(id, window, cx));
+        let header_height = theme::HEADER + if tabs.is_some() { theme::TOPIC_TABS } else { 0. };
+        self.scroller.update(cx, |s, _| s.under(header_height));
+        let scroller = self.scroller.clone();
+        let list = feed::feed(&scroller, move |ix, window, cx| {
             // Список сообщает только о смене «прокручено / внизу», но не о том, что дошли до начала.
             // Поэтому спрашиваем о старых, когда рисуются первые строки.
             if ix < 3 {
@@ -3676,12 +3686,10 @@ impl Cielgram {
             drop(sel);
             let row = rows::row(&row_motion, key, spaced(row), window);
             match seen {
-                Some(id) => unread::watch(row, chat_open, id, this.clone()),
+                Some(id) => unread::watch(row, chat_open, id, header_height, this.clone()),
                 None => row,
             }
-        })
-        .jump_button(false)
-        .with_row_style(StyleRefinement::default().pb_0());
+        }, window, cx);
 
         // Ушли из переписки, где писали голосовое: запись отменяется.
         if let Some(rec) = &self.voice {
@@ -3733,19 +3741,11 @@ impl Cielgram {
                     .flex()
                     .flex_col()
                     .children(extras::wallpaper())
-                    .child(self.chat_header(id, &title, cx))
-                    .child(motion::Glide::new("slot-search", self.search_open.then(|| {
-                        mac::capsule()
-                            .mx_3()
-                            .mb_1()
-                            .px_3()
-                            .py_1()
-                            .child(mac::plain(&self.msg_search))
-                    })))
-                    .child(div().flex_1().min_h_0().child(if self.search_open {
+                    // При поиске результаты начинаются под шапкой, а лента уходит под неё.
+                    .child(div().flex_1().min_h_0().when(self.search_open, |d| d.pt(px(header_height + theme::HEADER))).child(if self.search_open {
                         self.results_view(id, cx)
                     } else {
-                        self.with_down_button(id, list.into_any_element(), cx)
+                        self.with_down_button(id, list, cx)
                     }))
                     // Там, где вместо поля ввода другая полоса, ответ остаётся над ней.
                     .child(motion::Glide::new("slot-reply", (self.voice.is_some() || self.selecting()).then(|| self.reply_context(cx)).flatten().map(|r| r.px_4().py_1())))
@@ -3786,6 +3786,14 @@ impl Cielgram {
                     })
                     .child(motion::Glide::new("slot-keyboard", self.reply_keyboard(id, cx)))
                     .child(motion::Glide::new("slot-toast", self.bot_toast()))
+                    .child(
+                        mac::over_feed(header_height)
+                            .child(self.chat_header(id, &title, cx))
+                            .children(tabs)
+                            .child(motion::Glide::new("slot-search", self.search_open.then(|| {
+                                mac::capsule().mx_3().mb_1().px_3().py_1().child(mac::plain(&self.msg_search).into_any_element())
+                            }))),
+                    )
             }
         };
 
@@ -3892,10 +3900,15 @@ impl Cielgram {
         let in_comments = comments.is_some();
         let (face, title, under_title) = match comments {
             Some((channel, title, name)) => (channel, title, Some(name)),
-            None => (id, self.topic_title(id, title), None),
+            None => (id, title.to_string(), None),
+        };
+        let avatar_name = under_title.clone().unwrap_or_else(|| title.clone());
+        // В открытой теме в шапке её значок и название, группа — строкой ниже.
+        let (topic_face, title, under_title) = match self.topic_title(id) {
+            Some((icon, name)) => (Some(icon), name, Some(title)),
+            None => (None, title, under_title.or_else(|| self.topics_count(id))),
         };
         let picture = if in_comments { self.avatars.get(&face).filter(|_| !privacy::on()).cloned() } else { picture };
-        let avatar_name = under_title.clone().unwrap_or_else(|| title.clone());
         let seen = self.seen_line(id).filter(|_| !typing);
         let pinned = self.pinned_capsule(id, cx);
         // Отдельные «таблетки», как в macOS: собеседник, закреп на всё свободное место, кнопки.
@@ -3908,6 +3921,7 @@ impl Cielgram {
             .items_center()
             .gap_3()
             .window_control_area(WindowControlArea::Drag)
+            .children(back)
             .child(
                 mac::capsule()
                     .id("chat-title")
@@ -3931,7 +3945,7 @@ impl Cielgram {
                         }
                         cx.notify();
                     }))
-                    .child(mac::avatar(face, &avatar_name, picture, 30.))
+                    .child(topic_face.unwrap_or_else(|| mac::avatar(face, &avatar_name, picture, 30.).into_any_element()))
                     .child(
                         div()
                             .min_w_0()
@@ -3942,7 +3956,6 @@ impl Cielgram {
                             .children(seen.map(|s| div().truncate().text_xs().line_height(rems(0.95)).text_color(c(theme::SUB)).child(s))),
                     ),
             )
-            .children(back.map(|b| div().occlude().child(b)))
             .child(div().flex_1().min_w_0().children(pinned))
             // Пока идёт выделение, вместо кнопок — круг с галочкой: выйти.
             .children(self.selecting().then(|| {
@@ -4436,7 +4449,8 @@ fn media_block(m: &Msg, st: &MediaState, weak: &WeakEntity<Cielgram>) -> Option<
                 if mi.duration > 0 {
                     sub.push(time(mi.duration));
                 }
-                if mi.size > 0 {
+                // У голосового, как в macOS, только длительность.
+                if mi.size > 0 && (!voice || sub.is_empty()) {
                     sub.push(fmt_size(mi.size));
                 }
                 sub.join(", ")
@@ -4773,17 +4787,19 @@ fn bubble(
         Some(under) => div().flex().flex_col().max_w(px(520.)).min_w(px(340.)).child(bubble).child(under),
         None => bubble,
     };
-    // Стикер лежит без пузыря; время — в полупрозрачной плашке справа снизу.
+    // Стикер лежит без пузыря; время — в тёмной плашке поверх его нижнего угла.
     if let Some(picture) = extra.take_if(|_| m.media.as_ref().is_some_and(|mi| mi.kind == MediaKind::Sticker)) {
-        let ink = hsla(0., 0., 1., 0.8);
+        let ink = hsla(0., 0., 1., 0.95);
         let time = div()
-            .flex_none()
+            .absolute()
+            .right_0()
+            .bottom_0()
             .px(px(7.))
             .rounded_full()
             .flex()
             .items_center()
             .gap(px(3.))
-            .bg(hsla(0., 0., 0.45, 0.3))
+            .bg(hsla(0., 0., 0., 0.45))
             .text_xs()
             .text_color(ink)
             .child(marks(0xffffff))
@@ -4802,9 +4818,7 @@ fn bubble(
             .children(head)
             .child(
                 div()
-                    .flex()
-                    .items_end()
-                    .gap(px(4.))
+                    .relative()
                     // Меню сообщения встаёт сбоку от стикера, а не поверх него.
                     .on_prepaint({
                         let id = m.id;
@@ -4984,7 +4998,7 @@ fn call_bubble(m: &Msg, mi: &crate::model::MediaInfo, picked: bool, weak: &WeakE
                     .flex_1()
                     .flex()
                     .flex_col()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(div().text_size(theme::text(theme::T_NAME)).font_weight(FontWeight::SEMIBOLD).child(title))
                     .child(
                         div()
                             .flex()

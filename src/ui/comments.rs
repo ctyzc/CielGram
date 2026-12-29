@@ -267,7 +267,7 @@ impl Cielgram {
 
     pub(super) fn comments_back(&self, chat: i64, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.comments.on(chat).then(|| {
-            self.pill("to-channel", tr("← К каналу", "← To the channel"), cx, move |this, window, cx| this.back_to_channel(window, cx))
+            super::mac::back_button("to-channel").on_click(cx.listener(|this, _, window, cx| this.back_to_channel(window, cx)))
                 .into_any_element()
         })
     }

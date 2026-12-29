@@ -199,7 +199,7 @@ impl Poll {
     }
 }
 
-fn plural(n: i32, ru: [&'static str; 3], en: [&'static str; 2]) -> &'static str {
+pub(crate) fn plural(n: i32, ru: [&'static str; 3], en: [&'static str; 2]) -> &'static str {
     let ru = match (n % 10, n % 100) {
         (1, x) if x != 11 => ru[0],
         (2..=4, x) if !(12..=14).contains(&x) => ru[1],

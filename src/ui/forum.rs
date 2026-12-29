@@ -3,9 +3,10 @@
 use crate::lang::tr;
 use std::collections::{HashMap, HashSet};
 
-use gpui_kit::*;
+use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
 
-use super::{Cielgram, short};
+use super::column::counter;
+use super::{Cielgram, mac, short};
 use crate::model::{Cmd, Drafts, Msg, Topic, bump_topic, in_topic, topic_muted};
 use crate::privacy;
 use crate::theme::{self, c};
@@ -32,6 +33,8 @@ pub(super) struct Forum {
     rang: HashMap<i64, i32>,
     /// Докуда тему прочитали здесь: список, запрошенный раньше отметки, счётчик не вернёт.
     seen: HashMap<(i64, i32), i32>,
+    /// Прокрутка вкладок под шапкой.
+    tabs: ScrollHandle,
     /// Группы, чей список тем скоро перечитаем.
     stale: HashSet<i64>,
 }
@@ -353,7 +356,7 @@ impl Cielgram {
     /// Пришло новое сообщение в форуме, а его тема не открыта.
     pub(super) fn count_new(&mut self, m: &Msg, cx: &mut Context<Self>) {
         let Some(list) = self.forum.topics.get_mut(&m.chat_id) else { return };
-        let known = bump_topic(list, m.topic.max(1), m.id, &crate::tg::preview_text(m), m.outgoing);
+        let known = bump_topic(list, m.topic.max(1), (m.id, m.date), &crate::tg::preview_text(m), m.outgoing);
         // Тему только что создали, переименовали или закрыли.
         if !known || m.service.is_some() {
             self.topics_stale(m.chat_id, cx);
@@ -492,36 +495,81 @@ impl Cielgram {
         }
     }
 
-    /// Кнопка «назад к темам» в шапке открытой темы.
+    /// Кнопка «назад» в шапке комментариев. К списку тем возвращает первая вкладка под шапкой.
     pub(super) fn topic_back(&self, chat: i64, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.comments.on(chat) {
-            return self.comments_back(chat, cx);
-        }
-        (self.is_forum(chat) && self.open_topic(chat).is_some()).then(|| {
-            self.pill("to-topics", tr("← Темы", "← Topics"), cx, move |this, window, cx| this.back_to_topics(chat, window, cx))
-                .into_any_element()
-        })
+        self.comments.on(chat).then(|| self.comments_back(chat, cx)).flatten()
     }
 
-    /// Заголовок чата, в открытой теме — вместе с её названием.
-    pub(super) fn topic_title(&self, chat: i64, name: &str) -> String {
-        let topic = self
-            .open_topic(chat)
-            .and_then(|id| self.forum.topics.get(&chat)?.iter().find(|t| t.id == id));
-        match topic {
-            Some(t) => format!("{name} › {}", topic_name(privacy::on(), t)),
-            None => name.to_string(),
+    /// Открытая тема форума: её значок и название для шапки чата.
+    pub(super) fn topic_title(&self, chat: i64) -> Option<(AnyElement, String)> {
+        if self.comments.on(chat) || !self.is_forum(chat) {
+            return None;
         }
+        let id = self.open_topic(chat)?;
+        let t = self.forum.topics.get(&chat)?.iter().find(|t| t.id == id)?;
+        Some((topic_icon(t, 30.).into_any_element(), topic_name(privacy::on(), t)))
+    }
+
+    /// Вкладки тем под шапкой открытой темы; первая — обратно к списку.
+    pub(super) fn topic_tabs(&self, chat: i64, _: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        if self.comments.on(chat) || !self.is_forum(chat) || self.settings_open || self.info_open {
+            return None;
+        }
+        let open = self.open_topic(chat)?;
+        let tab = |id: i32, on: bool| {
+            div()
+                .id(("topic-tab", id as usize))
+                .flex_none()
+                .h_full()
+                .relative()
+                .px(px(9.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .cursor_pointer()
+                .text_color(c(if on { theme::FG } else { theme::SUB }))
+                .hover(|s| s.text_color(c(theme::FG)))
+                .when(on, |d| d.child(div().absolute().bottom_0().left(px(7.)).right(px(7.)).h(px(2.)).rounded_full().bg(c(theme::FG))))
+        };
+        let all = tab(0, false)
+            .child(mac::icon(IconName::PanelLeft, 17., theme::SUB))
+            .child(tr("Все", "All"))
+            .on_click(cx.listener(move |this, _, window, cx| this.back_to_topics(chat, window, cx)));
+        let tabs = self.forum.topics.get(&chat).into_iter().flatten().map(|t| {
+            let (id, on) = (t.id, t.id == open);
+            let quiet = self.topic_quiet(chat, t.quiet);
+            tab(id, on)
+                .child(topic_icon(t, 18.))
+                .child(div().max_w(px(170.)).truncate().child(topic_name(privacy::on(), t)))
+                .children(quiet.then(|| mac::icon(IconName::VolumeOff, 11., theme::SUB)))
+                .children((t.unread > 0 && !on).then(|| counter(t.unread.to_string(), quiet).h(px(17.)).min_w(px(17.)).px(px(5.))))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if this.open_topic(chat) != Some(id) {
+                        this.enter_topic(chat, id, window, cx);
+                    }
+                }))
+        });
+        Some(
+            div().pb(px(theme::TOPIC_TABS - theme::CAPSULE)).px_3().child(
+                mac::capsule().h(px(theme::CAPSULE)).px(px(8.)).overflow_hidden().text_size(theme::text(theme::T_BODY)).child(
+                    div().id("topic-tabs").size_full().flex().overflow_x_scroll().track_scroll(&self.forum.tabs).child(all).children(tabs),
+                ),
+            ),
+        )
     }
 
     pub(super) fn topics_pane(&mut self, chat: i64, cx: &mut Context<Self>) -> Div {
         let name = self.chats.iter().find(|c| c.id == chat).map(|c| privacy::chat_name(privacy::on(), c)).unwrap_or_default();
         let header = self.chat_header(chat, &name, cx);
-        let hint = |t: &str| div().p_4().text_color(c(theme::SUB)).child(t.to_string()).into_any_element();
-        let rows: Vec<AnyElement> = match self.forum.topics.get(&chat) {
-            None => vec![hint(tr("Загружаю темы…", "Loading topics…"))],
-            Some(list) if list.is_empty() => vec![hint(tr("Тем пока нет", "No topics yet"))],
-            Some(list) => list.iter().map(|t| self.topic_row(chat, t, cx)).collect(),
+        let hint = |t: &str| div().p_4().flex().justify_center().text_size(theme::text(theme::T_BODY)).text_color(c(theme::SUB)).child(t.to_string());
+        let body = match self.forum.topics.get(&chat) {
+            None => hint(tr("Загружаю темы…", "Loading topics…")),
+            Some(list) if list.is_empty() => hint(tr("Тем пока нет", "No topics yet")),
+            Some(list) => {
+                let last = list.len() - 1;
+                let rows: Vec<AnyElement> = list.iter().enumerate().map(|(i, t)| self.topic_row(chat, t, i == last, cx)).collect();
+                div().w_full().max_w(px(theme::PROFILE_COLUMN)).p(px(4.)).rounded(px(theme::R_CARD)).bg(c(theme::PANEL)).children(rows)
+            }
         };
         div()
             .flex_1()
@@ -529,12 +577,21 @@ impl Cielgram {
             .relative()
             .flex()
             .flex_col()
-            .child(header)
-            .child(div().id("topics").flex_1().min_h_0().overflow_y_scroll().children(rows))
+            .child(
+                div().id("topics").flex_1().min_h_0().overflow_y_scroll().pt(px(theme::HEADER + 4.)).pb_3().px_3().flex().flex_col().items_center().child(body.flex_none()),
+            )
             .children(self.error.clone().map(|e| div().px_4().py_2().text_sm().text_color(c(theme::RED)).child(e)))
+            .child(mac::over_feed(theme::HEADER).child(header))
     }
 
-    fn topic_row(&self, chat: i64, t: &Topic, cx: &mut Context<Self>) -> AnyElement {
+    /// Сколько тем в группе — подпись под её названием.
+    pub(super) fn topics_count(&self, chat: i64) -> Option<String> {
+        let n = self.forum.topics.get(&chat).filter(|_| self.shows_topics(chat))?.len();
+        let word = crate::poll::plural(n as i32, ["тема", "темы", "тем"], ["topic", "topics"]);
+        (n > 0).then(|| format!("{n} {word}"))
+    }
+
+    fn topic_row(&self, chat: i64, t: &Topic, last_row: bool, cx: &mut Context<Self>) -> AnyElement {
         let id = t.id;
         // Режим стримера и фильтры действуют и на список тем.
         let title = topic_name(privacy::on(), t);
@@ -543,49 +600,71 @@ impl Cielgram {
         } else if self.filters.list.borrow().matches(chat, &t.last_text) {
             tr("Скрыто фильтром", "Hidden by a filter").to_string()
         } else {
-            short(&t.last_text, 90)
+            short(&t.last_text.replace('\n', " "), 120)
         };
         let quiet = self.topic_quiet(chat, t.quiet);
-        let mark = |icon| super::mac::icon(icon, 12., theme::DIALOG_TEXT);
-        let title = div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(div().min_w_0().truncate().text_color(c(theme::FG)).child(title))
-            .children(t.pinned.then(|| mark(gpui_kit::assets::IconName::Pin)))
-            .children(t.closed.then(|| mark(gpui_kit::assets::IconName::Lock)))
-            .children(quiet.then(|| mark(gpui_kit::assets::IconName::VolumeOff)));
+        let mark = |icon| mac::icon(icon, 12., theme::SUB);
+        let when = (t.last_date > 0).then(|| crate::days::in_list(t.last_date, crate::days::now(), crate::model::local_offset_secs(), crate::settings::english()));
+        let group = SharedString::from(format!("topic-row-{id}"));
         div()
             .id(("topic", id as usize))
-            .mx_3()
-            .mb_1()
-            .px_3()
-            .py_2()
+            .group(group.clone())
+            .relative()
+            .h(theme::text(56.))
+            .px(px(10.))
             .flex()
             .items_center()
-            .gap_3()
-            .rounded(px(theme::R_BOX))
+            .gap(px(12.))
+            .rounded(px(theme::R_SELECTED + 3.))
             .cursor_pointer()
             .hover(|s| s.bg(c(theme::DIALOG_OVER)))
             .on_click(cx.listener(move |this, _, window, cx| this.enter_topic(chat, id, window, cx)))
-            .child(div().size(px(12.)).flex_none().rounded_full().bg(c(t.color)))
+            .children((!last_row).then(|| div().absolute().bottom_0().left(px(58.)).right(px(10.)).h(px(1.)).bg(c(theme::SEPARATOR))))
+            .child(topic_icon(t, 36.))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(title)
-                    .child(div().truncate().text_sm().text_color(c(theme::DIALOG_TEXT)).child(last)),
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .line_height(theme::text(18.))
+                            .child(div().min_w_0().truncate().text_size(theme::text(theme::T_NAME)).font_weight(FontWeight::SEMIBOLD).text_color(c(theme::FG)).child(title))
+                            .children(t.closed.then(|| mark(IconName::Lock)))
+                            .children(quiet.then(|| mark(IconName::VolumeOff)))
+                            .child(div().flex_1())
+                            .children(when.map(|w| div().flex_none().text_size(theme::text(theme::T_TIME)).text_color(c(theme::SUB)).child(w))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .h(theme::text(20.))
+                            .child(div().flex_1().min_w_0().truncate().text_size(theme::text(theme::T_BODY)).text_color(c(theme::DIALOG_TEXT)).child(last))
+                            .children((t.unread > 0).then(|| counter(t.unread.to_string(), quiet)))
+                            .children((t.pinned && t.unread == 0).then(|| mac::icon(IconName::Pin, 14., theme::SUB))),
+                    ),
             )
-            .children((t.unread > 0).then(|| {
-                div()
-                    .flex_none()
-                    .px_2()
-                    .rounded_full()
-                    .bg(c(theme::out_bg()))
-                    .text_color(c(theme::out_fg()))
-                    .text_xs()
-                    .child(t.unread.to_string())
-            }))
             .into_any_element()
     }
+}
+
+/// Значок темы: первая буква на её цвете, у общей — решётка.
+fn topic_icon(t: &Topic, size: f32) -> Div {
+    let general = t.id == 1;
+    let letter = if general { "#".to_string() } else { mac::initial(&topic_name(privacy::on(), t)).unwrap_or_else(|| "#".into()) };
+    div()
+        .flex_none()
+        .size(px(size))
+        .rounded(px(size * 0.32))
+        .flex()
+        .items_center()
+        .justify_center()
+        .font_weight(FontWeight::SEMIBOLD)
+        .line_height(px(size))
+        .map(|d| if general { d.text_size(px(size * 0.8)).text_color(c(theme::SUB)) } else { d.bg(c(t.color)).text_size(px(size * 0.5)).text_color(c(theme::OUT_FG)) })
+        .child(letter)
 }

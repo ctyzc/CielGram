@@ -202,6 +202,7 @@ pub(super) fn view(
                             .id(("sticker", i))
                             .group(group)
                             .relative()
+                            .min_w_0()
                             .w(relative(1. / cols as f32))
                             .h(px(cell))
                             .flex()
@@ -214,7 +215,8 @@ pub(super) fn view(
                             .children(remove)
                             .on_click(move |_, _, cx| on_send(id, cx))
                     });
-                    div().flex().h(px(cell)).children(cells.collect::<Vec<_>>())
+                    // Без своей ширины ряд брал её по картинкам и не помещался в панель.
+                    div().w_full().flex().h(px(cell)).children(cells.collect::<Vec<_>>())
                 })
                 .collect::<Vec<_>>();
             if !missing.is_empty() {
@@ -231,10 +233,12 @@ pub(super) fn view(
     div()
         .flex_1()
         .min_h_0()
+        .w_full()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap_1()
-        .when(!gifs, |d| d.child(div().id("sticker-sets").flex().gap_1().overflow_x_scroll().children(chips)))
+        .when(!gifs, |d| d.child(div().id("sticker-sets").flex_none().w_full().min_w_0().flex().gap_1().overflow_x_scroll().children(chips)))
         .child(body)
         .into_any_element()
 }
