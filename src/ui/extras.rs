@@ -543,7 +543,7 @@ impl Cielgram {
         self.error = None;
         self.compose.update(cx, |s, cx| s.set_value("", window, cx));
         let reply_to = self.take_reply();
-        let _ = self.dispatch(Cmd::Send { chat, text, reply_to, quote: None });
+        let _ = self.dispatch(Cmd::Send { chat, text, reply_to, quote: None, plain: false });
         self.picked.set(None);
         cx.notify();
     }

@@ -87,7 +87,7 @@ fn warning(in_call: bool, uploading: bool, unsent: usize, saving: bool) -> Optio
     }
 }
 
-type Saved = (Drafts, HashMap<(i64, i32), String>);
+type Saved = (Drafts, Drafts<(i64, i32)>);
 
 struct Watcher {
     id: u32,

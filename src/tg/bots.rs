@@ -106,6 +106,17 @@ fn explain(error: &str) -> String {
     }
 }
 
+/// Бот поменял команды или кнопку меню: то, что узнали при открытии чата, устарело.
+pub(super) fn event(u: &tl::enums::Update) -> Option<Event> {
+    let chat = match u {
+        tl::enums::Update::BotCommands(x) => super::live::peer_id(&x.peer),
+        // Переписка с ботом носит его же номер.
+        tl::enums::Update::BotMenuButton(x) => x.bot_id,
+        _ => return None,
+    };
+    Some(Event::Bot(Reply::Changed { chat }))
+}
+
 fn found(refs: &Refs, chat: i64) -> anyhow::Result<PeerRef> {
     refs.lock().ok().and_then(|r| r.get(&chat).copied()).context(tr("чат не найден", "chat not found"))
 }

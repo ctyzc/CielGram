@@ -48,6 +48,7 @@ struct Info {
     name: String,
     muted: bool,
     archived: bool,
+    forum: bool,
     unread: u32,
     top: i32,
 }
@@ -58,7 +59,7 @@ struct Counter(HashMap<i64, Info>);
 
 impl Counter {
     fn new(chats: Vec<Chat>) -> Self {
-        Self(chats.into_iter().map(|c| (c.id, Info { name: c.name, muted: c.muted, archived: c.archived, unread: c.unread.max(0) as u32, top: c.top })).collect())
+        Self(chats.into_iter().map(|c| (c.id, Info { name: c.name, muted: c.muted, archived: c.archived, forum: c.forum, unread: c.unread.max(0) as u32, top: c.top })).collect())
     }
 
     fn mute(&mut self, changed: &[(i64, bool)]) {
@@ -70,15 +71,20 @@ impl Counter {
     }
 
     /// Входящее сообщение. Возвращает имя чата, если о нём стоит сообщить: у чата есть звук
-    /// или в сообщении упомянули меня.
-    fn incoming(&mut self, chat: i64, id: i32, name: &str, mentioned: bool, quiet: bool) -> Option<String> {
-        let info = self.0.entry(chat).or_insert_with(|| Info { name: name.to_string(), muted: quiet, archived: false, unread: 0, top: 0 });
+    /// или в сообщении упомянули меня. `topic` — молчит ли тема форума, для остальных `None`.
+    fn incoming(&mut self, chat: i64, id: i32, name: &str, mentioned: bool, quiet: bool, topic: Option<bool>) -> Option<String> {
+        let info = self.0.entry(chat).or_insert_with(|| Info { name: name.to_string(), muted: quiet, archived: false, forum: false, unread: 0, top: 0 });
         if id <= info.top {
             return None;
         }
         info.top = id;
         info.unread += 1;
-        (!info.muted || mentioned).then(|| info.name.clone())
+        (!topic.unwrap_or(info.muted) || mentioned).then(|| info.name.clone())
+    }
+
+    /// Со звуком ли чат, если это форум: в нём решает тема.
+    fn forum_muted(&self, chat: i64) -> Option<bool> {
+        self.0.get(&chat).filter(|c| c.forum).map(|c| c.muted)
     }
 
     fn apply(&mut self, event: &Event) {
@@ -174,6 +180,8 @@ async fn listen(root: PathBuf, dir: PathBuf, tx: async_channel::Sender<Watch>, m
     let _ = std::fs::create_dir_all(&avatars);
     // Чьи фото уже качаются для уведомлений.
     let mut asked = HashSet::new();
+    // Звук тем форумов, о которых уже спросили.
+    let mut topics: HashMap<(i64, i32), Option<i32>> = HashMap::new();
     let gate = Arc::new(tokio::sync::Semaphore::new(2));
     loop {
         tokio::select! {
@@ -194,7 +202,19 @@ async fn listen(root: PathBuf, dir: PathBuf, tx: async_channel::Sender<Watch>, m
                         // Чата ещё нет в кэше списка: звук берём из настроек.
                         let quiet = rules.newcomer(chat, Scope::of(kind), now_secs());
                         if !filters.matches(chat, m.text()) {
-                            if let Some(name) = counter.incoming(chat, m.id(), &name, m.mentioned(), quiet.unwrap_or(false)) {
+                            let topic = match counter.forum_muted(chat) {
+                                Some(muted) => {
+                                    let message: &grammers_client::message::Message = &m;
+                                    let topic = super::forum::place(&message.raw).0.max(1);
+                                    if let (None, Ok(Some(peer))) = (topics.get(&(chat, topic)), m.peer_ref().await) {
+                                        topics.insert((chat, topic), super::forum::sound(&client, peer, topic).await);
+                                    }
+                                    let own = topics.get(&(chat, topic)).copied().flatten();
+                                    Some(crate::model::topic_muted(own, muted, now_secs()))
+                                }
+                                None => None,
+                            };
+                            if let Some(name) = counter.incoming(chat, m.id(), &name, m.mentioned(), quiet.unwrap_or(false), topic) {
                                 if now_secs() - m.date().as_second() < FRESH {
                                     let text = if m.text().is_empty() { tr("Вложение", "Attachment").to_string() } else { m.text().chars().take(120).collect() };
                                     let _ = tx.send(Watch::Message { id: chat, chat: name, text }).await;
@@ -213,6 +233,9 @@ async fn listen(root: PathBuf, dir: PathBuf, tx: async_channel::Sender<Watch>, m
                         let caller = |user| counter.0.get(&user).map(|c| c.name.clone()).unwrap_or_default();
                         if let Some(news) = super::calls::update(&r.raw).and_then(|u| call_news(u, now_secs(), caller)) {
                             let _ = tx.send(news).await;
+                        }
+                        if let Some((chat, topic, quiet)) = super::forum::sound_update(&r.raw) {
+                            topics.insert((chat, topic), quiet);
                         }
                         if let Some(changed) = rules.apply(&r.raw, now_secs()) {
                             counter.mute(&changed);
@@ -255,10 +278,10 @@ mod tests {
         let mut c = Counter::new(vec![chat(1, false, 2, 10), chat(2, true, 5, 10)]);
         assert_eq!(c.total(), 2);
         // Уже учтённое в списке не считается.
-        assert_eq!(c.incoming(1, 10, "x", false, false), None);
-        assert_eq!(c.incoming(1, 11, "x", false, false).as_deref(), Some("чат 1"));
-        assert_eq!(c.incoming(2, 11, "x", false, false), None);
-        assert_eq!(c.incoming(3, 1, "новый", false, false).as_deref(), Some("новый"));
+        assert_eq!(c.incoming(1, 10, "x", false, false, None), None);
+        assert_eq!(c.incoming(1, 11, "x", false, false, None).as_deref(), Some("чат 1"));
+        assert_eq!(c.incoming(2, 11, "x", false, false, None), None);
+        assert_eq!(c.incoming(3, 1, "новый", false, false, None).as_deref(), Some("новый"));
         assert_eq!(c.total(), 4);
         c.apply(&Event::ReadInbox { chat: 1, unread: 0, max: 0 });
         c.apply(&Event::ChatFlags { chat: 3, muted: Some(true), archived: None, unread_mark: None });
@@ -269,10 +292,13 @@ mod tests {
     fn mentions_and_expired_mutes_are_heard() {
         let chat = |id, muted| Chat { id, name: format!("чат {id}"), last_text: String::new(), last_date: 0, unread: 1, kind: crate::model::ChatKind::Group, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted, archived: false, unread_mark: false, forum: false, top: 1 };
         let mut c = Counter::new(vec![chat(1, true), chat(2, true)]);
-        assert_eq!(c.incoming(1, 2, "x", true, false).as_deref(), Some("чат 1"));
+        assert_eq!(c.incoming(1, 2, "x", true, false, None).as_deref(), Some("чат 1"));
         assert_eq!(c.total(), 0);
+        // В форуме решает звук темы, а не группы.
+        assert_eq!(c.incoming(1, 3, "x", false, false, Some(false)).as_deref(), Some("чат 1"));
+        assert_eq!(c.incoming(1, 4, "x", false, false, Some(true)), None);
         c.mute(&[(1, false)]);
-        assert_eq!(c.total(), 2);
+        assert_eq!(c.total(), 4);
     }
 
     #[test]

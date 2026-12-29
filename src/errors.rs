@@ -56,6 +56,8 @@ pub fn friendly(error: &str) -> String {
         ("PHONE_CODE_EMPTY", tr("Введите код", "Enter the code")),
         ("sign up with official", tr("Этот номер ещё не зарегистрирован в Telegram. Сначала создайте аккаунт в официальном приложении.", "This number has no Telegram account yet. Create one in the official app first.")),
         ("CHAT_GUEST_SEND_FORBIDDEN", tr("Чтобы писать здесь, нужно вступить в группу обсуждения", "Join the discussion group to write here")),
+        ("TOPIC_CLOSED", tr("Тема закрыта: писать в неё нельзя", "This topic is closed: you cannot write in it")),
+        ("TOPIC_DELETED", tr("Этой темы больше нет", "This topic no longer exists")),
         ("CHAT_WRITE_FORBIDDEN", tr("Писать сюда нельзя", "You cannot write here")),
         ("USER_BANNED_IN_CHANNEL", tr("Telegram ограничил вам отправку в группы и каналы", "Telegram has limited your messages to groups and channels")),
         ("MESSAGE_TOO_LONG", tr("Сообщение слишком длинное", "The message is too long")),

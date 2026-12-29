@@ -212,7 +212,7 @@ impl Cielgram {
     /// Долистали до конца куска: просим продолжение.
     pub(super) fn load_newer(&mut self) {
         let Some(chat) = self.selected else { return };
-        if !self.detached.contains(&chat) || !self.ready.contains(&chat) || self.threaded(chat) {
+        if !self.detached.contains(&chat) || !self.ready.contains(&chat) || self.comments.on(chat) || self.shows_topics(chat) {
             return;
         }
         let Some(after) = self.msgs.get(&chat).and_then(|l| l.last()).map(|m| m.id) else { return };
@@ -220,11 +220,14 @@ impl Cielgram {
             return;
         }
         self.reading.newer = Some((chat, after));
-        let _ = self.tg.cmds.send(Cmd::Newer { chat, after });
+        let _ = self.tg.cmds.send(match self.open_topic(chat) {
+            Some(topic) => Cmd::TopicNewer { chat, topic, after },
+            None => Cmd::Newer { chat, after },
+        });
     }
 
     pub(super) fn on_newer(&mut self, chat: i64, after: i32, msgs: Vec<Msg>, end: bool, cx: &mut Context<Self>) {
-        if self.reading.newer != Some((chat, after)) || !self.detached.contains(&chat) || self.threaded(chat) {
+        if self.reading.newer != Some((chat, after)) || !self.detached.contains(&chat) || self.comments.on(chat) {
             return;
         }
         self.reading.newer = None;

@@ -180,6 +180,8 @@ pub struct Answer {
 pub enum Reply {
     Answer { chat: i64, id: i32, data: Vec<u8>, result: Result<Answer, String> },
     Info { chat: i64, info: Result<BotChat, String> },
+    /// Бот поменял команды или кнопку меню.
+    Changed { chat: i64 },
     App { launch: crate::miniapp::Launch, page: Result<crate::miniapp::Page, String> },
     AppInvoked { bot: i64, req: String, result: Result<String, String> },
     /// Бот найден; `None` — это не бот или такого имени нет.

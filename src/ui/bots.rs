@@ -138,6 +138,12 @@ impl Cielgram {
                     self.bots.asked.remove(&chat);
                 }
             },
+            Reply::Changed { chat } => {
+                self.bots.asked.remove(&chat);
+                if self.selected == Some(chat) {
+                    self.bot_opened(chat);
+                }
+            }
             Reply::App { launch, page } => self.mini_open(launch, page, window, cx),
             Reply::AppInvoked { bot, req, result } => self.mini_invoked(bot, req, result),
             Reply::Answer { chat, id, data, result } => {
@@ -164,6 +170,8 @@ impl Cielgram {
                 }
             }
             Reply::Resolved { username, chat, start } => match chat {
+                // Пока искали, ушли в другой чат или открыли окно: туда не выдёргиваем.
+                _ if !super::find::answer_wanted(self.asked.take(), self.selected, self.busy() || self.voice.is_some()) => {}
                 Some(found) => {
                     let id = found.id;
                     if !self.chats.iter().any(|c| c.id == id) {
@@ -214,6 +222,7 @@ impl Cielgram {
                 self.open_chat(id, window, cx);
             }
             None => {
+                self.asked = Some(self.selected);
                 let _ = self.tg.cmds.send(Cmd::Bot(Request::Resolve { username, start }));
             }
         }
@@ -263,7 +272,7 @@ impl Cielgram {
                     self.reply = Some(msg);
                 }
                 let reply_to = self.take_reply();
-                let _ = self.dispatch(Cmd::Send { chat, text: label, reply_to, quote: None });
+                let _ = self.dispatch(Cmd::Send { chat, text: label, reply_to, quote: None, plain: true });
                 if single_use {
                     self.bots.hidden.insert(chat, msg);
                 }
@@ -292,7 +301,7 @@ impl Cielgram {
             self.compose.update(cx, |s, cx| s.set_value("", window, cx));
         }
         let reply_to = self.take_reply();
-        let _ = self.dispatch(Cmd::Send { chat, text: line, reply_to, quote: None });
+        let _ = self.dispatch(Cmd::Send { chat, text: line, reply_to, quote: None, plain: false });
         cx.notify();
     }
 
@@ -440,7 +449,7 @@ impl Cielgram {
                     let _ = this.tg.cmds.send(Cmd::Bot(Request::Start { chat, param }));
                 }
                 None => {
-                    let _ = this.dispatch(Cmd::Send { chat, text: "/start".into(), reply_to: None, quote: None });
+                    let _ = this.dispatch(Cmd::Send { chat, text: "/start".into(), reply_to: None, quote: None, plain: false });
                 }
             }
             cx.notify();

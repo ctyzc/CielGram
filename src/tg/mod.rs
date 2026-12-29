@@ -1061,7 +1061,7 @@ async fn run(
         });
     }
     // Чат на экране: для него одного переспрашиваем закреплённое сообщение.
-    let mut opened = 0;
+    let mut opened = (0, None);
 
     // Команды не должны ждать друг друга: долгая загрузка не задерживает отправку.
     // Тексты и файлы идут своими очередями, чтобы сохранять порядок отправки.
@@ -1095,8 +1095,10 @@ async fn run(
         tokio::select! {
             biased;
             cmd = cmds.recv() => {
-                if let Some(Cmd::OpenChat(id)) = &cmd {
-                    opened = *id;
+                match &cmd {
+                    Some(Cmd::OpenChat(id)) => opened = (*id, None),
+                    Some(Cmd::OpenTopic { chat, topic }) => opened = (*chat, Some(*topic)),
+                    _ => {}
                 }
                 while farewell.try_join_next().is_some() {}
                 let Some(cmd) = cmd else {
@@ -1185,7 +1187,7 @@ async fn run(
                             stories::run(&client, &tx, &refs, request).await;
                         });
                     }
-                    cmd @ (Cmd::SaveDraft { .. } | Cmd::ReadUpTo { .. } | Cmd::ReadTopic { .. } | Cmd::ReadMentions { .. } | Cmd::MarkRead { .. } | Cmd::MarkUnread { .. }
+                    cmd @ (Cmd::SaveDraft { .. } | Cmd::ReadUpTo { .. } | Cmd::ReadTopic { .. } | Cmd::ReadTopics { .. } | Cmd::ReadMentions { .. } | Cmd::MarkRead { .. } | Cmd::MarkUnread { .. }
                         | Cmd::Edit { .. } | Cmd::React { .. } | Cmd::DeleteMany { .. } | Cmd::Pin { .. } | Cmd::PinChat { .. } | Cmd::PinInFolder { .. } | Cmd::FolderChat { .. } | Cmd::ReorderPins { .. } | Cmd::Mute { .. } | Cmd::MuteFor { .. } | Cmd::Archive { .. }) => {
                         let (client, tx, refs) = (client.clone(), tx.clone(), refs.clone());
                         farewell.spawn(async move { run_cmd(&client, &tx, &refs, cmd).await });
@@ -1256,7 +1258,7 @@ async fn run(
                             live::save_notify();
                         } else if let Some(u) = calls::update(&r.raw) {
                             calls.update(u);
-                        } else if let Some(ev) = raw_event(&r.raw).or_else(|| live::event(&r.raw)) {
+                        } else if let Some(ev) = raw_event(&r.raw).or_else(|| live::event(&r.raw)).or_else(|| forum::event(&r.raw)).or_else(|| bots::event(&r.raw)) {
                             if let (Event::Reactions { list, .. }, Some(p)) = (&ev, previews()) {
                                 emoji::want_ids(p, &client, &tx, list.iter().filter_map(|r| crate::reactions::custom_id(&r.emoji)).collect());
                             }
@@ -1284,14 +1286,15 @@ async fn run(
 }
 
 /// Отправка набранного текста. Без связи ждёт и уходит ровно один раз.
-async fn send_text(client: &Client, tx: &Tx, peer: PeerRef, chat: i64, text: &str, reply_to: Option<i32>, quote: Option<Quote>) -> anyhow::Result<()> {
+#[allow(clippy::too_many_arguments)]
+async fn send_text(client: &Client, tx: &Tx, peer: PeerRef, chat: i64, text: &str, reply_to: Option<i32>, quote: Option<Quote>, plain: bool) -> anyhow::Result<()> {
     use grammers_client::tl;
-    let (plain, spans) = crate::markup::parse(text);
+    let (words, spans) = if plain { (text.to_string(), Vec::new()) } else { crate::markup::parse(text) };
     // Упоминанию по имени нужен ключ доступа, его подставляет только сам grammers.
     let sent = if quote.is_none() && spans.iter().any(|s| matches!(s.kind, SpanKind::Mention(_))) {
         Some(client.send_message(peer, text_message(text).reply_to(reply_to)).await?)
     } else {
-        let marks = entities(&plain, &spans).into_iter().filter(|e| !matches!(e, tl::enums::MessageEntity::MentionName(_))).collect();
+        let marks = entities(&words, &spans).into_iter().filter(|e| !matches!(e, tl::enums::MessageEntity::MentionName(_))).collect();
         let (quote_text, quote_entities, quote_offset) = match quote {
             Some(q) => {
                 let marks = entities(&q.text, &q.spans);
@@ -1302,7 +1305,7 @@ async fn send_text(client: &Client, tx: &Tx, peer: PeerRef, chat: i64, text: &st
         let reply = reply_to.map(|id| {
             tl::types::InputReplyToMessage { reply_to_msg_id: id, top_msg_id: None, reply_to_peer_id: None, quote_text, quote_entities, quote_offset, monoforum_peer_id: None, todo_item_id: None, poll_option: None, quote_rich: None }.into()
         });
-        let request = outbox::request(peer, plain, marks, reply);
+        let request = outbox::request(peer, words, marks, reply);
         match outbox::deliver(client, tx, chat, &request).await? {
             // Уже ушло: не вышло перечитать — сообщение придёт с обновлением списка.
             Some(id) => client.get_messages_by_id(peer, &[id]).await.ok().and_then(|mut found| found.pop().flatten()),
@@ -2173,9 +2176,9 @@ async fn handle_cmd(
             });
         }
         Cmd::LoadOlder { chat, before_id } => history(client, tx, refs, chat, before_id, true).await?,
-        Cmd::Send { chat, text, reply_to, quote } => {
+        Cmd::Send { chat, text, reply_to, quote, plain } => {
             let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
-            send_text(client, tx, peer, chat, &text, reply_to, quote).await?;
+            send_text(client, tx, peer, chat, &text, reply_to, quote, plain).await?;
         }
         Cmd::SendVoice { chat, voice, reply_to } => {
             let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
@@ -2379,8 +2382,13 @@ async fn handle_cmd(
             }
             outgoing::forget_pasted(sent);
         }
-        Cmd::Search { chat, query } => {
+        Cmd::Search { chat, topic, query } => {
             let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
+            if let Some(topic) = topic {
+                let msgs = forum::search(client, tx, peer, chat, topic, &query).await?;
+                let _ = tx.send(Event::SearchResults { chat, query, msgs }).await;
+                return Ok(());
+            }
             let mut it = client.search_messages(peer).query(&query);
             let mut msgs = Vec::new();
             while let Some(m) = it.next().await? {
@@ -2404,6 +2412,15 @@ async fn handle_cmd(
         Cmd::Jump { chat, id } => {
             let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
             let (peer, real) = migrated::route(client, chat, peer, id).await?;
+            // У сообщения темы соседи — из его же темы, а не из всей группы.
+            if real == id && peer.id.kind() == grammers_session::types::PeerKind::Channel {
+                let target = client.get_messages_by_id(peer, &[id]).await?.pop().flatten();
+                if let Some(topic) = target.map(|m| forum::place(&m.raw).0).filter(|t| *t > 1) {
+                    let msgs = forum::around(client, tx, peer, chat, topic, id).await?;
+                    let _ = tx.send(Event::Around { chat, msgs, target: id }).await;
+                    return Ok(());
+                }
+            }
             let mut it = client.iter_messages(peer).offset_id(real.saturating_add(21)).limit(41);
             let mut msgs = Vec::new();
             while let Some(m) = it.next().await? {
@@ -2518,13 +2535,13 @@ async fn handle_cmd(
             let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
             client.invoke(&tl::functions::messages::ReadMentions { peer: peer.into(), top_msg_id: None }).await?;
         }
-        Cmd::SaveDraft { chat, text } => {
+        Cmd::SaveDraft { chat, topic, text } => {
             let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
             client
                 .invoke(&tl::functions::messages::SaveDraft {
                     no_webpage: false,
                     invert_media: false,
-                    reply_to: None,
+                    reply_to: forum::draft_place(topic),
                     peer: peer.into(),
                     message: text,
                     entities: None,
@@ -2599,17 +2616,21 @@ async fn handle_cmd(
                 }
             }
         }
-        Cmd::Pin { chat, id, pin } => {
+        Cmd::Pin { chat, topic, id, pin } => {
             let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
             let (target, real) = migrated::route(client, chat, peer, id).await?;
             if pin { client.pin_message(target, real).await?; } else { client.unpin_message(target, real).await?; }
+            if let Some(topic) = topic {
+                forum::pinned(client, tx, peer, chat, topic).await;
+                return Ok(());
+            }
             let msg = latest_pinned(client, tx, chat, peer).await;
             let _ = tx.send(Event::Pinned { chat, msg }).await;
         }
         cmd @ (Cmd::Stickers | Cmd::StickerSet { .. } | Cmd::StickerThumbs { .. } | Cmd::SendSticker { .. }) => {
             stickers::run(client, tx, refs, cmd).await?
         }
-        cmd @ (Cmd::Topics { .. } | Cmd::OpenTopic { .. } | Cmd::TopicOlder { .. } | Cmd::ReadTopic { .. }) => {
+        cmd @ (Cmd::Topics { .. } | Cmd::TopicSound { .. } | Cmd::TopicNewer { .. } | Cmd::ReadTopics { .. } | Cmd::OpenTopic { .. } | Cmd::TopicOlder { .. } | Cmd::ReadTopic { .. }) => {
             forum::run(client, tx, refs, cmd).await?
         }
         Cmd::TranslateText { ticket, text, lang } => {
@@ -3117,7 +3138,7 @@ pub fn demo() -> Handle {
                             let _ = ev_tx.send(event).await;
                         }
                     }
-                    Cmd::Search { chat, query } => {
+                    Cmd::Search { chat, query, .. } => {
                         let q = query.to_lowercase();
                         let msgs: Vec<Msg> = (1..=30)
                             .filter(|i| format!("привет сообщение {i}").contains(&q))
@@ -3498,7 +3519,7 @@ pub fn demo() -> Handle {
                         let _ = ev_tx.send(Event::New(msg)).await;
                         let _ = ev_tx.send(ready).await;
                     }
-                    Cmd::Send { chat, text, reply_to, quote } => {
+                    Cmd::Send { chat, text, reply_to, quote, .. } => {
                         let (text, spans) = crate::markup::parse(&text);
                         sent += 1;
                         let _ = ev_tx

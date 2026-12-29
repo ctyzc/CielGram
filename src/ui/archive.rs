@@ -150,9 +150,12 @@ impl Cielgram {
 
     /// Отмечает прочитанным всё, что лежит в архиве.
     pub(super) fn read_archive(&mut self) {
+        let unread: Vec<i64> = self.chats.iter().filter(|ch| ch.archived && ch.unread > 0).map(|ch| ch.id).collect();
+        for chat in unread {
+            self.mark_all_read(chat);
+        }
         for ch in self.chats.iter_mut().filter(|ch| ch.archived && (ch.unread > 0 || ch.unread_mark)) {
             if ch.unread > 0 {
-                let _ = self.tg.cmds.send(Cmd::MarkRead { chat: ch.id });
                 ch.unread = 0;
             }
             if ch.unread_mark {

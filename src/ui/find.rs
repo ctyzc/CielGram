@@ -88,22 +88,30 @@ impl Cielgram {
             let _ = self.tg.cmds.send(Cmd::CheckInvite(link));
             return true;
         }
+        // Ссылка для участников: группу без имени открываем, только если она уже в списке.
+        if let Some((id, msg)) = crate::find::member_link(url).filter(|(id, _)| self.chats.iter().any(|c| c.id == *id)) {
+            self.open_at(id, Some(msg), window, cx);
+            return true;
+        }
         let Some((username, msg)) = crate::find::public_link(url) else { return false };
         match self.chats.iter().find(|c| c.username.eq_ignore_ascii_case(&username)).map(|c| c.id) {
-            Some(id) => {
-                let same = self.selected == Some(id);
-                self.jump_after = msg.map(|msg| (id, msg));
-                self.open_chat(id, window, cx);
-                if same {
-                    self.finish_jump(id, cx);
-                }
-            }
+            Some(id) => self.open_at(id, msg, window, cx),
             None => {
                 self.asked = Some(self.selected);
                 let _ = self.tg.cmds.send(Cmd::OpenLink { username, msg });
             }
         }
         true
+    }
+
+    fn open_at(&mut self, id: i64, msg: Option<i32>, window: &mut Window, cx: &mut Context<Self>) {
+        let same = self.selected == Some(id);
+        self.jump_after = msg.map(|msg| (id, msg));
+        self.open_chat(id, window, cx);
+        // У форума общей истории нет, ждать её незачем: тему найдём по самому сообщению.
+        if same || self.is_forum(id) {
+            self.finish_jump(id, cx);
+        }
     }
 
     /// Вопрос перед вступлением по приглашению или добавлением набора.

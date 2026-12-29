@@ -42,7 +42,7 @@ pub(super) fn event(u: &tl::enums::Update) -> Option<Event> {
             }).collect();
             Some(Event::PinOrder { order, archived: x.folder_id == Some(1) })
         }
-        // Черновики тем форума и переписок внутри каналов пока не переносим.
+        // Черновики тем форума — в `forum.rs`, переписок внутри каналов пока не переносим.
         U::DraftMessage(x) if x.top_msg_id.is_none() && x.saved_peer_id.is_none() => {
             Some(Event::Drafts(vec![(peer_id(&x.peer), draft_text(&x.draft))]))
         }
@@ -58,7 +58,7 @@ pub(super) fn draft_text(d: &tl::enums::DraftMessage) -> String {
 }
 
 /// То, ради чего надо переспросить Telegram: папки и закреплённое сообщение чата.
-pub(super) fn refresh(client: &Client, tx: &Tx, refs: &Refs, u: &tl::enums::Update, opened: i64) {
+pub(super) fn refresh(client: &Client, tx: &Tx, refs: &Refs, u: &tl::enums::Update, opened: (i64, Option<i32>)) {
     use tl::enums::Update as U;
     let chat = match u {
         U::DialogFilter(_) | U::DialogFilterOrder(_) | U::DialogFilters => {
@@ -89,12 +89,17 @@ pub(super) fn refresh(client: &Client, tx: &Tx, refs: &Refs, u: &tl::enums::Upda
     };
     // Только открытый чат: в остальных закреп спросят при открытии. Иначе после долгого
     // перерыва у большого аккаунта это пачка запросов разом.
-    if chat != opened {
+    let (open, topic) = opened;
+    if chat != open {
         return;
     }
     let Some(peer) = refs.lock().ok().and_then(|r| r.get(&chat).copied()) else { return };
     let (client, tx) = (client.clone(), tx.clone());
     tokio::spawn(async move {
+        if let Some(topic) = topic {
+            super::forum::pinned(&client, &tx, peer, chat, topic).await;
+            return;
+        }
         let msg = latest_pinned(&client, &tx, chat, peer).await;
         let _ = tx.send(Event::Pinned { chat, msg }).await;
     });

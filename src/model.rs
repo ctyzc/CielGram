@@ -390,6 +390,32 @@ pub struct Topic {
     pub color: u32,
     pub pinned: bool,
     pub closed: bool,
+    /// Номер последнего сообщения.
+    pub top: i32,
+    /// Своя настройка звука: до какого времени без него; 0 — со звуком, `None` — как у группы.
+    pub quiet: Option<i32>,
+}
+
+/// Без звука ли тема: её собственная настройка важнее настройки группы.
+pub fn topic_muted(quiet: Option<i32>, chat_muted: bool, now: i64) -> bool {
+    quiet.map_or(chat_muted, |until| i64::from(until) > now)
+}
+
+/// Новое сообщение темы: счётчик, подпись и место в списке — первой после закреплённых.
+/// `false` — такой темы в списке нет.
+pub fn bump_topic(list: &mut Vec<Topic>, topic: i32, id: i32, text: &str, outgoing: bool) -> bool {
+    let Some(at) = list.iter().position(|t| t.id == topic) else { return false };
+    // Уже учтено вместе со списком.
+    if id <= list[at].top {
+        return true;
+    }
+    let mut t = list.remove(at);
+    t.top = id;
+    t.last_text = text.to_string();
+    t.unread += i32::from(!outgoing);
+    let to = if t.pinned { at } else { list.iter().position(|x| !x.pinned).unwrap_or(list.len()) };
+    list.insert(to, t);
+    true
 }
 
 /// Лежит ли сообщение с такой темой в открытой теме. У общей темы номер 1, а её сообщения помечены нулём.
@@ -420,12 +446,19 @@ pub enum Cmd {
     OpenChat(i64),
     /// Список тем группы.
     Topics { chat: i64 },
+    /// Какой звук у темы.
+    TopicSound { chat: i64, topic: i32 },
+    /// Следующие сообщения темы после `after`.
+    TopicNewer { chat: i64, topic: i32, after: i32 },
+    /// Отметить прочитанными все темы.
+    ReadTopics { chat: i64 },
     OpenTopic { chat: i64, topic: i32 },
     TopicOlder { chat: i64, topic: i32, before_id: i32 },
     ReadTopic { chat: i64, topic: i32, max_id: i32 },
     /// Подгрузить сообщения старше `before_id`.
     LoadOlder { chat: i64, before_id: i32 },
-    Send { chat: i64, text: String, reply_to: Option<i32>, quote: Option<Quote> },
+    /// `plain` — подпись кнопки бота: уходит буква в букву, метки оформления в ней не разбираются.
+    Send { chat: i64, text: String, reply_to: Option<i32>, quote: Option<Quote>, plain: bool },
     Edit { chat: i64, id: i32, text: String },
     React { chat: i64, id: i32, emoji: String, remove: bool, recent: bool },
     /// Какие реакции предложить в чате: ответ — `Event::ReactionsFor`.
@@ -436,7 +469,8 @@ pub enum Cmd {
     /// Упоминания в чате увидены.
     ReadMentions { chat: i64 },
     /// Черновик чата для других устройств; пустой — убрать.
-    SaveDraft { chat: i64, text: String },
+    /// `topic` — тема форума, если черновик её, а не всего чата.
+    SaveDraft { chat: i64, topic: Option<i32>, text: String },
     /// Узнать, что за приглашением или набором стикеров.
     CheckInvite(crate::find::Invite),
     /// Согласие: вступить или добавить набор.
@@ -480,10 +514,11 @@ pub enum Cmd {
     SendFiles { chat: i64, paths: Vec<std::path::PathBuf>, caption: String, reply_to: Option<i32>, root: Option<i32> },
     /// Прервать то, что грузится прямо сейчас.
     CancelUpload,
-    Search { chat: i64, query: String },
+    /// `topic` — искать только в этой ветке.
+    Search { chat: i64, topic: Option<i32>, query: String },
     /// Загрузить историю вокруг сообщения (переход из поиска).
     Jump { chat: i64, id: i32 },
-    Pin { chat: i64, id: i32, pin: bool },
+    Pin { chat: i64, topic: Option<i32>, id: i32, pin: bool },
     /// Недавние стикеры и список установленных наборов.
     Stickers,
     /// Стикеры одного набора.
@@ -580,7 +615,18 @@ pub enum Event {
     /// Ошибка, которую стоит показать (неверный код и т. п.).
     Error(String),
     Chats(Vec<Chat>),
-    Topics { chat: i64, list: Vec<Topic> },
+    /// `all` — это весь список, а `drafts` — черновики его тем.
+    Topics { chat: i64, list: Vec<Topic>, drafts: Vec<(i32, String)>, all: bool },
+    /// Темы закрепили, открепили или переставили на другом устройстве.
+    TopicsChanged { chat: i64 },
+    TopicSound { chat: i64, topic: i32, quiet: Option<i32> },
+    TopicDraft { chat: i64, topic: i32, text: String },
+    /// Тему прочитали на другом устройстве.
+    TopicRead { chat: i64, topic: i32, max: i32 },
+    /// Мои сообщения в теме прочитали.
+    TopicOutbox { chat: i64, topic: i32, max: i32 },
+    TopicPinned { chat: i64, topic: i32, msg: Option<Msg> },
+    TopicNewer { chat: i64, topic: i32, after: i32, msgs: Vec<Msg>, end: bool },
     /// Сообщения открытой темы; как `History`.
     TopicHistory { chat: i64, topic: i32, msgs: Vec<Msg>, older: bool },
     /// Сообщения чата от старых к новым. `older` — это подгрузка вверх.
@@ -796,7 +842,12 @@ pub fn bump_chat(chats: &mut Vec<Chat>, chat: i64, id: i32, text: &str, date: i6
     c.last_text = text.to_string();
     c.last_out = outgoing;
     c.last_date = c.last_date.max(date);
-    c.unread = if outgoing || seen { 0 } else { c.unread + 1 };
+    c.unread = match outgoing || seen {
+        // В форуме прочитана одна тема, в остальных непрочитанное остаётся.
+        true if c.forum => c.unread,
+        true => 0,
+        false => c.unread + 1,
+    };
     // Закреплённые остаются на своих местах, остальные поднимаются сразу под них.
     let to = if c.pinned { at } else { place(chats, c.archived, i64::MAX) };
     chats.insert(to, c);
@@ -959,12 +1010,13 @@ pub fn utf16_range(text: &str, offset: i32, len: i32) -> std::ops::Range<usize> 
 }
 
 /// Черновики: что набрано в поле ввода каждого чата, пока открыт другой.
+/// Ключ — чат, а у тем форума — чат и тема.
 #[derive(Default, Debug)]
-pub struct Drafts(std::collections::HashMap<i64, String>, std::collections::HashMap<i64, String>);
+pub struct Drafts<K = i64>(std::collections::HashMap<K, String>, std::collections::HashMap<K, String>);
 
-impl Drafts {
+impl<K: Eq + std::hash::Hash + Copy> Drafts<K> {
     /// Запоминает текст чата; пустой или из одних пробелов — удаляет черновик.
-    pub fn save(&mut self, chat: i64, text: &str) {
+    pub fn save(&mut self, chat: K, text: &str) {
         if text.trim().is_empty() {
             self.0.remove(&chat);
         } else {
@@ -972,12 +1024,12 @@ impl Drafts {
         }
     }
 
-    pub fn get(&self, chat: i64) -> &str {
+    pub fn get(&self, chat: K) -> &str {
         self.0.get(&chat).map(String::as_str).unwrap_or("")
     }
 
     /// Что отправить в Telegram: `None` — там уже это.
-    pub fn push(&mut self, chat: i64, text: &str) -> Option<String> {
+    pub fn push(&mut self, chat: K, text: &str) -> Option<String> {
         let text = if text.trim().is_empty() { "" } else { text };
         if self.1.get(&chat).map_or("", String::as_str) == text {
             return None;
@@ -988,7 +1040,7 @@ impl Drafts {
 
     /// Черновик из Telegram (набран на другом устройстве). `local` — что написано здесь.
     /// Возвращает текст, если он должен заменить здешний: здесь с прошлой сверки не писали.
-    pub fn remote(&mut self, chat: i64, text: &str, local: &str) -> Option<String> {
+    pub fn remote(&mut self, chat: K, text: &str, local: &str) -> Option<String> {
         let before = self.1.insert(chat, text.to_string()).unwrap_or_default();
         let untouched = local.trim().is_empty() || local == before;
         if !untouched || local == text {
@@ -1041,6 +1093,40 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_topic_has_its_own_sound() {
+        use super::topic_muted;
+        assert!(topic_muted(None, true, 100) && !topic_muted(None, false, 100), "как у группы");
+        assert!(topic_muted(Some(i32::MAX), false, 100), "заглушена одна тема");
+        assert!(!topic_muted(Some(0), true, 100), "звук включён вопреки группе");
+        assert!(!topic_muted(Some(99), true, 100), "срок кончился");
+    }
+
+    #[test]
+    fn a_new_message_lifts_its_topic_under_the_pinned_ones() {
+        let topic = |id, pinned| super::Topic { id, title: String::new(), last_text: String::new(), unread: 0, read_outbox: 0, color: 0, pinned, closed: false, top: 10, quiet: None };
+        let mut list = vec![topic(1, true), topic(2, false), topic(3, false)];
+        assert!(super::bump_topic(&mut list, 3, 11, "новое", false));
+        assert_eq!(list.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 3, 2]);
+        assert_eq!((list[1].unread, list[1].last_text.as_str()), (1, "новое"));
+        assert!(super::bump_topic(&mut list, 3, 11, "новое", false));
+        assert_eq!(list[1].unread, 1, "одно сообщение считается один раз");
+        assert!(super::bump_topic(&mut list, 1, 12, "моё", true));
+        assert_eq!((list[0].id, list[0].unread), (1, 0));
+        assert!(!super::bump_topic(&mut list, 9, 13, "", false), "темы ещё нет в списке");
+    }
+
+    #[test]
+    fn writing_in_one_topic_does_not_read_the_others() {
+        let mut chats = vec![super::Chat { id: 1, name: String::new(), last_text: String::new(), last_date: 0, unread: 5, kind: super::ChatKind::Group, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, forum: true, top: 0 }];
+        super::bump_chat(&mut chats, 1, 1, "", 0, true, false);
+        assert_eq!(chats[0].unread, 5);
+        super::bump_chat(&mut chats, 1, 2, "", 0, false, true);
+        assert_eq!(chats[0].unread, 5);
+        super::bump_chat(&mut chats, 1, 3, "", 0, false, false);
+        assert_eq!(chats[0].unread, 6);
+    }
 
     #[test]
     fn general_topic_takes_unmarked_messages() {

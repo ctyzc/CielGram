@@ -42,7 +42,25 @@ pub fn public_link(url: &str) -> Option<(String, Option<i32>)> {
         None => None,
         Some(n) => Some(n.parse().ok().filter(|n| *n > 0)?),
     };
+    // `t.me/<имя>/<тема>/<номер>`: тему найдём по самому сообщению.
+    let msg = match parts.next() {
+        None => msg,
+        Some(n) => Some(n.parse().ok().filter(|n| *n > 0)?),
+    };
     parts.next().is_none().then(|| (name.to_string(), msg))
+}
+
+/// Чат и сообщение из ссылки участника `t.me/c/<чат>/<номер>` или `t.me/c/<чат>/<тема>/<номер>`.
+pub fn member_link(url: &str) -> Option<(i64, i32)> {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
+    let rest = rest.strip_prefix("t.me/c/").or_else(|| rest.strip_prefix("telegram.me/c/"))?;
+    let rest = rest.strip_suffix("?single").unwrap_or(rest).trim_end_matches('/');
+    let numbers: Vec<i64> = rest.split('/').map(|n| n.parse().ok().filter(|n| *n > 0)).collect::<Option<_>>()?;
+    let (chat, msg) = match numbers[..] {
+        [chat, msg] | [chat, _, msg] => (chat, msg),
+        _ => return None,
+    };
+    Some((-1_000_000_000_000 - chat, msg.try_into().ok()?))
 }
 
 /// Ссылка, по которой сначала спрашивают согласия.
@@ -80,7 +98,7 @@ pub struct Preview {
 
 #[cfg(test)]
 mod tests {
-    use super::{Invite, invite_link, public_link, query};
+    use super::{Invite, invite_link, member_link, public_link, query};
 
     #[test]
     fn invites() {
@@ -96,6 +114,13 @@ mod tests {
     fn links() {
         assert_eq!(public_link("https://t.me/durov"), Some(("durov".into(), None)));
         assert_eq!(public_link("t.me/durov/142?single"), Some(("durov".into(), Some(142))));
+        assert_eq!(public_link("https://t.me/ciel_group/100/142"), Some(("ciel_group".into(), Some(142))), "сообщение в теме");
+        assert_eq!(public_link("https://t.me/ciel_group/100/abc"), None);
+        assert_eq!(member_link("https://t.me/c/123/4"), Some((-1_000_000_000_123, 4)));
+        assert_eq!(member_link("t.me/c/123/100/142?single"), Some((-1_000_000_000_123, 142)));
+        for other in ["https://t.me/c/123", "https://t.me/c/abc/4", "https://t.me/c/1/2/3/4", "https://t.me/durov/4"] {
+            assert_eq!(member_link(other), None, "{other}");
+        }
         for other in [
             "https://t.me/+AbCdEf", "https://t.me/joinchat/AbCd", "https://t.me/addstickers/set", "https://t.me/proxy?server=a",
             "https://t.me/c/123/4", "https://t.me/durov/abc", "https://t.me/bot_name?start=1", "https://evil.example/t.me/durov",

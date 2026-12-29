@@ -323,7 +323,8 @@ impl Cielgram {
         }
         acts.push(entry(pin_icon, pin_label, move |this, _, _| {
             if let Some(chat) = this.selected {
-                let _ = this.tg.cmds.send(Cmd::Pin { chat, id, pin: !is_pinned });
+                let topic = this.open_topic(chat).filter(|_| this.is_forum(chat));
+                let _ = this.tg.cmds.send(Cmd::Pin { chat, topic, id, pin: !is_pinned });
             }
         }));
         acts.push(self.forward_entry(id));
@@ -484,7 +485,7 @@ impl Cielgram {
             main.push(entry(icon, label, move |this, _, _| {
                 // «Прочитано» снимает и счётчик, и ручную пометку.
                 if unread {
-                    this.send_cmd(Cmd::MarkRead { chat });
+                    this.mark_all_read(chat);
                     if let Some(ch) = this.chats.iter_mut().find(|c| c.id == chat) {
                         ch.unread = 0;
                     }
@@ -583,7 +584,7 @@ impl Cielgram {
                 let (count, mark) = (ch.unread > 0, ch.unread_mark);
                 ch.unread = 0;
                 if count {
-                    this.send_cmd(Cmd::MarkRead { chat });
+                    this.mark_all_read(chat);
                 }
                 if mark {
                     this.send_cmd(Cmd::MarkUnread { chat, on: false });

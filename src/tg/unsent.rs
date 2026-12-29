@@ -50,7 +50,7 @@ mod tests {
 
     #[test]
     fn what_was_sent_counts_until_it_is_done() {
-        let send = Cmd::Send { chat: 1, text: "a".into(), reply_to: None, quote: None };
+        let send = Cmd::Send { chat: 1, text: "a".into(), reply_to: None, quote: None, plain: false };
         assert!(!counts(&Cmd::OpenChat(1)));
         let before = count();
         queued(&send);
