@@ -209,7 +209,7 @@ pub fn saved_name() -> &'static str {
 
 /// Пустая запись списка для переписки с собой.
 pub(super) fn saved_chat(id: i64) -> Chat {
-    Chat { id, name: saved_name().into(), last_text: String::new(), last_date: 0, unread: 0, kind: ChatKind::Contact, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, forum: false, top: 0 }
+    Chat { id, name: saved_name().into(), last_text: String::new(), last_date: 0, unread: 0, kind: ChatKind::Contact, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, app: false, forum: false, top: 0 }
 }
 
 /// Настройки звука открытого аккаунта: папка, сами настройки и надо ли их записать.

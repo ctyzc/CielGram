@@ -248,7 +248,7 @@ async fn resolve(client: &Client, refs: &Refs, username: &str) -> anyhow::Result
     if let Ok(mut r) = refs.lock() {
         r.entry(id).or_insert(found);
     }
-    Ok(Some(blank_chat(id, super::name_of(&peer), username)))
+    Ok(Some(Chat { app: super::has_app(&user.raw), ..blank_chat(id, super::name_of(&peer), username) }))
 }
 
 /// Бот, с которым переписки ещё нет.
@@ -266,6 +266,7 @@ fn blank_chat(id: i64, name: String, username: &str) -> Chat {
         muted: false,
         archived: false,
         unread_mark: false,
+        app: false,
         forum: false,
         top: 0,
     }
@@ -292,6 +293,7 @@ pub(super) fn demo_chats() -> Vec<Chat> {
     let mut bot = blank_chat(DEMO_BOT, "Демо-бот".into(), "ciel_demo_bot");
     bot.last_date = 1_790_000_100;
     bot.last_text = "Выберите пункт".into();
+    bot.app = true;
     let mut new = blank_chat(DEMO_NEW_BOT, "Новый бот".into(), "ciel_new_bot");
     new.last_date = 1_790_000_050;
     vec![bot, new]

@@ -34,6 +34,7 @@ fn chat(id: i64, name: String, i: i64) -> Chat {
         archived: false,
         unread_mark: false,
         top: 0,
+        app: false,
         forum: false,
         username: String::new(),
     }

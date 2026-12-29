@@ -323,6 +323,7 @@ pub(super) fn new_chat(id: i64, name: String, channel: bool) -> Chat {
         muted: false,
         archived: false,
         unread_mark: false,
+        app: false,
         forum: false,
     }
 }

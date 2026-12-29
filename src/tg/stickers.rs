@@ -20,12 +20,23 @@ struct Known {
     documents: HashMap<i64, tl::types::Document>,
     /// Ключи доступа наборов.
     sets: HashMap<i64, i64>,
-    /// Картинки, которые сейчас качаются.
+    /// Картинки, которые сейчас качаются или ждут очереди.
     loading: HashSet<i64>,
+    /// Очередь картинок для сетки: берём с конца, чтобы первым появлялось то, что на экране сейчас.
+    queue: Vec<i64>,
+    workers: usize,
+    /// Меняется при смене аккаунта: прежние загрузки по нему останавливаются.
+    epoch: u64,
 }
 
+/// Сколько картинок для сетки качается разом.
+const PARALLEL: usize = 12;
+/// Картинка мельче этого в сетке выглядит мутной.
+const GRID_SIDE: i32 = 160;
+
 pub(super) fn reset() {
-    *known() = Known::default();
+    let mut known = known();
+    *known = Known { epoch: known.epoch + 1, ..Default::default() };
 }
 
 fn known() -> MutexGuard<'static, Known> {
@@ -101,9 +112,7 @@ pub(super) async fn run(
         }
         Cmd::StickerThumbs { ids } => {
             let Some(previews) = previews() else { return Ok(()) };
-            for id in ids {
-                thumb(previews, client, tx, id);
-            }
+            thumbs(previews, client, tx, ids);
         }
         Cmd::SendSticker { chat, id, reply_to } => {
             let peer = *refs.get(&chat).context(tr("чат не найден", "chat not found"))?;
@@ -185,9 +194,9 @@ async fn refresh(client: &Client, id: i64) -> anyhow::Result<()> {
 
 async fn lists(client: &Client, tx: &Tx) -> anyhow::Result<()> {
     use tl::enums::messages::AllStickers;
-    let faved = faved(client).await?;
-    let recent = recent(client).await?;
-    let all = client.invoke(&tl::functions::messages::GetAllStickers { hash: 0 }).await?;
+    let installed = tl::functions::messages::GetAllStickers { hash: 0 };
+    let (faved, recent, all) = tokio::join!(faved(client), recent(client), client.invoke(&installed));
+    let (faved, recent, all) = (faved?, recent?, all?);
     let mut sets = Vec::new();
     if let AllStickers::Stickers(all) = all {
         let mut known = known();
@@ -226,50 +235,106 @@ fn document(raw: tl::types::Document) -> Document {
     })
 }
 
-/// Маленькая неподвижная картинка стикера для сетки.
-fn thumb(previews: &Previews, client: &Client, tx: &Tx, id: i64) {
-    let base = previews.dir.join(format!("sticker_{id}"));
-    let cached = ["webp", "jpg", "png"].into_iter().map(|e| base.with_extension(e)).find(|p| p.exists());
-    let raw = match cached {
-        Some(path) => {
-            let tx = tx.clone();
-            tokio::spawn(async move {
-                let _ = tx.send(Event::StickerThumb { id, path }).await;
-            });
-            return;
-        }
-        None => {
-            let mut known = known();
-            let Some(raw) = known.documents.get(&id).cloned() else { return };
-            if !known.loading.insert(id) {
-                return;
-            }
-            raw
-        }
-    };
-    let (client, tx, gate) = (client.clone(), tx.clone(), previews.gate.clone());
-    tokio::spawn(async move {
-        if let Ok(_permit) = gate.acquire().await {
-            if let Some(path) = download_thumb(&client, raw, &base).await {
+fn cached(base: &Path) -> Option<PathBuf> {
+    ["webp", "jpg", "png"].into_iter().map(|e| base.with_extension(e)).find(|p| p.exists())
+}
+
+/// Маленькие неподвижные картинки стикеров для сетки.
+fn thumbs(previews: &'static Previews, client: &Client, tx: &Tx, ids: Vec<i64>) {
+    let base = |id: i64| previews.dir.join(format!("sticker_{id}"));
+    let (ready, missing): (Vec<_>, Vec<_>) = ids.into_iter().map(|id| (id, cached(&base(id)))).partition(|(_, path)| path.is_some());
+    if !ready.is_empty() {
+        let tx = tx.clone();
+        tokio::spawn(async move {
+            for (id, path) in ready {
+                let Some(path) = path else { continue };
                 let _ = tx.send(Event::StickerThumb { id, path }).await;
             }
+        });
+    }
+    let mut known = known();
+    let missing: Vec<i64> = missing.into_iter().map(|(id, _)| id).filter(|id| known.documents.contains_key(id)).collect();
+    known.enqueue(&missing);
+    let more = known.queue.len().min(PARALLEL.saturating_sub(known.workers));
+    known.workers += more;
+    let epoch = known.epoch;
+    for _ in 0..more {
+        let (client, tx) = (client.clone(), tx.clone());
+        tokio::spawn(async move {
+            while let Some(id) = take(epoch) {
+                let path = fetch_thumb(&client, id, &base(id)).await;
+                {
+                    let mut known = self::known();
+                    if known.epoch != epoch {
+                        return;
+                    }
+                    known.loading.remove(&id);
+                }
+                if let Some(path) = path {
+                    let _ = tx.send(Event::StickerThumb { id, path }).await;
+                }
+            }
+        });
+    }
+}
+
+impl Known {
+    /// Новое встаёт в конец очереди, первый в `ids` будет взят первым. То, что уже качается, не повторяем.
+    fn enqueue(&mut self, ids: &[i64]) {
+        for id in ids.iter().rev() {
+            let waiting = self.queue.iter().position(|q| q == id).map(|at| self.queue.remove(at)).is_some();
+            if self.loading.insert(*id) || waiting {
+                self.queue.push(*id);
+            }
         }
-        known().loading.remove(&id);
-    });
+    }
+}
+
+/// Следующая картинка из очереди. `None`: работы нет или аккаунт сменился.
+fn take(epoch: u64) -> Option<i64> {
+    let mut known = known();
+    if known.epoch != epoch {
+        return None;
+    }
+    let id = known.queue.pop();
+    if id.is_none() {
+        known.workers -= 1;
+    }
+    id
+}
+
+/// Картинка с повтором: без него один сбой оставлял вместо стикера эмодзи.
+async fn fetch_thumb(client: &Client, id: i64, base: &Path) -> Option<PathBuf> {
+    for pause in [1, 3, 0] {
+        let raw = known().documents.get(&id).cloned()?;
+        let used = raw.file_reference.clone();
+        match download_thumb(client, raw, base, GRID_SIDE).await {
+            Ok(path) => return path,
+            Err(e) if e.to_string().contains("FILE_REFERENCE") => {
+                // Соседняя загрузка могла уже обновить весь набор.
+                let stale = known().documents.get(&id).is_some_and(|d| d.file_reference == used);
+                if stale {
+                    refresh(client, id).await.ok()?;
+                }
+            }
+            Err(_) => tokio::time::sleep(std::time::Duration::from_secs(pause)).await,
+        }
+    }
+    None
 }
 
 /// Неподвижная картинка анимированного стикера в переписке. Нужна, если в Windows нет
 /// декодера VP9, файл не разобрался или на экране больше стикеров, чем проигрывается разом.
 pub(super) fn still(previews: &Previews, client: &Client, tx: &Tx, chat: i64, id: i32, raw: tl::types::Document) {
     let base = previews.dir.join(format!("{chat}_{id}_still"));
-    let cached = ["webp", "jpg", "png"].into_iter().map(|e| base.with_extension(e)).find(|p| p.exists());
-    let (client, tx, gate) = (client.clone(), tx.clone(), previews.gate.clone());
+    let cached = cached(&base);
+    let (client, tx, gate) = (client.clone(), tx.clone(), previews.small.clone());
     tokio::spawn(async move {
         let path = match cached {
             Some(path) => path,
             None => {
                 let Ok(_permit) = gate.acquire().await else { return };
-                let Some(path) = download_thumb(&client, raw, &base).await else { return };
+                let Ok(Some(path)) = download_thumb(&client, raw, &base, i32::MAX).await else { return };
                 path
             }
         };
@@ -277,30 +342,47 @@ pub(super) fn still(previews: &Previews, client: &Client, tx: &Tx, chat: i64, id
     });
 }
 
-async fn download_thumb(client: &Client, raw: tl::types::Document, base: &Path) -> Option<PathBuf> {
+/// Самая маленькая миниатюра со стороной не меньше `side`, а если таких нет — самая крупная.
+/// `None` — показать нечего.
+async fn download_thumb(client: &Client, raw: tl::types::Document, base: &Path, side: i32) -> anyhow::Result<Option<PathBuf>> {
     use grammers_client::media::PhotoSize as S;
-    let still = raw.mime_type == "image/webp" && raw.size < 1 << 20;
+    let (still, whole) = (raw.mime_type == "image/webp" && raw.size < 1 << 20, raw.size as usize);
     let document = document(raw);
-    let size = document
+    let mut sizes: Vec<_> = document
         .thumbs()
         .into_iter()
-        .filter(|s| matches!(s, S::Size(_) | S::Progressive(_) | S::Cached(_)))
-        .max_by_key(|s| s.size());
+        .filter_map(|s| {
+            let longest = match &s {
+                S::Size(s) => s.width.max(s.height),
+                S::Progressive(s) => s.width.max(s.height),
+                S::Cached(s) => s.width.max(s.height),
+                _ => return None,
+            };
+            Some((longest, s))
+        })
+        .collect();
+    sizes.sort_by_key(|(longest, _)| *longest);
+    let at = fitting(&sizes.iter().map(|(longest, _)| *longest).collect::<Vec<_>>(), side);
     let part = base.with_extension("part");
-    match size {
-        Some(size) => super::save_sealed(client, &size, &part).await.ok()?,
+    match at.map(|at| &sizes[at].1) {
+        Some(size) => super::save_small(client, size, size.size(), &part).await?,
         // Без миниатюры обычный стикер показывается собой, а анимированный — своим эмодзи.
-        None if still => super::save_sealed(client, &document, &part).await.ok()?,
-        None => return None,
+        None if still => super::save_small(client, &document, whole, &part).await?,
+        None => return Ok(None),
     }
     let path = picture_kind(&part).map(|ext| base.with_extension(ext));
-    match path {
+    Ok(match path {
         Some(path) => std::fs::rename(&part, &path).ok().map(|_| path),
         None => {
             let _ = std::fs::remove_file(&part);
             None
         }
-    }
+    })
+}
+
+/// Какую из сторон по возрастанию взять: первую не меньше `side`, иначе последнюю.
+fn fitting(sides: &[i32], side: i32) -> Option<usize> {
+    sides.iter().position(|s| *s >= side).or(sides.len().checked_sub(1))
 }
 
 /// Расширение для картинки, которую можно отдать окну: размер проверяется до разбора.
@@ -358,7 +440,25 @@ async fn send(
 #[cfg(test)]
 mod tests {
     // Не `*`: вместе с ним мог бы прийти чужой макрос `test`.
-    use super::picture_kind;
+    use super::{Known, fitting, picture_kind};
+
+    #[test]
+    fn what_is_on_screen_loads_first() {
+        let mut known = Known::default();
+        known.enqueue(&[1, 2, 3]);
+        assert_eq!(known.queue.pop(), Some(1), "начинаем с первого видимого");
+        // Прокрутили: новое вперёд, `1` уже качается, `3` снова понадобился.
+        known.enqueue(&[1, 7, 3]);
+        assert_eq!(known.queue, [2, 3, 7]);
+    }
+
+    #[test]
+    fn the_smallest_sharp_picture_is_chosen() {
+        assert_eq!(fitting(&[100, 320, 512], 160), Some(1));
+        assert_eq!(fitting(&[100, 128], 160), Some(1));
+        assert_eq!(fitting(&[100, 320], i32::MAX), Some(1));
+        assert_eq!(fitting(&[], 160), None);
+    }
 
     #[test]
     fn only_small_pictures_reach_the_window() {

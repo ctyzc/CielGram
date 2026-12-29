@@ -88,15 +88,17 @@ impl Cielgram {
             let _ = self.tg.cmds.send(Cmd::CheckInvite(link));
             return true;
         }
-        // Ссылка для участников. Чужой закрытый чат здесь не открыть: пусть страница в браузере сама скажет об этом.
+        // Ссылка для участников. Страница в браузере чужой закрытый чат тоже не покажет.
         if let Some((id, msg)) = crate::find::private_link(url) {
             if !self.chats.iter().any(|c| c.id == id) {
-                return false;
+                self.toast(tr("Это закрытый чат, вас в нём нет", "This is a private chat you are not in").into(), cx);
+                return true;
             }
             self.open_at(id, Some(msg), window, cx);
             return true;
         }
-        let Some((username, msg)) = crate::find::public_link(url) else { return false };
+        let phone = crate::find::phone_link(url).map(|phone| (phone, None));
+        let Some((username, msg)) = phone.or_else(|| crate::find::public_link(url)) else { return false };
         match self.chats.iter().find(|c| c.username.eq_ignore_ascii_case(&username)).map(|c| c.id) {
             Some(id) => self.open_at(id, msg, window, cx),
             None => {

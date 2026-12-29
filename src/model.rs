@@ -44,6 +44,9 @@ pub struct Chat {
     /// Группа с темами.
     #[serde(default)]
     pub forum: bool,
+    /// Бот с главным мини-приложением: в списке у него кнопка «Открыть».
+    #[serde(default)]
+    pub app: bool,
     /// Номер последнего сообщения, уже учтённого в этой записи.
     #[serde(default)]
     pub top: i32,
@@ -1109,7 +1112,7 @@ mod tests {
 
     #[test]
     fn the_chat_list_follows_edits_and_deletions_of_the_last_message() {
-        let chat = |id, top| super::Chat { id, name: String::new(), last_text: "было".into(), last_date: 50, unread: 0, kind: super::ChatKind::Contact, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, forum: false, top };
+        let chat = |id, top| super::Chat { id, name: String::new(), last_text: "было".into(), last_date: 50, unread: 0, kind: super::ChatKind::Contact, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, app: false, forum: false, top };
         let mut chats = vec![chat(1, 10), chat(-1_000_000_000_005, 10), chat(2, 11)];
         super::edit_preview(&mut chats, 1, 9, "не то");
         super::edit_preview(&mut chats, 2, 11, "стало");
@@ -1150,7 +1153,7 @@ mod tests {
 
     #[test]
     fn writing_in_one_topic_does_not_read_the_others() {
-        let mut chats = vec![super::Chat { id: 1, name: String::new(), last_text: String::new(), last_date: 0, unread: 5, kind: super::ChatKind::Group, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, forum: true, top: 0 }];
+        let mut chats = vec![super::Chat { id: 1, name: String::new(), last_text: String::new(), last_date: 0, unread: 5, kind: super::ChatKind::Group, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, app: false, forum: true, top: 0 }];
         super::bump_chat(&mut chats, 1, 1, "", 0, true, false);
         assert_eq!(chats[0].unread, 5);
         super::bump_chat(&mut chats, 1, 2, "", 0, false, true);
@@ -1182,7 +1185,7 @@ mod tests {
 
     #[test]
     fn pinning_reorders_the_list() {
-        let chat = |id, pinned, last_date| Chat { id, name: String::new(), last_text: String::new(), last_date, unread: 0, kind: ChatKind::Group, last_out: false, read_outbox: 0, username: String::new(), pinned, muted: false, archived: false, unread_mark: false, forum: false, top: 0 };
+        let chat = |id, pinned, last_date| Chat { id, name: String::new(), last_text: String::new(), last_date, unread: 0, kind: ChatKind::Group, last_out: false, read_outbox: 0, username: String::new(), pinned, muted: false, archived: false, unread_mark: false, app: false, forum: false, top: 0 };
         let ids = |l: &[Chat]| l.iter().map(|c| c.id).collect::<Vec<_>>();
         let mut list = vec![chat(1, true, 10), chat(2, false, 90), chat(3, false, 50)];
         super::set_pinned(&mut list, 3, true);
@@ -1201,7 +1204,7 @@ mod tests {
 
     #[test]
     fn new_message_moves_chat_under_pinned() {
-        let chat = |id, pinned| Chat { id, name: String::new(), last_text: String::new(), last_date: 0, unread: 0, kind: ChatKind::Group, last_out: false, read_outbox: 0, username: String::new(), pinned, muted: false, archived: false, unread_mark: false, forum: false, top: 0 };
+        let chat = |id, pinned| Chat { id, name: String::new(), last_text: String::new(), last_date: 0, unread: 0, kind: ChatKind::Group, last_out: false, read_outbox: 0, username: String::new(), pinned, muted: false, archived: false, unread_mark: false, app: false, forum: false, top: 0 };
         let mut list = vec![chat(1, true), chat(2, false), chat(3, false)];
         assert!(bump_chat(&mut list, 3, 5, "привет", 10, false, false));
         assert_eq!(list.iter().map(|c| c.id).collect::<Vec<_>>(), [1, 3, 2]);
@@ -1213,8 +1216,8 @@ mod tests {
     fn message_already_in_dialog_list_is_not_counted_again() {
         // Список чатов с сервера: два непрочитанных, последнее сообщение №20.
         let mut list = vec![
-            Chat { id: 1, name: String::new(), last_text: "другой".into(), last_date: 50, unread: 0, kind: ChatKind::Group, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, forum: false, top: 7 },
-            Chat { id: 2, name: String::new(), last_text: "двадцатое".into(), last_date: 40, unread: 2, kind: ChatKind::Group, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, forum: false, top: 20 },
+            Chat { id: 1, name: String::new(), last_text: "другой".into(), last_date: 50, unread: 0, kind: ChatKind::Group, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, app: false, forum: false, top: 7 },
+            Chat { id: 2, name: String::new(), last_text: "двадцатое".into(), last_date: 40, unread: 2, kind: ChatKind::Group, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, app: false, forum: false, top: 20 },
         ];
         // Догоняющие обновления приносят те же два сообщения.
         for id in [19, 20] {
@@ -1274,7 +1277,7 @@ mod tests {
 
     #[test]
     fn folder_rules() {
-        let chat = |id, kind, unread| Chat { id, name: String::new(), last_text: String::new(), last_date: 0, unread, kind, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, forum: false, top: 0 };
+        let chat = |id, kind, unread| Chat { id, name: String::new(), last_text: String::new(), last_date: 0, unread, kind, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, app: false, forum: false, top: 0 };
         let f = Folder { include: vec![7], groups: true, exclude: vec![9], exclude_read: true, ..Default::default() };
         assert!(f.contains(&chat(7, ChatKind::Contact, 0)), "явно включён");
         assert!(f.contains(&chat(1, ChatKind::Group, 2)), "по типу");
@@ -1355,7 +1358,7 @@ mod archive_tests {
     use super::*;
 
     fn chat(id: i64, date: i64, pinned: bool, archived: bool) -> Chat {
-        Chat { id, name: String::new(), last_text: String::new(), last_date: date, unread: 0, kind: ChatKind::Group, last_out: false, read_outbox: 0, username: String::new(), pinned, muted: false, archived, unread_mark: false, forum: false, top: 0 }
+        Chat { id, name: String::new(), last_text: String::new(), last_date: date, unread: 0, kind: ChatKind::Group, last_out: false, read_outbox: 0, username: String::new(), pinned, muted: false, archived, unread_mark: false, app: false, forum: false, top: 0 }
     }
 
     fn ids(chats: &[Chat], archived: bool) -> Vec<i64> {
@@ -1400,7 +1403,7 @@ mod folder_pin_tests {
 
     #[test]
     fn a_slow_list_does_not_undo_what_has_just_arrived() {
-        let chat = |id, top| Chat { id, name: String::new(), last_text: format!("{top}"), last_date: top as i64, unread: 0, kind: ChatKind::Contact, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, forum: false, top };
+        let chat = |id, top| Chat { id, name: String::new(), last_text: format!("{top}"), last_date: top as i64, unread: 0, kind: ChatKind::Contact, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, app: false, forum: false, top };
         let on_screen = [Chat { unread: 1, ..chat(3, 50) }, chat(1, 40), chat(2, 30)];
         let mut fresh = vec![chat(1, 35), chat(2, 30), chat(3, 20)];
         // У первого чата 40-е удалили, пока программа была закрыта: оно не «живое».

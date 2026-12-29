@@ -40,6 +40,7 @@ fn describe(peer: &tl::enums::Peer, users: &[tl::enums::User], chats: &[tl::enum
                 chat.name = [u.first_name.as_deref(), u.last_name.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
                 chat.kind = if u.bot { ChatKind::Bot } else if u.contact { ChatKind::Contact } else { ChatKind::NonContact };
             }
+            chat.app = u.bot_has_main_app;
             chat.username = handle(u.username.as_deref(), u.usernames.as_deref());
             (u.access_hash.unwrap_or(0), false)
         }
@@ -116,10 +117,18 @@ async fn run_one(client: &Client, tx: &Tx, refs: &Refs, cmd: Cmd) -> anyhow::Res
             let _ = tx.send(Event::Found { query, list }).await;
         }
         Cmd::OpenLink { username, msg } => {
-            let missing = || anyhow::anyhow!(tf!("@{username} не найден", "@{username} not found"));
-            let request = tl::functions::contacts::ResolveUsername { username: username.clone(), referer: None };
-            let tl::enums::contacts::ResolvedPeer::Peer(all) = client.invoke(&request).await.map_err(|e| {
-                if e.to_string().contains("USERNAME_") { missing() } else { e.into() }
+            // Вместо имени бывает номер телефона: `t.me/+381…`.
+            let phone = username.strip_prefix('+');
+            let missing = || match phone {
+                Some(_) => anyhow::anyhow!(tr("По этому номеру никого не нашлось", "Nobody was found by this number")),
+                None => anyhow::anyhow!(tf!("@{username} не найден", "@{username} not found")),
+            };
+            let answer = match phone {
+                Some(phone) => client.invoke(&tl::functions::contacts::ResolvePhone { phone: phone.to_string() }).await,
+                None => client.invoke(&tl::functions::contacts::ResolveUsername { username: username.clone(), referer: None }).await,
+            };
+            let tl::enums::contacts::ResolvedPeer::Peer(all) = answer.map_err(|e| {
+                if ["USERNAME_", "PHONE_NOT_OCCUPIED"].iter().any(|k| e.to_string().contains(k)) { missing() } else { e.into() }
             })?;
             let found = remember(refs, describe(&all.peer, &all.users, &all.chats).ok_or_else(missing)?);
             let _ = tx.send(Event::Open { found: Box::new(found), msg }).await;

@@ -154,7 +154,8 @@ impl Cielgram {
                     match result {
                         Ok(a) => {
                             if !a.url.is_empty() {
-                                if bots::web_link(&a.url) {
+                                if self.open_bot_link(&a.url, window, cx) {
+                                } else if bots::web_link(&a.url) {
                                     self.bots.dialog = Some(Dialog::Link(a.url));
                                 } else {
                                     self.toast(why_text(Why::Game).into(), cx);
@@ -182,7 +183,11 @@ impl Cielgram {
                     }
                     self.open_chat(id, window, cx);
                 }
-                None => crate::desktop::open_url(cx, &format!("https://t.me/{username}")),
+                // Имя как у бота, а это человек или канал. Если нет и таких, будет сообщение.
+                None => {
+                    self.asked = Some(self.selected);
+                    let _ = self.tg.cmds.send(Cmd::OpenLink { username, msg: None });
+                }
             },
         }
         cx.notify();
@@ -255,7 +260,12 @@ impl Cielgram {
                     self.refresh_list(false, false, cx);
                 }
             }
-            Action::Url(url) => self.bots.dialog = Some(Dialog::Link(url)),
+            // Вопрос нужен перед уходом на чужой сайт, а своё открывается здесь.
+            Action::Url(url) => {
+                if !self.open_bot_link(&url, window, cx) {
+                    self.bots.dialog = Some(Dialog::Link(url));
+                }
+            }
             Action::WebApp(url) => self.mini_launch(Launch { username: String::new(), chat, source: Source::Inline { url } }, cx),
             Action::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -320,6 +330,29 @@ impl Cielgram {
     /// Команда, нажатая прямо в тексте сообщения.
     pub(super) fn tap_command(&mut self, line: String, window: &mut Window, cx: &mut Context<Self>) {
         self.send_command(line, window, cx);
+    }
+
+    /// Кнопка в строке списка чатов: главное мини-приложение бота, не заходя в переписку.
+    pub(super) fn row_app_button(&self, chat: i64, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id(("row-app", chat as usize))
+            .flex_none()
+            .h(px(22.))
+            .px(px(9.))
+            .flex()
+            .items_center()
+            .rounded_full()
+            .bg(c(theme::ACCENT))
+            .text_color(c(theme::OUT_FG))
+            .text_size(theme::text(theme::T_TIME))
+            .font_weight(FontWeight::SEMIBOLD)
+            .cursor_pointer()
+            .hover(|s| s.opacity(0.85))
+            .child(tr("Открыть", "Open"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.mini_launch(Launch { username: String::new(), chat, source: Source::Main { start: None } }, cx);
+            }))
     }
 
     /// Кнопка меню бота слева в поле ввода: открывает его мини-приложение.

@@ -40,6 +40,7 @@ pub fn chats() -> Vec<Chat> {
             muted: false,
             archived: false,
             unread_mark: false,
+            app: false,
             forum: false,
             top: 0,
         })

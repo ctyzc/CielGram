@@ -4,6 +4,9 @@
 
 - **Вид ближе к Telegram для macOS:** переписка проходит под плавающей шапкой и мягко гаснет у краёв, а не обрывается.
 - **Группы с темами:** новый список тем со значками, временем и счётчиками; в открытой теме под шапкой есть вкладки, чтобы сразу перейти в другую.
+- Стикеры в панели загружаются быстрее: они не ждут фото из чатов, первыми идут видимые, а после сбоя загрузка повторяется.
+- **Боты с мини-приложением:** кнопка «Открыть» прямо в списке чатов.
+- **Ссылки `t.me`** на людей, группы, каналы, сообщения, ботов и номера телефонов открываются в программе во всех видах; кнопки ботов с такими ссылками тоже.
 - Время на стикерах стоит в их углу, у голосовых показывается только длительность, стикеры в панели помещаются в свои столбцы.
 - В профиле человека есть кнопка звонка, в комментариях к посту — круглая кнопка «назад».
 - На экране входа кнопка возврата к другому аккаунту больше не закрывает кнопки окна.
@@ -18,6 +21,9 @@
 - Значок в трее возвращается после перезапуска Проводника, развёрнутое окно остаётся развёрнутым.
 - **Closer to Telegram for macOS:** the chat scrolls under the floating header and fades at the edges instead of being cut off.
 - **Groups with topics:** a new topic list with icons, times and counters; an open topic has tabs under the header to jump to another one.
+- Stickers in the panel load faster: they no longer wait for photos from chats, visible ones go first, and a failed download is repeated.
+- **Bots with a mini app:** an Open button right in the chat list.
+- **`t.me` links** to people, groups, channels, messages, bots and phone numbers open in the program in all their forms, and so do bot buttons with such links.
 - The time sits in the corner of stickers, voice messages show only their length, and stickers in the panel fit their columns.
 - A person's profile has a call button, and post comments have a round back button.
 - On the sign-in screen the button back to another account no longer covers the window buttons.

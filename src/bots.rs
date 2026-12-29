@@ -138,20 +138,16 @@ pub fn matching<'a>(commands: &'a [Command], typed: &str) -> Option<Vec<&'a Comm
 
 /// Имя и параметр из ссылки `t.me/<бот>?start=<параметр>`; годится и просто `t.me/<имя>`.
 pub fn bot_link(url: &str) -> Option<(String, Option<String>)> {
-    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
-    let rest = rest.strip_prefix("t.me/").or_else(|| rest.strip_prefix("telegram.me/"))?;
-    let (name, query) = rest.split_once('?').map_or((rest, ""), |(n, q)| (n, q));
+    let rest = crate::find::telegram(url)?;
+    let (name, query) = rest.split_once('?').unwrap_or((&rest, ""));
     let name = name.trim_end_matches('/');
-    let word = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-    // Только боты: их имена кончаются на «bot».
-    if !word(name) || !name.to_ascii_lowercase().ends_with("bot") {
+    let word = |s: &&str| !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if !crate::find::good_name(name) || crate::find::keys(query).any(|k| k == "startapp" || crate::find::BOT_ASKS.contains(&k)) {
         return None;
     }
-    let start = match query {
-        "" => None,
-        q => Some(q.strip_prefix("start=").filter(|p| word(p) && p.len() <= 64)?.to_string()),
-    };
-    Some((name.to_string(), start))
+    let start = query.split('&').find_map(|p| p.strip_prefix("start=")).filter(word).map(str::to_string);
+    // Имена ботов кончаются на «bot», кроме купленных: такого выдаёт только `start`.
+    (start.is_some() || name.to_ascii_lowercase().ends_with("bot")).then(|| (name.to_string(), start))
 }
 
 /// Что окно просит у Telegram-части.
@@ -246,6 +242,8 @@ mod tests {
     fn bot_links_are_recognised() {
         assert_eq!(bot_link("https://t.me/ciel_bot"), Some(("ciel_bot".into(), None)));
         assert_eq!(bot_link("t.me/CielBot?start=ref-1"), Some(("CielBot".into(), Some("ref-1".into()))));
+        assert_eq!(bot_link("https://t.me/wallet?start=a"), Some(("wallet".into(), Some("a".into()))));
+        assert_eq!(bot_link("https://t.me/ciel_bot?startgroup=a"), None);
         assert_eq!(bot_link("https://t.me/durov"), None);
         assert_eq!(bot_link("https://t.me/ciel_bot?startapp=1"), None);
         assert_eq!(bot_link("https://t.me/ciel_bot/app"), None);

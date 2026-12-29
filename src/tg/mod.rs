@@ -213,6 +213,11 @@ fn reset() {
 
 type Tx = async_channel::Sender<Event>;
 
+/// У бота есть главное мини-приложение.
+fn has_app(user: &grammers_client::tl::enums::User) -> bool {
+    matches!(user, grammers_client::tl::enums::User::User(u) if u.bot_has_main_app)
+}
+
 fn name_of(p: &grammers_client::peer::Peer) -> String {
     p.name().unwrap_or(tr("Без имени", "No name")).to_string()
 }
@@ -530,6 +535,8 @@ struct Previews {
     dir: PathBuf,
     asked: Arc<std::sync::Mutex<std::collections::HashSet<(i64, i32)>>>,
     gate: Arc<tokio::sync::Semaphore>,
+    /// Стикеры и эмодзи: они маленькие и не должны ждать фото.
+    small: Arc<tokio::sync::Semaphore>,
 }
 
 // Ссылка «навсегда»: при переключении аккаунта прежняя запись просто остаётся в памяти.
@@ -601,7 +608,8 @@ impl Previews {
         if !self.asked.lock().map(|mut a| a.insert((chat, id))).unwrap_or(false) {
             return;
         }
-        let (client, tx, gate) = (client.clone(), tx.clone(), Arc::clone(&self.gate));
+        let gate = if matches!(media, Media::Sticker(_)) { &self.small } else { &self.gate };
+        let (client, tx, gate) = (client.clone(), tx.clone(), Arc::clone(gate));
         let asked = Arc::clone(&self.asked);
         tokio::spawn(async move {
             let Ok(_permit) = gate.acquire().await else { return };
@@ -694,9 +702,18 @@ impl Previews {
 
 /// Скачивает в кэш сразу зашифрованным: открытым этот файл на диске не бывает.
 async fn save_sealed<D: grammers_client::media::Downloadable>(client: &Client, what: &D, part: &std::path::Path) -> anyhow::Result<()> {
+    save_chunks(client.iter_download(what), part).await
+}
+
+/// То же для мелочи: у Telegram просим не больше, чем нужно, иначе он раньше велит подождать.
+async fn save_small<D: grammers_client::media::Downloadable>(client: &Client, what: &D, size: usize, part: &std::path::Path) -> anyhow::Result<()> {
+    let chunk = size.clamp(32 << 10, 512 << 10).next_power_of_two();
+    save_chunks(client.iter_download(what).chunk_size(chunk as i32), part).await
+}
+
+async fn save_chunks(mut chunks: grammers_client::client::DownloadIter, part: &std::path::Path) -> anyhow::Result<()> {
     use std::io::Write as _;
     let mut out = crate::vault::Writer::create(part)?;
-    let mut chunks = client.iter_download(what);
     let done = async {
         while let Some(chunk) = chunks.next().await? {
             out.write_all(&chunk)?;
@@ -971,6 +988,7 @@ async fn run(
             dir: media_dir,
             asked: Default::default(),
             gate: Arc::new(tokio::sync::Semaphore::new(4)),
+            small: Arc::new(tokio::sync::Semaphore::new(8)),
         })));
     }
     let session = Arc::new(SqliteSession::open(dir.join(crate::accounts::SESSION)).await?);
@@ -1760,6 +1778,7 @@ async fn send_dialogs(
             muted,
             unread_mark,
             archived: matches!(&d.raw, grammers_client::tl::enums::Dialog::Dialog(x) if x.folder_id == Some(1)),
+            app: matches!(d.peer(), grammers_client::peer::Peer::User(u) if has_app(&u.raw)),
             forum: matches!(d.peer(), grammers_client::peer::Peer::Group(g)
                 if matches!(&g.raw, grammers_client::tl::enums::Chat::Channel(c) if c.forum)),
             name,
@@ -1896,6 +1915,7 @@ fn read_dialogs(answer: Answer, refs: &Refs, known: &mut HashSet<i64>, found: &m
     };
     // Имя, вид, имя пользователя и ключ доступа каждого участника ответа.
     let mut peers: HashMap<i64, (PeerId, String, ChatKind, String, i64)> = HashMap::new();
+    let mut apps = HashSet::new();
     for u in users {
         let tl::enums::User::User(u) = u else { continue };
         if u.is_self {
@@ -1904,6 +1924,9 @@ fn read_dialogs(answer: Answer, refs: &Refs, known: &mut HashSet<i64>, found: &m
         let pid = PeerId::user_unchecked(u.id);
         let name = [u.first_name.as_deref(), u.last_name.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
         let kind = if u.bot { ChatKind::Bot } else if u.contact { ChatKind::Contact } else { ChatKind::NonContact };
+        if u.bot_has_main_app {
+            apps.insert(pid.bot_api_dialog_id_unchecked());
+        }
         peers.insert(pid.bot_api_dialog_id_unchecked(), (pid, name, kind, find::handle(u.username.as_deref(), u.usernames.as_deref()), u.access_hash.unwrap_or(0)));
     }
     let people: HashMap<i64, String> = peers.iter().map(|(id, p)| (*id, p.1.clone())).collect();
@@ -1996,6 +2019,7 @@ fn read_dialogs(answer: Answer, refs: &Refs, known: &mut HashSet<i64>, found: &m
             pinned: d.pinned,
             muted: live::listed(id, kind, &d.notify_settings),
             archived: d.folder_id == Some(1),
+            app: apps.contains(&id),
             forum: forums.contains(&id),
             unread_mark: d.unread_mark,
             top: d.top_message,
@@ -2922,6 +2946,7 @@ pub fn demo() -> Handle {
                     archived: i == 4,
                     unread_mark: i == 3,
                     top: 0,
+                    app: false,
                     forum: i == 1 && std::env::var_os("CIEL_DEMO_FORUM").is_some(),
                     username: if i == 1 { "boris".into() } else { String::new() },
                 })
@@ -2944,7 +2969,7 @@ pub fn demo() -> Handle {
             }
             // CIEL_DEMO_CHANNEL=1: канал, в котором я владелец (чат номер 90).
             if std::env::var_os("CIEL_DEMO_CHANNEL").is_some() {
-                let news = Chat { id: 90, name: "Новости ciel".into(), last_text: "Вышла новая версия".into(), last_date: now - 60, unread: 0, kind: ChatKind::Channel, last_out: false, read_outbox: 20, pinned: false, muted: false, archived: false, unread_mark: false, top: 0, forum: false, username: String::new() };
+                let news = Chat { id: 90, name: "Новости ciel".into(), last_text: "Вышла новая версия".into(), last_date: now - 60, unread: 0, kind: ChatKind::Channel, last_out: false, read_outbox: 20, pinned: false, muted: false, archived: false, unread_mark: false, top: 0, app: false, forum: false, username: String::new() };
                 chats.insert(1, news);
             }
             if comments::demo::on() {
@@ -3595,7 +3620,7 @@ mod cache_tests {
     fn the_last_list_is_ready_before_telegram_answers() {
         let dir = std::env::temp_dir().join(format!("ciel-cache-test-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("avatars")).unwrap();
-        let chat = Chat { id: 5, name: "Анна".into(), last_text: String::new(), last_date: 1, unread: 0, kind: ChatKind::Contact, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, forum: false, top: 0 };
+        let chat = Chat { id: 5, name: "Анна".into(), last_text: String::new(), last_date: 1, unread: 0, kind: ChatKind::Contact, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, app: false, forum: false, top: 0 };
         save_json(&dir.join("chats.json"), &vec![chat]);
         save_json(&dir.join("folders.json"), &vec![Folder { id: 2, title: "Личные".into(), ..Default::default() }]);
         std::fs::write(dir.join("avatars/5.jpg"), b"x").unwrap();

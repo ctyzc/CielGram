@@ -3155,7 +3155,8 @@ impl Cielgram {
                                                 column::counter(if chat.unread > 0 { chat.unread.to_string() } else { "•".to_string() }, chat.muted)
                                             }))
                                             // Значок закрепления стоит там, где нет счётчика.
-                                            .children((chat.pinned && badge_free).then(|| mac::icon(IconName::Pin, 14., theme::SUB))),
+                                            .children((chat.pinned && badge_free && !chat.app).then(|| mac::icon(IconName::Pin, 14., theme::SUB)))
+                                            .children(chat.app.then(|| self.row_app_button(id, cx))),
                                     ),
                             ),
                     ),

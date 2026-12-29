@@ -21,39 +21,84 @@ pub fn query(typed: &str) -> Option<String> {
     (q.chars().count() >= MIN_QUERY).then_some(q)
 }
 
-/// Имя и номер сообщения из открытой ссылки `t.me/<имя>` или `t.me/<имя>/<номер>`.
-/// Приглашения, наборы стикеров, прокси и ссылки с параметрами сюда не относятся.
-pub fn public_link(url: &str) -> Option<(String, Option<i32>)> {
-    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
-    let rest = rest.strip_prefix("t.me/").or_else(|| rest.strip_prefix("telegram.me/"))?;
-    let rest = rest.strip_suffix("?single").unwrap_or(rest).trim_end_matches('/');
-    let mut parts = rest.split('/');
-    let name = parts.next()?;
-    let reserved = ["joinchat", "addstickers", "addemoji", "addlist", "addtheme", "share", "proxy", "socks", "setlanguage", "login", "invoice", "boost", "giftcode", "contact"];
-    let good = name.len() >= 4
-        && name.len() <= 32
+/// Путь и параметры ссылки на Telegram без начала: `t.me/<…>`, `telegram.me`, `telegram.dog`, `<имя>.t.me`.
+/// `None` — ссылка ведёт не туда.
+pub fn telegram(url: &str) -> Option<String> {
+    let scheme = |s: &str| url.get(..s.len()).filter(|p| p.eq_ignore_ascii_case(s)).map(|_| &url[s.len()..]);
+    let rest = scheme("https://").or_else(|| scheme("http://")).unwrap_or(url);
+    let rest = rest.split('#').next()?;
+    let (host, tail) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+    let host = host.to_ascii_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host);
+    if matches!(host, "t.me" | "telegram.me" | "telegram.dog") {
+        return Some(tail.trim_start_matches('/').to_string());
+    }
+    let name = host.strip_suffix(".t.me").filter(|n| good_name(n))?;
+    Some(format!("{name}{tail}"))
+}
+
+/// Похоже на имя пользователя, группы или канала, а не на служебное слово ссылки.
+pub fn good_name(name: &str) -> bool {
+    let reserved = [
+        "joinchat", "addstickers", "addemoji", "addlist", "addtheme", "addstyle", "share", "proxy", "socks", "setlanguage", "login", "invoice",
+        "boost", "giftcode", "contact", "confirmphone", "nft", "auction", "call", "msg", "newbot",
+    ];
+    (3..=32).contains(&name.len())
         && name.starts_with(|c: char| c.is_ascii_alphabetic())
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        && !reserved.iter().any(|r| name.eq_ignore_ascii_case(r));
-    if !good {
+        && !reserved.iter().any(|r| name.eq_ignore_ascii_case(r))
+}
+
+/// Имена параметров ссылки.
+pub fn keys(query: &str) -> impl Iterator<Item = &str> {
+    query.split('&').map(|p| p.split('=').next().unwrap_or_default())
+}
+
+/// Параметры, с которыми ссылка на бота просит не просто открыть переписку: добавить его в группу, начать игру.
+pub const BOT_ASKS: [&str; 5] = ["startgroup", "startchannel", "startattach", "attach", "game"];
+
+/// Имя и номер сообщения из открытой ссылки `t.me/<имя>` или `t.me/<имя>/<номер>`.
+/// Приглашения, наборы стикеров и прокси сюда не относятся. История из `t.me/<имя>/s/<номер>`
+/// и просмотр `t.me/s/<имя>` открывают сам чат.
+pub fn public_link(url: &str) -> Option<(String, Option<i32>)> {
+    let rest = telegram(url)?;
+    let (path, query) = rest.split_once('?').unwrap_or((&rest, ""));
+    if keys(query).any(|k| k == "start" || k == "startapp" || BOT_ASKS.contains(&k)) {
         return None;
     }
-    let msg = match parts.next() {
-        None => None,
-        Some(n) => Some(n.parse().ok().filter(|n| *n > 0)?),
+    let path = path.trim_end_matches('/');
+    let parts: Vec<&str> = path.strip_prefix("s/").unwrap_or(path).split('/').collect();
+    let (name, tail) = parts.split_first().filter(|(name, _)| good_name(name))?;
+    let number = |n: &str| n.parse::<i32>().ok().filter(|n| *n > 0);
+    let msg = match tail {
+        [] => None,
+        ["s", story] => {
+            number(story)?;
+            None
+        }
+        [msg] => Some(number(msg)?),
+        // `t.me/<имя>/<тема>/<номер>`: тему найдём по самому сообщению.
+        [topic, msg] => {
+            number(topic)?;
+            Some(number(msg)?)
+        }
+        _ => return None,
     };
-    // `t.me/<имя>/<тема>/<номер>`: тему найдём по самому сообщению.
-    let msg = match parts.next() {
-        None => msg,
-        Some(n) => Some(n.parse().ok().filter(|n| *n > 0)?),
-    };
-    parts.next().is_none().then(|| (name.to_string(), msg))
+    Some((name.to_string(), msg))
+}
+
+/// Номер телефона из `t.me/+381…`, вместе с плюсом.
+pub fn phone_link(url: &str) -> Option<String> {
+    let rest = telegram(url)?;
+    let phone = rest.split('?').next()?.trim_end_matches('/');
+    let digits = phone.strip_prefix('+')?;
+    ((7..=15).contains(&digits.len()) && digits.chars().all(|c| c.is_ascii_digit())).then(|| phone.to_string())
 }
 
 /// Чат и сообщение из ссылки закрытого чата: `t.me/c/<номер>/<сообщение>` или `t.me/c/<номер>/<тема>/<сообщение>`.
 pub fn private_link(url: &str) -> Option<(i64, i32)> {
-    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
-    let rest = rest.strip_prefix("t.me/c/").or_else(|| rest.strip_prefix("telegram.me/c/"))?;
+    let rest = telegram(url)?;
+    let rest = rest.strip_prefix("c/")?;
     let rest = rest.split('?').next()?.trim_end_matches('/');
     let numbers = rest.split('/').map(|n| n.parse::<i64>().ok().filter(|n| *n > 0)).collect::<Option<Vec<_>>>()?;
     let (channel, msg) = match numbers[..] {
@@ -84,6 +129,8 @@ pub fn web(url: &str) -> Option<String> {
     let word = |s: &&str| !s.is_empty() && s.len() <= 512 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     let get = |key: &str| query.split('&').filter_map(|p| p.split_once('=')).find(|(k, _)| *k == key).map(|(_, v)| v).filter(word);
     Some(match what.trim_end_matches('/') {
+        "resolve" if get("phone").is_some() => format!("https://t.me/+{}", get("phone")?),
+        "privatepost" => format!("https://t.me/c/{}/{}", get("channel")?, get("post")?),
         "resolve" => {
             let name = get("domain")?;
             let base = format!("https://t.me/{name}");
@@ -118,9 +165,8 @@ pub enum Invite {
 }
 
 pub fn invite_link(url: &str) -> Option<Invite> {
-    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
-    let rest = rest.strip_prefix("t.me/").or_else(|| rest.strip_prefix("telegram.me/"))?;
-    let rest = rest.trim_end_matches('/');
+    let rest = telegram(url)?;
+    let rest = rest.split('?').next()?.trim_end_matches('/');
     let token = |s: &str| !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     if let Some(name) = rest.strip_prefix("addstickers/").or_else(|| rest.strip_prefix("addemoji/")) {
         return token(name).then(|| Invite::Stickers(name.to_string()));
@@ -143,13 +189,14 @@ pub struct Preview {
 
 #[cfg(test)]
 mod tests {
-    use super::{Invite, invite_link, page, private_link, public_link, query};
+    use super::{Invite, invite_link, page, phone_link, private_link, public_link, query};
 
     #[test]
     fn invites() {
         assert_eq!(invite_link("https://t.me/+AbC_d-1"), Some(Invite::Chat("AbC_d-1".into())));
         assert_eq!(invite_link("t.me/joinchat/XyZ/"), Some(Invite::Chat("XyZ".into())));
         assert_eq!(invite_link("https://t.me/addstickers/cats_by_bot"), Some(Invite::Stickers("cats_by_bot".into())));
+        assert_eq!(invite_link("https://telegram.dog/+AbC_d-1?utm=1"), Some(Invite::Chat("AbC_d-1".into())));
         for other in ["https://t.me/+381601234567", "https://t.me/durov", "https://t.me/+", "https://t.me/addstickers/a/b", "https://x.example/+abc"] {
             assert_eq!(invite_link(other), None, "{other}");
         }
@@ -161,11 +208,28 @@ mod tests {
         assert_eq!(public_link("t.me/durov/142?single"), Some(("durov".into(), Some(142))));
         assert_eq!(public_link("https://t.me/ciel_group/100/142"), Some(("ciel_group".into(), Some(142))), "сообщение в теме");
         assert_eq!(public_link("https://t.me/ciel_group/100/abc"), None);
+        for same in [
+            "https://t.me/durov?boost", "https://www.t.me/durov/", "HTTPS://T.me/durov", "http://telegram.dog/durov", "https://durov.t.me",
+            "https://t.me/s/durov", "https://t.me/durov/s/15", "https://t.me/durov#top",
+        ] {
+            assert_eq!(public_link(same), Some(("durov".into(), None)), "{same}");
+        }
+        assert_eq!(public_link("https://t.me/durov/142?comment=7"), Some(("durov".into(), Some(142))));
+        assert_eq!(public_link("https://durov.t.me/142"), Some(("durov".into(), Some(142))));
         for other in [
-            "https://t.me/+AbCdEf", "https://t.me/joinchat/AbCd", "https://t.me/addstickers/set", "https://t.me/proxy?server=a",
+            "https://t.me/share/url?url=a", "https://t.me/ciel_bot?startgroup=1", "https://notat.me/durov", "https://t.me.evil.example/durov",
+            "https://t.me/", "https://t.me", "https://t.me/+AbCdEf", "https://t.me/joinchat/AbCd", "https://t.me/addstickers/set", "https://t.me/proxy?server=a",
             "https://t.me/c/123/4", "https://t.me/durov/abc", "https://t.me/bot_name?start=1", "https://evil.example/t.me/durov",
         ] {
             assert_eq!(public_link(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn phones() {
+        assert_eq!(phone_link("https://t.me/+381601234567"), Some("+381601234567".into()));
+        for other in ["https://t.me/+AbC_d-1", "https://t.me/+12", "https://t.me/381601234567", "https://x.example/+381601234567"] {
+            assert_eq!(phone_link(other), None, "{other}");
         }
     }
 
@@ -194,6 +258,8 @@ mod tests {
         let web = |s: &str| super::web(s);
         assert_eq!(web("tg://resolve?domain=durov&post=12"), Some("https://t.me/durov/12".into()));
         assert_eq!(web("tg://resolve?domain=ciel_bot&start=a-1"), Some("https://t.me/ciel_bot?start=a-1".into()));
+        assert_eq!(web("tg://privatepost?channel=123&post=4"), Some("https://t.me/c/123/4".into()));
+        assert_eq!(web("tg://resolve?phone=381601234567"), Some("https://t.me/+381601234567".into()));
         assert_eq!(web("tg://join?invite=AbC"), Some("https://t.me/+AbC".into()));
         for other in ["tg://resolve?domain=x", "tg://resolve?domain=a/../b", "tg://login?token=1", "https://t.me/durov"] {
             assert_eq!(web(other), None, "{other}");

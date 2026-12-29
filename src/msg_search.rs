@@ -102,7 +102,7 @@ mod tests {
     use super::*;
 
     fn hit(chat: i64, id: i32) -> Hit {
-        Hit { chat: Chat { id: chat, name: String::new(), last_text: String::new(), last_date: 0, unread: 0, kind: crate::model::ChatKind::Contact, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, forum: false, top: 0 }, msg: Msg { chat_id: chat, ..Msg::blank(id) }, readonly: false }
+        Hit { chat: Chat { id: chat, name: String::new(), last_text: String::new(), last_date: 0, unread: 0, kind: crate::model::ChatKind::Contact, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, app: false, forum: false, top: 0 }, msg: Msg { chat_id: chat, ..Msg::blank(id) }, readonly: false }
     }
 
     #[test]
