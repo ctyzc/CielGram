@@ -25,7 +25,7 @@ mod outbox;
 mod cleanup;
 mod kinds;
 mod live;
-pub use live::forget_notify;
+pub use live::{forget_notify, manner};
 mod pins;
 mod download;
 mod emoji;
@@ -225,6 +225,15 @@ fn quoted(raw: &grammers_client::tl::enums::Message) -> Option<String> {
     h.quote_text.clone().filter(|t| !t.is_empty())
 }
 
+fn is_silent(m: &grammers_client::message::Message) -> bool {
+    use grammers_client::tl::enums::Message as M;
+    match &m.raw {
+        M::Message(m) => m.silent,
+        M::Service(m) => m.silent,
+        M::Empty(_) => false,
+    }
+}
+
 fn to_msg(m: &grammers_client::message::Message) -> Msg {
     let (topic, _) = forum::place(&m.raw);
     let shown = migrated::shown(m);
@@ -244,6 +253,7 @@ fn to_msg(m: &grammers_client::message::Message) -> Msg {
         date: m.date().as_second(),
         reply_to: shown.reply_to,
         quote: quoted(&m.raw),
+        silent: is_silent(m),
         edited: m.edit_date().is_some() && !m.edit_hide(),
         spans: spans(m.text(), m.fmt_entities()),
         reactions: reactions(m),
@@ -329,6 +339,7 @@ fn entities(text: &str, spans: &[Span]) -> Vec<grammers_client::tl::enums::Messa
                 SpanKind::Link(url) => t::MessageEntityTextUrl { offset, length, url: url.clone() }.into(),
                 // Упоминание по имени; ключ доступа grammers берёт из сессии.
                 SpanKind::Mention(id) => t::MessageEntityMentionName { offset, length, user_id: id.parse().ok()? }.into(),
+                SpanKind::CustomEmoji(id) => t::MessageEntityCustomEmoji { offset, length, document_id: *id }.into(),
                 _ => return None,
             })
         })
@@ -488,7 +499,7 @@ fn poll_media(poll: crate::poll::Poll) -> MediaInfo {
 
 /// Пустое демо-сообщение.
 fn demo_msg(chat: i64, id: i32) -> Msg {
-    Msg { id, chat_id: chat, outgoing: false, sender: String::new(), text: String::new(), date: 1_790_000_000, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None }
+    Msg { id, chat_id: chat, outgoing: false, sender: String::new(), text: String::new(), date: 1_790_000_000, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false }
 }
 
 /// Картинки-файлы крупнее этого сами не скачиваются.
@@ -560,7 +571,7 @@ impl Previews {
         if let Media::Sticker(s) = &media {
             if s.document.mime_type() != Some("image/webp") {
                 if let Some(grammers_client::tl::enums::Document::Document(d)) = &s.document.raw.document {
-                    stickers::still(self, client, tx, chat, m.id(), d.clone());
+                    stickers::still(self, client, tx, chat, id, d.clone());
                 }
             }
         }
@@ -579,7 +590,6 @@ impl Previews {
             },
             _ => return,
         };
-        let id = m.id();
         let path = self.dir.join(format!("{chat}_{id}.{ext}"));
         if path.exists() {
             let (tx, path) = (tx.clone(), path);
@@ -596,11 +606,13 @@ impl Previews {
         tokio::spawn(async move {
             let Ok(_permit) = gate.acquire().await else { return };
             let part = path.with_extension("part");
-            if save_sealed(&client, &media, &part).await.is_ok() && std::fs::rename(&part, &path).is_ok() {
-                let _ = tx.send(Event::MediaReady { chat, id, path }).await;
-            } else if let Ok(mut a) = asked.lock() {
-                // Не вышло: при следующем показе чата попробуем ещё раз.
+            let ready = save_sealed(&client, &media, &part).await.is_ok() && std::fs::rename(&part, &path).is_ok();
+            // Не вышло или файл потом удалит чистка кэша: при следующем показе чата попробуем ещё раз.
+            if let Ok(mut a) = asked.lock() {
                 a.remove(&(chat, id));
+            }
+            if ready {
+                let _ = tx.send(Event::MediaReady { chat, id, path }).await;
             }
         });
     }
@@ -631,10 +643,15 @@ impl Previews {
             return;
         }
         let (client, tx, gate) = (client.clone(), tx.clone(), Arc::clone(&self.gate));
+        let asked = Arc::clone(&self.asked);
         tokio::spawn(async move {
             let Ok(_permit) = gate.acquire().await else { return };
             let part = path.with_extension("part");
-            if save_sealed(&client, &size, &part).await.is_ok() && std::fs::rename(&part, &path).is_ok() {
+            let ready = save_sealed(&client, &size, &part).await.is_ok() && std::fs::rename(&part, &path).is_ok();
+            if let Ok(mut a) = asked.lock() {
+                a.remove(&(chat, id));
+            }
+            if ready {
                 let _ = tx.send(Event::MediaReady { chat, id, path }).await;
             }
         });
@@ -664,10 +681,12 @@ impl Previews {
         tokio::spawn(async move {
             let Ok(_permit) = GATE.acquire().await else { return };
             let part = path.with_extension("part");
-            if save_sealed(&client, &d, &part).await.is_ok() && std::fs::rename(&part, &path).is_ok() {
-                let _ = tx.send(Event::GifReady { chat, id, path }).await;
-            } else if let Ok(mut a) = GIFS_ASKED.lock() {
+            let ready = save_sealed(&client, &d, &part).await.is_ok() && std::fs::rename(&part, &path).is_ok();
+            if let Ok(mut a) = GIFS_ASKED.lock() {
                 a.get_or_insert_default().remove(&(chat, id));
+            }
+            if ready {
+                let _ = tx.send(Event::GifReady { chat, id, path }).await;
             }
         });
     }
@@ -1062,6 +1081,9 @@ async fn run(
     }
     // Чат на экране: для него одного переспрашиваем закреплённое сообщение.
     let mut opened = 0;
+    let rooms = live::Rooms::default();
+    // До этого времени обновления не читаем: после ошибки нужна пауза.
+    let mut hold = tokio::time::Instant::now();
 
     // Команды не должны ждать друг друга: долгая загрузка не задерживает отправку.
     // Тексты и файлы идут своими очередями, чтобы сохранять порядок отправки.
@@ -1111,6 +1133,7 @@ async fn run(
                     Cmd::Send { .. } | Cmd::Forward { .. } | Cmd::ForwardMany { .. } | Cmd::SendSticker { .. } | Cmd::Scheduled(crate::schedule::Request::Text { .. }) => { let _ = texts.send((cmd, None)); }
                     Cmd::SendFiles { .. } | Cmd::SendVoice { .. } | Cmd::Scheduled(crate::schedule::Request::Files { .. }) => { let _ = files.send((cmd, Some(Uploading::new()))); }
                     Cmd::CancelUpload => uploading::cancel(),
+                    Cmd::Reload => stale.notify_one(),
                     Cmd::Call(request) => calls.request(request),
                     cmd @ (Cmd::Find { .. } | Cmd::OpenLink { .. } | Cmd::Join { .. } | Cmd::CheckInvite(_) | Cmd::AcceptInvite(_)) => {
                         let (client, tx, refs, stale) = (client.clone(), tx.clone(), refs.clone(), stale.clone());
@@ -1196,7 +1219,7 @@ async fn run(
                     }
                 }
             }
-            upd = stream.next() => {
+            upd = async { tokio::time::sleep_until(hold).await; stream.next().await } => {
                 match upd {
                     Ok(Update::NewMessage(m)) => {
                         if let Some(peer) = m.peer_ref().await.ok().flatten() {
@@ -1232,7 +1255,8 @@ async fn run(
                     }
                     Ok(Update::MessageEdited(m)) => {
                         if let Some(p) = previews() {
-                            emoji::want(p, &client, &tx, &m);
+                            // Карточка ссылки и заменённое вложение приходят правкой.
+                            p.want(&client, &tx, m.peer_id().bot_api_dialog_id_unchecked(), &m);
                         }
                         let _ = tx.send(Event::Edited(to_msg(&m))).await;
                     }
@@ -1261,12 +1285,18 @@ async fn run(
                                 emoji::want_ids(p, &client, &tx, list.iter().filter_map(|r| crate::reactions::custom_id(&r.emoji)).collect());
                             }
                             let _ = tx.send(ev).await;
+                        } else if let Some(room) = live::room_of(&r.raw) {
+                            rooms.changed(&client, &tx, &refs, &stale, room);
                         } else {
                             live::refresh(&client, &tx, &refs, &r.raw, opened);
                         }
                     }
                     Ok(_) => {}
-                    Err(e) => { let _ = tx.send(Event::Error(format!("{e}"))).await; }
+                    Err(e) => {
+                        // Ошибка может повторяться сразу же: не крутимся вхолостую.
+                        hold = tokio::time::Instant::now() + std::time::Duration::from_secs(1);
+                        let _ = tx.send(Event::Error(format!("{e}"))).await;
+                    }
                 }
             }
             _ = save_state.tick() => {
@@ -2088,10 +2118,6 @@ fn peer_chat(p: &grammers_client::tl::enums::Peer) -> i64 {
     .bot_api_dialog_id_unchecked()
 }
 
-fn safe_name(s: &str) -> String {
-    s.chars().map(|c| if r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect()
-}
-
 async fn load_folders(client: &Client) -> anyhow::Result<Vec<Folder>> {
     use grammers_client::tl;
     let tl::enums::messages::DialogFilters::Filters(list) =
@@ -2264,16 +2290,19 @@ async fn handle_cmd(
             };
             let ext = match mime.as_str() {
                 "audio/ogg" => "ogg",
-                "audio/mpeg" => "mp3",
+                "audio/mpeg" | "audio/mp3" => "mp3",
+                "audio/mp4" | "audio/x-m4a" | "audio/m4a" => "m4a",
+                "audio/flac" | "audio/x-flac" => "flac",
+                "audio/wav" | "audio/x-wav" => "wav",
                 "video/mp4" => "mp4",
                 "image/jpeg" => "jpg",
                 _ => "bin",
             };
             let name = match info.as_ref().map(|i| (i.kind, i.label.clone())) {
-                Some((_, l)) if l.contains('.') => safe_name(&l),
+                Some((kind, l)) if crate::files::has_extension(kind, &l) => crate::files::safe_name(&l),
                 Some((MediaKind::Voice, _)) => format!("voice_{id}.{ext}"),
                 Some((MediaKind::Video, _)) => format!("video_{id}.{ext}"),
-                Some((_, l)) if !l.is_empty() => format!("{}.{ext}", safe_name(&l)),
+                Some((_, l)) if !l.is_empty() => crate::files::safe_name(&format!("{l}.{ext}")),
                 _ => format!("file_{id}.{ext}"),
             };
             // Размер для процентов знаем только у файлов; у фото он приблизительный.
@@ -2437,7 +2466,7 @@ async fn handle_cmd(
                     for us in f.users {
                         if let tl::enums::User::User(x) = us {
                             if x.id == u.id {
-                                info.username = x.username.unwrap_or_default();
+                                info.username = find::handle(x.username.as_deref(), x.usernames.as_deref());
                                 info.phone = x.phone.unwrap_or_default();
                             }
                         }
@@ -2453,8 +2482,9 @@ async fn handle_cmd(
                     }
                     for ch in f.chats {
                         if let tl::enums::Chat::Channel(x) = ch {
-                            if let Some(u) = x.username {
-                                info.username = u;
+                            // В ответе бывает и связанная группа или канал: чужое имя не берём.
+                            if peer.id == grammers_session::types::PeerId::channel_unchecked(x.id) {
+                                info.username = find::handle(x.username.as_deref(), x.usernames.as_deref());
                             }
                         }
                     }
@@ -3122,7 +3152,7 @@ pub fn demo() -> Handle {
                         let msgs: Vec<Msg> = (1..=30)
                             .filter(|i| format!("привет сообщение {i}").contains(&q))
                             .take(8)
-                            .map(|i| Msg { id: i, chat_id: chat, outgoing: false, sender: "Анна".into(), text: format!("Привет! Сообщение {i}"), date: now - 60 * (31 - i as i64), reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None })
+                            .map(|i| Msg { id: i, chat_id: chat, outgoing: false, sender: "Анна".into(), text: format!("Привет! Сообщение {i}"), date: now - 60 * (31 - i as i64), reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false })
                             .collect();
                         let _ = ev_tx.send(Event::SearchResults { chat, query, msgs }).await;
                     }
@@ -3142,7 +3172,7 @@ pub fn demo() -> Handle {
                         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                         let msgs: Vec<Msg> = (before_id - 20..before_id)
                             .filter(|i| *i > -60)
-                            .map(|i| Msg { id: i, chat_id: chat, outgoing: false, sender: "Анна".into(), text: format!("Старое сообщение {i}"), date: now - 60 * (31 - i as i64), reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None })
+                            .map(|i| Msg { id: i, chat_id: chat, outgoing: false, sender: "Анна".into(), text: format!("Старое сообщение {i}"), date: now - 60 * (31 - i as i64), reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false })
                             .collect();
                         let _ = ev_tx.send(Event::History { chat, msgs, older: true }).await;
                     }
@@ -3191,7 +3221,7 @@ pub fn demo() -> Handle {
                                 topic: 0,
                                 views: 0, signature: String::new(), markup: None,
                                 thread: 0,
-                                replies: None, quote: None,
+                                replies: None, quote: None, silent: false,
                                 service: if i == 12 { Some("Анна закрепила сообщение".to_string()) } else { None },
                                 reactions: demo_message_reactions(i),
                                 spans: if i % 3 != 0 { vec![Span { range: 0..13, kind: SpanKind::Bold }, Span { range: 14..28, kind: SpanKind::Italic }, Span { range: 24..32, kind: SpanKind::Link("https://example.com".into()) }] } else { Vec::new() },
@@ -3362,7 +3392,7 @@ pub fn demo() -> Handle {
                         for (sticker, path) in crate::sticker::demo().into_iter().filter(|_| !photos && !many) {
                             let _ = ev_tx.send(Event::MediaReady { chat: id, id: sticker, path }).await;
                         }
-                        let pinned = Msg { id: 5, chat_id: id, outgoing: false, sender: String::new(), text: "Закреплённое сообщение: правила чата".into(), date: now, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None };
+                        let pinned = Msg { id: 5, chat_id: id, outgoing: false, sender: String::new(), text: "Закреплённое сообщение: правила чата".into(), date: now, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false };
                         let _ = ev_tx.send(Event::Pinned { chat: id, msg: Some(pinned) }).await;
                         if std::env::var_os("CIEL_DEMO_MENU").is_none() {
                             let _ = ev_tx.send(Event::Typing { chat: id, on: true }).await;
@@ -3481,7 +3511,7 @@ pub fn demo() -> Handle {
                         // Отправленным становится один из трёх вшитых стикеров: по остатку от номера.
                         let n = (id % 3) as usize;
                         let Some((from, path)) = crate::sticker::demo().into_iter().nth(n) else { continue };
-                        let msg = Msg { id: 1001 + sent, chat_id: chat, outgoing: true, sender: String::new(), text: String::new(), date: now, reply_to, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: demo_media(from), forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None };
+                        let msg = Msg { id: 1001 + sent, chat_id: chat, outgoing: true, sender: String::new(), text: String::new(), date: now, reply_to, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: demo_media(from), forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false };
                         sent += 1;
                         let ready = Event::MediaReady { chat, id: msg.id, path };
                         let _ = ev_tx.send(Event::New(msg)).await;
@@ -3492,7 +3522,7 @@ pub fn demo() -> Handle {
                             m.duration = voice.seconds as i32;
                             m
                         });
-                        let msg = Msg { id: 1001 + sent, chat_id: chat, outgoing: true, sender: String::new(), text: String::new(), date: now, reply_to, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None };
+                        let msg = Msg { id: 1001 + sent, chat_id: chat, outgoing: true, sender: String::new(), text: String::new(), date: now, reply_to, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false };
                         sent += 1;
                         let ready = Event::MediaReady { chat, id: msg.id, path: voice.path };
                         let _ = ev_tx.send(Event::New(msg)).await;
@@ -3502,7 +3532,7 @@ pub fn demo() -> Handle {
                         let (text, spans) = crate::markup::parse(&text);
                         sent += 1;
                         let _ = ev_tx
-                            .send(Event::New(Msg { id: 2000 + sent, chat_id: chat, outgoing: true, sender: String::new(), text, date: now, reply_to, edited: false, spans, reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: quote.map(|q| q.text) }))
+                            .send(Event::New(Msg { id: 2000 + sent, chat_id: chat, outgoing: true, sender: String::new(), text, date: now, reply_to, edited: false, spans, reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, silent: false, quote: quote.map(|q| q.text) }))
                             .await;
                     }
                     Cmd::Edit { chat, id, text } => {

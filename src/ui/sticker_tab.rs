@@ -36,6 +36,8 @@ impl Stickers {
         self.listed = false;
         self.asked_sets.clear();
         self.asked_thumbs.clear();
+        // Старые картинки кэш мог уже удалить.
+        self.thumbs.retain(|_, path| path.exists());
     }
 }
 

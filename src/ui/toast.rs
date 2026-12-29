@@ -79,7 +79,7 @@ fn demo(cx: &mut Context<Cielgram>) {
     cx.spawn(async move |_, cx| {
         cx.background_executor().timer(Duration::from_secs(2)).await;
         crate::tray::notify(1, "Анна", "привет! ты где?");
-        crate::tray::notify_from(2, "Рабочий чат", Some("Борис"), "Скинул макет, посмотри, когда будет минутка");
+        crate::tray::notify_from(2, "Рабочий чат", Some("Борис"), "Скинул макет, посмотри, когда будет минутка", false);
         crate::tray::notify(3, "Очень длинное название канала, которое не помещается", "И очень длинный текст сообщения, который должен переноситься на вторую строку и обрываться многоточием в конце 🙂");
     })
     .detach();
@@ -107,7 +107,9 @@ fn show(note: Note, picture: Option<PathBuf>, cx: &mut App) {
         if busy() {
             return;
         }
-        sound();
+        if !note.silent {
+            sound();
+        }
     }
     // Демо не вылезает на главный экран.
     let main = cx.primary_display().map(|d| d.id());

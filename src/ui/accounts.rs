@@ -261,7 +261,7 @@ impl Shell {
                     let text = tr("Входящий звонок. Нажмите, чтобы переключиться", "Incoming call. Click to switch").to_string();
                     let (name, body) = crate::privacy::notification(crate::privacy::on(), name, text);
                     let account = self.accounts.list().iter().find(|a| a.id == id).map(title).unwrap_or_default();
-                    crate::tray::notify_for(id, user, &format!("{name} → {account}"), &body);
+                    crate::tray::notify_for(id, user, &format!("{name} → {account}"), &body, false);
                 }
             }
             Watch::Missed { call } => {
@@ -271,14 +271,14 @@ impl Shell {
                 self.unread.insert(id, count);
                 self.refresh(cx);
             }
-            Watch::Message { id: chat_id, chat, text } => {
-                if crate::settings::flash() {
+            Watch::Message { id: chat_id, chat, text, silent } => {
+                if crate::settings::flash() && !silent {
                     super::flash_if_unfocused();
                 }
                 if crate::settings::notify() {
                     let (name, body) = crate::privacy::notification(crate::privacy::on(), chat, text);
                     let account = self.accounts.list().iter().find(|a| a.id == id).map(title).unwrap_or_default();
-                    crate::tray::notify_for(id, chat_id, &format!("{name} → {account}"), &body);
+                    crate::tray::notify_for(id, chat_id, &format!("{name} → {account}"), &body, silent);
                 }
             }
         }

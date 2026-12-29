@@ -128,7 +128,15 @@ fn open_path(path: &std::path::Path) {
     } else {
         path
     };
-    let _ = std::process::Command::new("explorer.exe").arg(path).spawn();
+    let mut explorer = std::process::Command::new("explorer.exe");
+    if crate::files::runs(path) {
+        // Программу не запускаем, а показываем в папке. Кавычки — только вокруг пути: иначе проводник откроет не то.
+        use std::os::windows::process::CommandExt as _;
+        explorer.raw_arg(format!("/select,\"{}\"", path.display()));
+    } else {
+        explorer.arg(path);
+    }
+    let _ = explorer.spawn();
 }
 
 /// Копирует файл из кэша в «Загрузки», не перезаписывая то, что там уже есть.
@@ -839,7 +847,8 @@ impl Cielgram {
             Event::SendFailed { chat, text, reply_to, edit, error } => {
                 self.error = Some(tf!("Не отправлено: {error}", "Not sent: {error}"));
                 if !text.is_empty() && !self.failed_elsewhere(chat, &text, reply_to, edit) {
-                    if self.selected == Some(chat) {
+                    // Пока правят другое сообщение, возвращённый текст ждёт в черновике, а не лезет в правку.
+                    if self.selected == Some(chat) && (self.editing.is_none() || self.editing == edit) {
                         // Неудачная правка не должна склеиваться с черновиком.
                         let typed = if edit.is_some() && self.editing.is_none() {
                             self.keep_draft(cx);
@@ -1185,7 +1194,10 @@ impl Cielgram {
             Event::Avatar { chat, path } => {
                 self.avatars.insert(chat, path);
             }
-            Event::Chats(chats) => {
+            Event::Room { chat, found } => self.room_changed(chat, found.map(|f| *f), cx),
+            Event::Chats(mut chats) => {
+                // Список собирается секунды: пришедшее за это время в нём ещё старое.
+                crate::model::keep_newer(&self.chats, &mut chats, |chat, id| self.live.contains(&(chat, id)));
                 for ch in &chats {
                     let e = self.read_out.entry(ch.id).or_insert(0);
                     *e = (*e).max(ch.read_outbox);
@@ -1427,6 +1439,11 @@ impl Cielgram {
                 // Пока спрашивали, могло прийти новое сообщение: его не затираем.
                 let newer = self.msgs.get(&chat).is_some_and(|l| l.iter().any(|m| m.id > top && !m.deleted && self.live.contains(&(chat, m.id))));
                 if !newer {
+                    // Личный чат или обычная группа без единого сообщения: удалили на другом устройстве.
+                    if top == 0 && chat > -1_000_000_000_000 && self.selected != Some(chat) {
+                        self.chat_gone(chat, cx);
+                        return;
+                    }
                     crate::model::set_preview(&mut self.chats, chat, top, &text, date, out);
                 }
             }
@@ -1473,16 +1490,25 @@ impl Cielgram {
                     if (listed || muted || filtered) && !window_focused() {
                         // Чат без звука или сообщение уже учтено: ни мигания, ни уведомления.
                     } else if !window_focused() {
-                        if crate::settings::flash() {
+                        let manner = crate::tg::manner(chat);
+                        let silent = m.silent || manner.silent;
+                        if crate::settings::flash() && !silent {
                             flash_if_unfocused();
                         }
-                        let name = self.chats.iter().find(|c| c.id == chat).map(|c| c.name.clone()).unwrap_or_default();
+                        // Первое сообщение нового чата приходит раньше, чем он появится в списке.
+                        let name = self.chats.iter().find(|c| c.id == chat).map(|c| c.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| m.sender.clone());
                         let sender = self.chats.iter().any(|c| c.id == chat && c.kind == ChatKind::Group).then(|| m.sender.clone()).filter(|s| !s.is_empty() && !privacy::on());
                         let line = m.line();
-                        let body = if line.is_empty() { tr("Вложение", "Attachment").to_string() } else { short(&line, 120) };
+                        let body = if manner.hidden {
+                            tr("Новое сообщение", "New message").to_string()
+                        } else if line.is_empty() {
+                            tr("Вложение", "Attachment").to_string()
+                        } else {
+                            short(&line, 120)
+                        };
                         if crate::settings::notify() {
                             let (name, body) = privacy::notification(privacy::on(), name, body);
-                            crate::tray::notify_from(chat, &name, sender.as_deref(), &body);
+                            crate::tray::notify_from(chat, &name, sender.as_deref(), &body, silent);
                         }
                     }
                     self.note_unread(chat, m.id);
@@ -1560,14 +1586,14 @@ impl Cielgram {
             Event::ContentsRead { chat, ids } => self.contents_read(chat, &ids, cx),
             Event::Deleted { chat, ids } => {
                 self.shared.remove(chat, &ids);
-                if self.circle.as_ref().is_some_and(|p| chat.is_none_or(|c| c == p.key.0) && ids.contains(&p.key.1)) {
+                if self.circle.as_ref().is_some_and(|p| chat.map_or(p.key.0 > -1_000_000_000_000, |c| c == p.key.0) && ids.contains(&p.key.1)) {
                     self.stop_circle(cx);
                 }
                 if let Some(hits) = &mut self.hits {
                     hits.remove(chat, &ids);
                 }
                 let playing = self.media.borrow().playback.map(|p| p.key);
-                if let Some(key) = playing.filter(|(c, id)| chat.is_none_or(|x| x == *c) && ids.contains(id)) {
+                if let Some(key) = playing.filter(|(c, id)| chat.map_or(*c > -1_000_000_000_000, |x| x == *c) && ids.contains(id)) {
                     self.audio.forget(key);
                     self.sync_audio(cx);
                 }
