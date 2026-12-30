@@ -31,7 +31,9 @@ pub fn telegram(url: &str) -> Option<String> {
     let host = host.to_ascii_lowercase();
     let host = host.strip_prefix("www.").unwrap_or(&host);
     if matches!(host, "t.me" | "telegram.me" | "telegram.dog") {
-        return Some(tail.trim_start_matches('/').to_string());
+        let tail = tail.trim_start_matches('/');
+        // Люди пишут и `t.me/@имя`.
+        return Some(tail.strip_prefix('@').or_else(|| tail.strip_prefix("%40")).unwrap_or(tail).to_string());
     }
     let name = host.strip_suffix(".t.me").filter(|n| good_name(n))?;
     Some(format!("{name}{tail}"))
@@ -210,7 +212,7 @@ mod tests {
         assert_eq!(public_link("https://t.me/ciel_group/100/abc"), None);
         for same in [
             "https://t.me/durov?boost", "https://www.t.me/durov/", "HTTPS://T.me/durov", "http://telegram.dog/durov", "https://durov.t.me",
-            "https://t.me/s/durov", "https://t.me/durov/s/15", "https://t.me/durov#top",
+            "https://t.me/@durov", "t.me/%40durov", "https://t.me/s/durov", "https://t.me/durov/s/15", "https://t.me/durov#top",
         ] {
             assert_eq!(public_link(same), Some(("durov".into(), None)), "{same}");
         }
