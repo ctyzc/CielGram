@@ -76,10 +76,12 @@ impl Cielgram {
                     Some(_) => true,
                     None => false,
                 };
-                if !done {
-                    this.error = Some(tr("Не удалось сделать снимок", "Could not take the shot").into());
-                    cx.notify();
+                if done {
+                    let text = if save { tr("Снимок сохранён в папку загрузок", "The shot was saved to the download folder") } else { tr("Снимок скопирован", "The shot was copied") };
+                    return this.toast(text.into(), cx);
                 }
+                this.error = Some(tr("Не удалось сделать снимок", "Could not take the shot").into());
+                cx.notify();
             })
             .ok();
         })

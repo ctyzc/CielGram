@@ -527,7 +527,7 @@ impl Cielgram {
     }
 
     /// Короткий ответ бота поверх переписки.
-    pub(super) fn bot_toast(&self) -> Option<AnyElement> {
+    pub(super) fn bot_toast(&self, header: f32) -> Option<AnyElement> {
         let text = self.bots.toast.clone()?;
         let card = div()
             .max_w(px(420.))
@@ -540,7 +540,7 @@ impl Cielgram {
             .text_sm()
             .child(text);
         let shown = motion::enter(div().flex().justify_center().px_3().child(card), ("bot-toast", self.bots.toast_run), theme::FADE, |el, t| el.opacity(t));
-        Some(div().absolute().top(px(64.)).left_0().w_full().child(shown).into_any_element())
+        Some(div().absolute().top(px(header + 8.)).left_0().w_full().child(shown).into_any_element())
     }
 
     /// Окно бота или подтверждение ссылки.

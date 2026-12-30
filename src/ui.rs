@@ -3987,7 +3987,6 @@ impl Cielgram {
                         (None, None) => self.compose_bar(cx),
                     })
                     .child(motion::Glide::new("slot-keyboard", self.reply_keyboard(id, cx)))
-                    .child(motion::Glide::new("slot-toast", self.bot_toast()))
                     .child(
                         mac::over_feed(header_height)
                             .child(self.chat_header(id, &title, cx))
@@ -3996,6 +3995,8 @@ impl Cielgram {
                                 mac::capsule().mx_3().mb_1().px_3().py_1().child(mac::plain(&self.msg_search).into_any_element())
                             }))),
                     )
+                    // Последней: иначе её закроет шапка.
+                    .children(self.bot_toast(header_height))
             }
         };
 

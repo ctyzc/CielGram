@@ -319,10 +319,27 @@ begin
     Result := SuppressibleMsgBox(CustomMessage('CloseFirst'), mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
 end;
 
+// Autostart and tg:// links are written by the program itself when they are turned on in its
+// settings. Entries of another copy or another Telegram client stay.
+procedure ForgetWindowsEntries;
+var
+  Exe, Value: String;
+begin
+  Exe := Lowercase('"' + ExpandConstant('{app}\cielgram.exe') + '"');
+  if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'cielgram', Value)
+    and (Pos(Exe, Lowercase(Value)) = 1) then
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'cielgram');
+  if RegQueryStringValue(HKCU, 'Software\Classes\tg\shell\open\command', '', Value)
+    and (Pos(Exe, Lowercase(Value)) = 1) then
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\tg');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Data: String;
 begin
+  if CurUninstallStep = usUninstall then
+    ForgetWindowsEntries;
   if (CurUninstallStep <> usPostUninstall) or UninstallSilent then
     Exit;
   Data := ExpandConstant('{#DataDir}');
