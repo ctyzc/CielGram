@@ -7,7 +7,7 @@ use gpui_kit::{assets::IconName, *};
 
 use super::{Cielgram, account::{chevron_row, small}, extras::{choice, pill}, mac, motion, settings_view::Sub};
 use crate::{
-    alerts::{self, Alerts, Change, Corner, Detail, Exception, From, Own, Reactions, Reply, Request, Ringtone, Whose},
+    alerts::{self, Alerts, Change, Chime, Corner, Detail, Exception, From, Own, Reactions, Reply, Request, Ringtone, Whose},
     lang::tr,
     model::{ChatKind, Cmd, Happened, Msg},
     notify::{Scope, Tone},
@@ -54,6 +54,15 @@ fn scope_title(scope: Scope) -> &'static str {
         Scope::Users => tr("Личные чаты", "Private chats"),
         Scope::Groups => tr("Группы", "Groups"),
         Scope::Channels => tr("Каналы", "Channels"),
+    }
+}
+
+fn chime_name(chime: &Chime) -> String {
+    let windows = || tr("Как в Windows", "Windows sound").to_string();
+    match chime {
+        Chime::System => windows(),
+        Chime::Tune(id) => crate::tunes::find(id).map_or_else(windows, |t| tr(t.ru, t.en).into()),
+        Chime::File(name) => std::path::Path::new(name).file_stem().map_or_else(|| name.clone(), |s| s.to_string_lossy().into_owned()),
     }
 }
 
@@ -249,6 +258,7 @@ impl Cielgram {
         general.push(self.toggle_row("set-flash", tr("Мигание на панели задач", "Flash the taskbar icon"), "", settings::flash(), settings::set_flash, cx));
         general.push(self.alert_toggle("al-sound", tr("Звук", "Allow sound"), "", now.sound, |a, v| a.sound = v, cx));
         if now.sound {
+            general.push(self.sub_row("al-chime", tr("Звук сообщения", "Message sound"), chime_name(&now.chime), Sub::Chime, cx));
             let weak = cx.weak_entity();
             let slider = mac::slider(
                 "al-volume",
@@ -349,6 +359,7 @@ impl Cielgram {
             Sub::Reactions => (tr("Реакции", "Reactions").into(), self.reactions_page(cx)),
             Sub::Tone(whose) => (tr("Звук", "Sound").into(), self.tone_page(whose, cx)),
             Sub::PickException(scope) => (tr("Добавить исключение", "Add an exception").into(), self.pick_exception(scope, cx)),
+            Sub::Chime => (tr("Звук сообщения", "Message sound").into(), self.chime_page(cx)),
             _ => (tr("Окошки уведомлений", "Popups").into(), self.popup_page(cx)),
         }
     }
@@ -653,6 +664,77 @@ impl Cielgram {
             .into_any_element(),
         );
         out
+    }
+
+    /// Звук уведомлений на этом компьютере: щелчок по строке выбирает и проигрывает.
+    fn chime_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let chosen = alerts::get().chime;
+        let row = |key: ElementId, chime: Chime, cx: &mut Context<Self>| {
+            mac::check_row(key, &chime_name(&chime), chime == chosen).on_click(cx.listener(move |this, _, _, cx| {
+                crate::chime::preview(&chime, alerts::get().volume);
+                alerts::change(|a| a.chime = chime.clone());
+                this.alerts.error = None;
+                cx.notify();
+            }))
+        };
+        let mut built = vec![row("al-chime-system".into(), Chime::System, cx).into_any_element()];
+        built.extend(crate::tunes::ALL.iter().enumerate().map(|(i, t)| row(("al-chime", i).into(), Chime::Tune(t.id.into()), cx).into_any_element()));
+        let mut own: Vec<AnyElement> = alerts::own_sounds()
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| {
+                row(("al-chime-own", i).into(), Chime::File(name.clone()), cx)
+                    .child(mac::icon_button_id(("al-chime-drop", i), IconName::Trash).on_click(cx.listener(move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        alerts::remove_sound(&name);
+                        cx.notify();
+                    })))
+                    .into_any_element()
+            })
+            .collect();
+        own.push(
+            mac::row()
+                .id("al-chime-add")
+                .cursor_pointer()
+                .on_click(cx.listener(|_, _, _, cx| {
+                    let asked = crate::desktop::pick(cx, PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+                    cx.spawn(async move |this, cx| {
+                        let Some(paths) = asked.await else { return };
+                        this.update(cx, |this, cx| {
+                            this.add_sounds(&paths);
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+                    .detach();
+                }))
+                .child(mac::label(tr("Добавить свой звук…", "Add your own sound…"), tr("WAV, MP3, OGG, FLAC, M4A или AIFF (как на Mac)", "WAV, MP3, OGG, FLAC, M4A or AIFF (as on a Mac)")))
+                .child(mac::icon(IconName::Upload, 16., theme::SUB))
+                .into_any_element(),
+        );
+        let mut out = vec![mac::card(built).into_any_element()];
+        out.push(mac::section_title(tr("Свои звуки", "Your sounds")).into_any_element());
+        out.push(mac::card(own).into_any_element());
+        out.extend(self.alerts_error());
+        out.push(mac::note(tr("Этот звук только для этого компьютера. Чат, которому в Telegram задан свой звук, играет его.", "This sound is for this computer only. A chat with its own sound in Telegram plays that one.")).into_any_element());
+        out
+    }
+
+    /// Последний удачно добавленный сразу становится выбранным.
+    fn add_sounds(&mut self, paths: &[std::path::PathBuf]) {
+        self.alerts.error = None;
+        let mut last = None;
+        for path in paths {
+            match alerts::add_sound(path) {
+                Ok(name) => last = Some(name),
+                Err(e) => self.alerts.error = Some(e.to_string()),
+            }
+        }
+        if let Some(name) = last {
+            let chime = Chime::File(name);
+            crate::chime::preview(&chime, alerts::get().volume);
+            alerts::change(|a| a.chime = chime);
+        }
     }
 
     fn popup_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {

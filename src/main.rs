@@ -79,6 +79,7 @@ mod stream;
 mod tg;
 mod translators;
 mod tray;
+mod tunes;
 mod tweaks;
 mod taskbar;
 mod theme;

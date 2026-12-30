@@ -1104,6 +1104,7 @@ dependencies = [
  "sha1",
  "sha2",
  "sonora",
+ "symphonia",
  "tokio",
  "ureq",
  "velato",
