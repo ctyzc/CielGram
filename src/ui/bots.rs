@@ -44,15 +44,15 @@ pub(super) struct Bots {
 
 fn why_text(why: Why) -> &'static str {
     match why {
-        Why::Phone => tr("Бот просит номер телефона. cielgram не отправляет его ботам.", "The bot asks for your phone number. cielgram does not send it to bots."),
-        Why::Location => tr("Бот просит геопозицию. cielgram не отправляет её ботам.", "The bot asks for your location. cielgram does not send it to bots."),
-        Why::Poll => tr("Создать опрос по просьбе бота в cielgram пока нельзя.", "cielgram cannot create a poll for a bot yet."),
+        Why::Phone => tr("Бот просит номер телефона. CielGram не отправляет его ботам.", "The bot asks for your phone number. CielGram does not send it to bots."),
+        Why::Location => tr("Бот просит геопозицию. CielGram не отправляет её ботам.", "The bot asks for your location. CielGram does not send it to bots."),
+        Why::Poll => tr("Создать опрос по просьбе бота в CielGram пока нельзя.", "CielGram cannot create a poll for a bot yet."),
         Why::Peer => tr("Выбор чата или человека для бота пока не поддерживается.", "Choosing a chat or a person for a bot is not supported yet."),
-        Why::Payment => tr("Оплата в cielgram не поддерживается.", "Payments are not supported in cielgram."),
-        Why::Game => tr("Игры в cielgram пока не открываются.", "cielgram cannot open games yet."),
+        Why::Payment => tr("Оплата в CielGram не поддерживается.", "Payments are not supported in CielGram."),
+        Why::Game => tr("Игры в CielGram пока не открываются.", "CielGram cannot open games yet."),
         Why::Password => tr("Это действие требует облачный пароль и пока не поддерживается.", "This action needs your cloud password and is not supported yet."),
         Why::SwitchInline => tr("Встроенный режим ботов пока не поддерживается.", "Inline mode of bots is not supported yet."),
-        Why::Link => tr("Такую ссылку cielgram не открывает.", "cielgram does not open this kind of link."),
+        Why::Link => tr("Такую ссылку CielGram не открывает.", "CielGram does not open this kind of link."),
         Why::Other => tr("Эта кнопка пока не поддерживается.", "This button is not supported yet."),
     }
 }

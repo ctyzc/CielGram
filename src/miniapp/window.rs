@@ -140,7 +140,7 @@ fn run(spec: Spec, out: Box<dyn Fn(Out)>, inbox: mpsc::Receiver<Back>, ready: mp
         Err(e) => {
             if spec.demo.is_none() {
                 let text = crate::lang::tr("Не открылось окно приложения. Нужен Microsoft Edge WebView2.", "The app window did not open. Microsoft Edge WebView2 is required.");
-                unsafe { MessageBoxW(hwnd, wide(&format!("{text}\n\n{e}")).as_ptr(), wide("cielgram").as_ptr(), MB_ICONWARNING) };
+                unsafe { MessageBoxW(hwnd, wide(&format!("{text}\n\n{e}")).as_ptr(), wide("CielGram").as_ptr(), MB_ICONWARNING) };
             }
             unsafe { DestroyWindow(hwnd) };
         }

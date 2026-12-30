@@ -612,7 +612,7 @@ impl<S: Host, E: Fn(Room)> Engine<S, E> {
         let (hall, muted, camera) = (c.hall, c.room.muted, c.camera.is_some());
         let host = self.host.clone();
         let answer = ask(&mut self.stop, host.join(hall, params, muted, camera)).await?;
-        anyhow::ensure!(!broadcast(&answer), tr("это трансляция для слушателей, cielgram их пока не воспроизводит", "this is a broadcast for listeners, cielgram cannot play those yet"));
+        anyhow::ensure!(!broadcast(&answer), tr("это трансляция для слушателей, CielGram их пока не воспроизводит", "this is a broadcast for listeners, CielGram cannot play those yet"));
         anyhow::ensure!(complete(&answer), tr("сервер прислал непонятный ответ", "the server sent an answer that makes no sense"));
         if let Some(c) = &self.call {
             c.link.connect(chat, &answer, false).await?;

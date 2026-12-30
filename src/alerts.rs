@@ -93,7 +93,7 @@ impl Alerts {
         match self.detail {
             Detail::NameAndText => (title, sender, text),
             Detail::Name => (title, sender, new()),
-            Detail::Nothing => ("cielgram".into(), None, new()),
+            Detail::Nothing => ("CielGram".into(), None, new()),
         }
     }
 }

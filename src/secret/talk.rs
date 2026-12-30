@@ -534,7 +534,7 @@ impl Talk {
         match parcel.body {
             Body::Letter(letter) => news.push(News::Added(self.take(*letter, &packet))),
             Body::Unknown => {
-                let text = crate::lang::tr("Сообщение не поддерживается этой версией cielgram", "This message is not supported by this version of cielgram").to_string();
+                let text = crate::lang::tr("Сообщение не поддерживается этой версией CielGram", "This message is not supported by this version of CielGram").to_string();
                 let letter = Letter { random: fresh_id(), text, ..Letter::default() };
                 news.push(News::Added(self.take(letter, &packet)));
             }
