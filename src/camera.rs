@@ -324,15 +324,35 @@ struct Writer {
     audio: u32,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Way {
+    side: u32,
+    rate: u32,
+    file: bool,
+    parts: bool,
+    mute: bool,
+}
+
+impl Default for Way {
+    fn default() -> Self {
+        Self { side: SIDE, rate: RATE, file: false, parts: false, mute: false }
+    }
+}
+
 impl Writer {
     fn new() -> anyhow::Result<Self> {
+        Self::with(Way::default())
+    }
+
+    fn with(way: Way) -> anyhow::Result<Self> {
+        let side = way.side;
         unsafe {
             let memory = CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
-            let bytes = MFCreateMFByteStreamOnStream(&memory)?;
+            let bytes = if way.file { MFCreateTempFile(MF_ACCESSMODE_READWRITE, MF_OPENMODE_DELETE_IF_EXIST, MF_FILEFLAGS_NONE)? } else { MFCreateMFByteStreamOnStream(&memory)? };
             let mut options = None;
             MFCreateAttributes(&mut options, 2)?;
             let options = options.ok_or_else(|| anyhow::anyhow!("no attributes"))?;
-            options.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
+            options.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, if way.parts { &MFTranscodeContainerType_FMPEG4 } else { &MFTranscodeContainerType_MPEG4 })?;
             // Кадры и звук приходят с настоящей скоростью: придерживать запись незачем.
             options.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
             let writer = MFCreateSinkWriterFromURL(None, &bytes, &options).context("MP4")?;
@@ -340,7 +360,7 @@ impl Writer {
                 let t = MFCreateMediaType()?;
                 t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
                 t.SetGUID(&MF_MT_SUBTYPE, subtype)?;
-                t.SetUINT64(&MF_MT_FRAME_SIZE, u64::from(SIDE) << 32 | u64::from(SIDE))?;
+                t.SetUINT64(&MF_MT_FRAME_SIZE, u64::from(side) << 32 | u64::from(side))?;
                 t.SetUINT64(&MF_MT_FRAME_RATE, 30 << 32 | 1)?;
                 t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, 1 << 32 | 1)?;
                 t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
@@ -350,12 +370,16 @@ impl Writer {
             out.SetUINT32(&MF_MT_AVG_BITRATE, 1_000_000)?;
             let video = writer.AddStream(&out).context("H.264")?;
             writer.SetInputMediaType(video, &picture(&MFVideoFormat_NV12)?, None).context("NV12")?;
+            if way.mute {
+                writer.BeginWriting().context("start")?;
+                return Ok(Self { writer, memory, video, audio: 0 });
+            }
             let sound = |subtype: &GUID| -> windows::core::Result<IMFMediaType> {
                 let t = MFCreateMediaType()?;
                 t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
                 t.SetGUID(&MF_MT_SUBTYPE, subtype)?;
                 t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 1)?;
-                t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
+                t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, way.rate)?;
                 t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
                 Ok(t)
             };
@@ -364,7 +388,7 @@ impl Writer {
             let audio = writer.AddStream(&out).context("AAC")?;
             let input = sound(&MFAudioFormat_PCM)?;
             input.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 2)?;
-            input.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, RATE * 2)?;
+            input.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, way.rate * 2)?;
             writer.SetInputMediaType(audio, &input, None).context("PCM")?;
             writer.BeginWriting().context("start")?;
             Ok(Self { writer, memory, video, audio })
@@ -559,7 +583,10 @@ mod tests {
         video::init_thread().unwrap();
         // Запись в демо обходится и без кодировщика, поэтому его ошибку видно только здесь.
         if let Err(e) = Writer::new() {
-            panic!("{e:#}");
+            let plain = Way::default();
+            let ways = [Way { file: true, ..plain }, Way { parts: true, ..plain }, Way { mute: true, ..plain }, Way { rate: 44_100, ..plain }, Way { side: 640, ..plain }, Way { file: true, mute: true, ..plain }, Way { file: true, side: 640, ..plain }, Way { file: true, rate: 44_100, ..plain }, Way { parts: true, mute: true, ..plain }];
+            let tried: Vec<String> = ways.into_iter().map(|w| format!("{w:?}: {}", Writer::with(w).map_or_else(|e| format!("{e:#}"), |_| "ok".into()))).collect();
+            panic!("{e:#}\n{}", tried.join("\n"));
         }
         let camera = Camera::start(true);
         let deadline = Instant::now() + Duration::from_secs(40);
