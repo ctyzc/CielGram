@@ -266,7 +266,7 @@ impl Cielgram {
             .collect();
         let mut out = vec![
             mac::card(vec![choice(tr("Какую ставить", "Which one to send"), pills)]).into_any_element(),
-            mac::note(tr("Ставится двойным щелчком по сообщению, если в разделе «cielgram» для него выбран «Лайк». Общая с телефоном.", "Sent by a double click on a message if “Like” is chosen for it in the “cielgram” section. Shared with your phone.")).into_any_element(),
+            mac::note(tr("Ставится двойным щелчком по сообщению, если в разделе «CielGram» для него выбран «Лайк». Общая с телефоном.", "Sent by a double click on a message if “Like” is chosen for it in the “CielGram” section. Shared with your phone.")).into_any_element(),
         ];
         out.extend(self.safety_note());
         out

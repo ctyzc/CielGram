@@ -22,7 +22,7 @@ const SECTIONS: [(IconName, u32, &str, &str); 9] = [
     (IconName::Lock, TILE, "Конфиденциальность", "Privacy"),
     (IconName::HardDrive, TILE, "Данные и память", "Data and Storage"),
     (IconName::Globe, TILE, "Прокси", "Proxy"),
-    (IconName::Sparkles, TILE, "cielgram", "cielgram"),
+    (IconName::Sparkles, TILE, "CielGram", "CielGram"),
     (IconName::Brush, TILE, "Кастомизация", "Customisation"),
     (IconName::MessageCircle, TILE, "Чаты", "Chats"),
     (IconName::Folder, TILE, "Папки", "Folders"),

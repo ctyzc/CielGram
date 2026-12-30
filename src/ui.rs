@@ -3378,7 +3378,7 @@ impl Cielgram {
                 .flex_col()
                 .gap_3()
                 .child(div().flex().justify_center().child(mac::logo()))
-                .child(div().flex().justify_center().text_2xl().font_weight(FontWeight::SEMIBOLD).child("ciel"))
+                .child(div().flex().justify_center().text_2xl().font_weight(FontWeight::SEMIBOLD).child("CielGram"))
                 .child(div().w_full().text_center().pb_2().text_color(c(theme::SUB)).child(title.to_string()))
                 .child(mac::field(input))
                 .child(mac::primary("login-next", tr("Продолжить", "Continue"))

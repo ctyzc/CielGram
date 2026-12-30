@@ -222,7 +222,7 @@ impl Cielgram {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::new(near, size(px(620.), px(720.))))),
                 window_min_size: Some(size(px(420.), px(480.))),
-                titlebar: Some(TitlebarOptions { title: Some("ciel".into()), appears_transparent: true, ..Default::default() }),
+                titlebar: Some(TitlebarOptions { title: Some("CielGram".into()), appears_transparent: true, ..Default::default() }),
                 focus: !crate::desktop::demo() || std::env::var_os("CIEL_DEMO_FOCUS").is_some(),
                 ..Default::default()
             };

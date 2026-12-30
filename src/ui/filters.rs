@@ -268,7 +268,7 @@ impl Cielgram {
             .id("flt-import")
             .cursor_pointer()
             .on_click(cx.listener(|this, _, _, cx| this.import_filters(cx)))
-            .child(mac::label(tr("Вставить из буфера", "Import from the clipboard"), tr("Фильтры AyuGram или cielgram либо ссылка на них", "AyuGram or cielgram filters, or a link to them")))
+            .child(mac::label(tr("Вставить из буфера", "Import from the clipboard"), tr("Фильтры AyuGram или CielGram либо ссылка на них", "AyuGram or CielGram filters, or a link to them")))
             .child(mac::icon(IconName::ClipboardPaste, 16., theme::SUB))
             .into_any_element()];
         if !all.is_empty() {

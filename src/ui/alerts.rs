@@ -779,7 +779,7 @@ impl Cielgram {
             .id("al-test")
             .cursor_pointer()
             .on_click(|_, _, _| {
-                crate::tray::notify(0, "cielgram", tr("Так выглядит уведомление", "This is how a notification looks"));
+                crate::tray::notify(0, "CielGram", tr("Так выглядит уведомление", "This is how a notification looks"));
             })
             .child(mac::label(tr("Показать пример", "Show an example"), ""))
             .child(mac::icon(IconName::Bell, 16., theme::SUB))

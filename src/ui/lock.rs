@@ -118,7 +118,7 @@ impl Shell {
                     .items_center()
                     .gap_4()
                     .child(mac::icon(IconName::Lock, 40., theme::SUB))
-                    .child(div().text_size(theme::text(18.)).font_weight(FontWeight::SEMIBOLD).text_color(c(theme::FG)).child(tr("cielgram закрыт", "cielgram is locked")))
+                    .child(div().text_size(theme::text(18.)).font_weight(FontWeight::SEMIBOLD).text_color(c(theme::FG)).child(tr("CielGram закрыт", "CielGram is locked")))
                     .child(mac::plain(&self.lock.input).bg(c(theme::PANEL)).rounded_full().px_2().py_1())
                     .child(mac::primary("lock-open", tr("Открыть", "Unlock")).w_full().on_click(cx.listener(|this, _, window, cx| this.try_unlock(window, cx))))
                     .children(self.lock.note.clone().map(|n| div().text_size(theme::text(13.)).text_color(c(theme::RED)).child(n))),

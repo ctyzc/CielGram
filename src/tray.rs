@@ -30,7 +30,7 @@ pub fn own_window() -> Option<HWND> {
     if !known.is_null() && unsafe { IsWindow(known) } != 0 {
         return Some(known);
     }
-    let title = wide("ciel");
+    let title = wide("CielGram");
     let mut w = std::ptr::null_mut();
     loop {
         w = unsafe { FindWindowExW(std::ptr::null_mut(), w, std::ptr::null(), title.as_ptr()) };
@@ -355,7 +355,7 @@ unsafe fn show_icon(hwnd: HWND, count: usize, add: bool) {
         }
         let own = tray_icon(count);
         nid.hIcon = own.unwrap_or_else(|| LoadIconW(std::ptr::null_mut(), IDI_APPLICATION));
-        fill(&mut nid.szTip, &if count == 0 { "ciel".to_string() } else { format!("ciel · {count}") });
+        fill(&mut nid.szTip, &if count == 0 { "CielGram".to_string() } else { format!("CielGram · {count}") });
         Shell_NotifyIconW(if add { NIM_ADD } else { NIM_MODIFY }, &nid);
         // Оболочка держит свою копию значка.
         if let Some(icon) = own {

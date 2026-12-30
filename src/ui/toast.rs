@@ -100,7 +100,7 @@ fn show(note: Note, picture: Option<PathBuf>, cx: &mut App) {
     // Программа закрыта кодом: ни имени, ни текста, ни фото.
     let (note, picture) = if crate::passcode::locked() {
         let text = tr("Новое уведомление", "New notification").to_string();
-        (Note { title: "cielgram".into(), sender: None, text, ..note }, None)
+        (Note { title: "CielGram".into(), sender: None, text, ..note }, None)
     } else {
         (note, picture)
     };

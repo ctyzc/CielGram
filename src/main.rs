@@ -230,7 +230,7 @@ fn main() {
             focus: aside.is_none() && !in_tray,
             show: !in_tray,
             titlebar: Some(TitlebarOptions {
-                title: Some("ciel".into()),
+                title: Some("CielGram".into()),
                 // Шапки Windows нет: вместо неё кнопки-«светофор», как в macOS.
                 appears_transparent: true,
                 ..Default::default()
