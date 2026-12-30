@@ -123,13 +123,16 @@ impl Stickers {
 
     /// Двигает видимые стикеры. Возвращает: кадры, которые пора выгрузить из памяти окна;
     /// надо ли перерисовать окно; когда позвать снова.
-    pub fn tick(&self) -> (Vec<Arc<RenderImage>>, bool, Duration) {
+    /// `play` выключен — стикер застывает на первом кадре.
+    pub fn tick(&self, play: bool) -> (Vec<Arc<RenderImage>>, bool, Duration) {
         let State { all, bad, .. } = &mut *self.0.borrow_mut();
         let now = Instant::now();
         let (mut old, mut changed, mut wait) = (Vec::new(), false, IDLE);
         all.retain(|path, e| {
             let mut keep = now.duration_since(e.seen) < KEEP;
-            if keep && e.visible && now >= e.due {
+            if !play && e.image.is_some() {
+                e.fresh = now;
+            } else if keep && e.visible && now >= e.due {
                 match e.frames.try_recv() {
                     Ok(f) => {
                         // Сильно отставший стикер не догоняет пропущенное, а идёт дальше с этого места.
@@ -685,7 +688,7 @@ mod tests {
         let started = std::time::Instant::now();
         while !stickers.0.borrow().bad.contains(&path) && started.elapsed() < std::time::Duration::from_secs(60) {
             std::thread::sleep(std::time::Duration::from_millis(10));
-            stickers.tick();
+            stickers.tick(true);
             // Как окно: пока стикер на экране, он заявляет о себе, иначе его забудут.
             stickers.show(&path);
         }

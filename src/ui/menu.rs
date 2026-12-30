@@ -5,9 +5,9 @@
 use super::touch::Touch as _;
 use std::rc::Rc;
 
-use gpui_kit::{assets::IconName, component::input, prelude::FluentBuilder as _, *};
+use gpui_kit::{assets::IconName, component::input::{self, InputState}, prelude::FluentBuilder as _, *};
 
-use super::{settings_view::Sub, Cielgram, archive, beside, mac, motion, save_to_downloads, photo_stem};
+use super::{settings_view::Sub, Cielgram, archive, beside, mac, motion, photo_stem};
 use crate::{
     alerts::{Change, Request, Whose},
     lang::tr,
@@ -198,6 +198,14 @@ fn keep_entry(m: &Msg) -> Option<Entry> {
     }))
 }
 
+/// Поле, для которого открыто меню правки.
+#[derive(Clone)]
+pub(super) enum Field {
+    /// Поле сообщения: оно многострочное.
+    Message,
+    Line(Entity<InputState>),
+}
+
 impl Cielgram {
     /// Что открыто сейчас и где.
     pub(super) fn popup(&self) -> Option<(Which, Point<Pixels>)> {
@@ -255,14 +263,19 @@ impl Cielgram {
     /// Меню поля сообщения: правка текста и оформление выделенного.
     fn input_entries(&self, cx: &App) -> Groups {
         let Some(input) = self.menu_input.clone() else { return Vec::new() };
-        let writing = input == self.compose;
-        let state = input.read(cx);
-        let (selected, empty) = (!state.selected_range().is_empty(), state.value().is_empty());
+        let writing = matches!(input, Field::Message);
+        let (selected, empty) = match &input {
+            Field::Message => (!self.compose.read(cx).selected_range().is_empty(), self.compose.read(cx).value().is_empty()),
+            Field::Line(line) => (!line.read(cx).selected_range().is_empty(), line.read(cx).value().is_empty()),
+        };
         // Действие уходит в поле ввода, поэтому сначала возвращаем ему клавиши.
         let edit = |icon, label: &str, hint: &'static str, action: fn() -> Box<dyn gpui_kit::Action>| {
             let input = input.clone();
-            let mut e = entry(icon, label.to_string(), move |_, window, cx| {
-                input.update(cx, |s, cx| s.focus(window, cx));
+            let mut e = entry(icon, label.to_string(), move |this, window, cx| {
+                match &input {
+                    Field::Message => this.compose.update(cx, |s, cx| s.focus(window, cx)),
+                    Field::Line(line) => line.update(cx, |s, cx| s.focus(window, cx)),
+                }
                 window.dispatch_action(action(), cx);
             });
             e.hint = hint;
@@ -338,6 +351,7 @@ impl Cielgram {
         }
         content.extend(self.copy_photo_entry(&m));
         content.extend(self.save_entry(&m));
+        content.extend(self.shot_entry(&m));
         content.extend(keep_entry(&m));
         content.extend(history);
         let (pin_icon, pin_label) = if is_pinned { (IconName::PinOff, tr("Открепить", "Unpin")) } else { (IconName::Pin, tr("Закрепить", "Pin")) };
@@ -462,11 +476,7 @@ impl Cielgram {
             .cloned()?
         };
         let stem = photo_stem(&info.label);
-        Some(entry(IconName::Download, tr("Сохранить", "Save"), move |this, _, _| {
-            if let Err(e) = save_to_downloads(&path, &stem) {
-                this.error = Some(tf!("Не удалось сохранить: {e}", "Could not save: {e}"));
-            }
-        }))
+        Some(entry(IconName::Download, tr("Сохранить", "Save"), move |this, _, cx| this.save_file(path.clone(), &stem, super::Saved::Nowhere, cx)))
     }
 
     /// «Выключить звук» со сроками или «Включить», и вход в уведомления этого чата или темы.

@@ -18,6 +18,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 use super::{Cielgram, mac, motion};
 use crate::theme::{self, c};
+use crate::lang::tr;
 use crate::tray::Note;
 
 const WIDTH: f32 = 320.;
@@ -96,6 +97,13 @@ fn show(note: Note, picture: Option<PathBuf>, cx: &mut App) {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let demo = crate::desktop::demo();
     let now = crate::alerts::get();
+    // Программа закрыта кодом: ни имени, ни текста, ни фото.
+    let (note, picture) = if crate::passcode::locked() {
+        let text = tr("Новое уведомление", "New notification").to_string();
+        (Note { title: "cielgram".into(), sender: None, text, ..note }, None)
+    } else {
+        (note, picture)
+    };
     if !demo {
         if !now.over_fullscreen && busy() {
             return;
@@ -192,6 +200,11 @@ fn close(which: impl Fn(&Open) -> bool, cx: &mut App) {
         gone.iter().for_each(destroy);
         restack(cx);
     }
+}
+
+/// Программу закрыли кодом: окошки с текстами убираются.
+pub(super) fn dismiss_all(cx: &mut App) {
+    close(|_| true, cx);
 }
 
 /// Чат открыли или прочитали: его окошки больше не нужны.

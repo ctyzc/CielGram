@@ -183,10 +183,14 @@ impl Cielgram {
 
     // ---- число на значке ----
 
-    pub(super) fn show_badge(&self) {
+    pub(super) fn unread_total(&self) -> usize {
         let now = alerts::get();
         let count = crate::badges::Count { messages: now.count_messages, muted: now.count_muted };
-        crate::tray::badge(crate::badges::total(&self.chats, &self.mentions, count, |c| self.loud_topics(c)));
+        crate::badges::total(&self.chats, &self.mentions, count, |c| self.loud_topics(c))
+    }
+
+    pub(super) fn show_badge(&self) {
+        crate::tray::badge(self.unread_total());
     }
 
     // ---- карточки раздела ----

@@ -336,7 +336,7 @@ impl Cielgram {
         self.bots.menu = false;
         // Набранное начало команды заменяется ею; прочий черновик не трогаем.
         if self.compose.read(cx).value().starts_with('/') {
-            self.compose.update(cx, |s, cx| s.set_value("", window, cx));
+            self.compose.update(cx, |s, cx| super::compose::put(s, "", window, cx));
         }
         let reply_to = self.take_reply();
         let _ = self.dispatch(Cmd::Send { chat, text: line, reply_to, quote: None, plain: false });

@@ -34,6 +34,7 @@ mod emoji;
 mod faces;
 mod export;
 mod find;
+mod folders;
 mod forum;
 mod groups;
 mod heavy;
@@ -45,6 +46,7 @@ mod search_all;
 mod reactions;
 mod replies;
 mod rights;
+mod safety;
 mod schedule;
 mod shared;
 mod shared_demo;
@@ -559,12 +561,16 @@ impl Previews {
         faces::want(client, tx, m);
         faces::want_repliers(client, tx, m);
         let Some(media) = m.media() else { return };
+        let place = place_of(m);
+        let (photos, gifs, gif_limit) = crate::extras::option(|o| (o.photos.on(place), o.gifs.on(place) && o.play_gifs, u64::from(o.gif_mb) << 20));
         let shown = migrated::shown(m);
         let (chat, id) = (shown.chat, shown.id);
         if let Media::Document(d) = &media {
             if media_info(m).is_some_and(|i| i.kind == MediaKind::Video) {
-                self.want_thumb(client, tx, chat, id, d, cover(m));
-                if media_info(m).is_some_and(|i| i.animated && i.size <= GIF_AUTO) && d.mime_type() == Some("video/mp4") {
+                if photos {
+                    self.want_thumb(client, tx, chat, id, d, cover(m));
+                }
+                if gifs && media_info(m).is_some_and(|i| i.animated && i.size <= gif_limit) && d.mime_type() == Some("video/mp4") {
                     self.want_gif(client, tx, chat, id, d);
                 }
                 return;
@@ -607,6 +613,10 @@ impl Previews {
             _ => return,
         };
         let path = self.dir.join(format!("{chat}_{id}.{ext}"));
+        // Стикеры — часть самого сообщения, на них запрет не действует.
+        if !photos && !matches!(media, Media::Sticker(_)) && !path.exists() {
+            return;
+        }
         if path.exists() {
             let (tx, path) = (tx.clone(), path);
             tokio::spawn(async move {
@@ -712,8 +722,18 @@ async fn video_frame(client: Client, tx: Tx, refs: HashMap<i64, PeerRef>, chat: 
     Ok(())
 }
 
-/// GIF крупнее этого сам не скачивается: только по клику.
-const GIF_AUTO: u64 = 4 << 20;
+/// Где лежит сообщение: по этому решается автозагрузка.
+fn place_of(m: &grammers_client::message::Message) -> crate::options::Place {
+    use crate::options::Place;
+    use grammers_client::peer::Peer;
+    match m.peer() {
+        Some(Peer::User(_)) => Place::Private,
+        Some(Peer::Channel(_)) => Place::Channel,
+        Some(Peer::Group(_) | Peer::Community(_)) => Place::Group,
+        None if m.peer_id().bot_api_dialog_id_unchecked() > 0 => Place::Private,
+        None => Place::Group,
+    }
+}
 
 impl Previews {
     /// Сам GIF, чтобы он играл в ленте.
@@ -783,12 +803,22 @@ pub fn cached_preview(chat: i64, id: i32) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// Сколько места занимает кэш фото, видео и голосовых.
-const MEDIA_BYTES: u64 = 512 << 20;
+/// Наводит в кэше порядок по настройкам «Данные и память».
+fn tidy(dir: &std::path::Path) {
+    let (mb, days) = crate::extras::option(|o| (o.cache_mb, o.cache_days));
+    let limit = if mb == 0 { u64::MAX } else { u64::from(mb) << 20 };
+    let keep = if days == 0 { std::time::Duration::MAX } else { std::time::Duration::from_secs(u64::from(days) * 24 * 3600) };
+    prune_media(dir, limit, keep);
+}
 
-/// Убирает из кэша всё старше двух суток, а сверх `limit` — самое давнее. Свежее часа не трогаем:
+/// Папка кэша вложений открытого аккаунта.
+pub fn media_cache() -> Option<PathBuf> {
+    previews().map(|p| p.dir.clone())
+}
+
+/// Убирает из кэша всё старше `keep`, а сверх `limit` — самое давнее. Свежее часа не трогаем:
 /// оно может быть на экране.
-fn prune_media(dir: &std::path::Path, limit: u64) {
+fn prune_media(dir: &std::path::Path, limit: u64, keep: std::time::Duration) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut files: Vec<(std::time::Duration, u64, PathBuf)> = rd
         .flatten()
@@ -803,7 +833,7 @@ fn prune_media(dir: &std::path::Path, limit: u64) {
     let mut total = 0;
     for (age, len, path) in files {
         total += len;
-        let stale = age > std::time::Duration::from_secs(2 * 24 * 3600);
+        let stale = age > keep;
         if stale || (total > limit && age > std::time::Duration::from_secs(3600)) {
             let _ = std::fs::remove_file(path);
         }
@@ -1021,12 +1051,12 @@ async fn run(
     // Превью фото живут во временной папке и сами чистятся: постоянно ничего не копим.
     let _ = std::fs::create_dir_all(&media_dir);
     let _ = std::fs::remove_dir_all(dir.join("media")); // старый постоянный кэш прошлых сборок
-    prune_media(&media_dir, MEDIA_BYTES);
+    tidy(&media_dir);
     let watched = media_dir.clone();
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(600)).await;
-            prune_media(&watched, MEDIA_BYTES);
+            tidy(&watched);
         }
     });
     if let Ok(mut p) = PREVIEWS.lock() {
@@ -1262,6 +1292,13 @@ async fn run(
                     Cmd::Account(request) => {
                         tokio::spawn(account::run(client.clone(), tx.clone(), refs.clone(), request));
                     }
+                    Cmd::Safety(request) => {
+                        // Смена пароля не должна оборваться вместе с окном.
+                        farewell.spawn(safety::run(client.clone(), tx.clone(), request));
+                    }
+                    Cmd::Folders(request) => {
+                        farewell.spawn(folders::run(client.clone(), tx.clone(), refs.clone(), request));
+                    }
                     Cmd::Me(request) => {
                         tokio::spawn(me::run(client.clone(), tx.clone(), request));
                     }
@@ -1462,7 +1499,7 @@ async fn run_cmd(client: &Client, tx: &Tx, refs: &Refs, cmd: Cmd) {
         _ => None,
     };
     let loading = match &cmd {
-        Cmd::Download { chat, id } | Cmd::Stream { chat, id } => Some((*chat, *id)),
+        Cmd::Download { chat, id, .. } | Cmd::Stream { chat, id } => Some((*chat, *id)),
         _ => None,
     };
     let voice = match &cmd {
@@ -2373,8 +2410,9 @@ async fn handle_cmd(
         }
         Cmd::Export(request) => export::run(client, tx, refs, request).await,
         Cmd::Shared(request) => shared::run(client, tx, refs, request).await,
-        cmd @ (Cmd::Download { chat, id } | Cmd::Stream { chat, id }) => {
+        cmd @ (Cmd::Download { chat, id, .. } | Cmd::Stream { chat, id }) => {
             let streaming = matches!(cmd, Cmd::Stream { .. });
+            let to = if let Cmd::Download { to, .. } = cmd { to } else { None };
             let ticket = download::Ticket::new((chat, id));
             let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
             let (peer, real) = migrated::route(client, chat, peer, id).await?;
@@ -2387,9 +2425,7 @@ async fn handle_cmd(
                 .ok_or_else(|| anyhow::anyhow!(tr("сообщение не найдено", "message not found")))?;
             let media = m.media().ok_or_else(|| anyhow::anyhow!(tr("во вложении нечего скачивать", "the attachment has nothing to download")))?;
             let info = media_info(&m);
-            let dir = std::env::var_os("USERPROFILE")
-                .map(|p| PathBuf::from(p).join("Downloads"))
-                .unwrap_or_else(|| PathBuf::from("."));
+            let dir = crate::options::downloads();
             let _ = std::fs::create_dir_all(&dir);
             let mime = match &media {
                 grammers_client::media::Media::Document(d) => d.mime_type().unwrap_or("").to_string(),
@@ -2470,14 +2506,10 @@ async fn handle_cmd(
                 let _ = tx.send(Event::Downloaded { chat, id, path }).await;
                 return Ok(());
             }
-            let mut path = dir.join(&name);
-            let mut n = 1;
-            while path.exists() {
-                let stem = std::path::Path::new(&name).file_stem().and_then(|s| s.to_str()).unwrap_or("file").to_string();
-                let ext = std::path::Path::new(&name).extension().and_then(|s| s.to_str()).unwrap_or("bin").to_string();
-                path = dir.join(format!("{stem} ({n}).{ext}"));
-                n += 1;
-            }
+            let path = match to {
+                Some(chosen) => chosen,
+                None => crate::options::free_path(&dir, &name),
+            };
             if !download::fetch(client, tx, &media, size, &ticket, &path).await? {
                 return Ok(());
             }
@@ -3084,7 +3116,9 @@ pub fn demo() -> Handle {
                 Folder { id: 1, title: "Личные".into(), contacts: true, pinned: vec![3], ..Default::default() },
                 Folder { id: 2, title: "Группы".into(), groups: true, ..Default::default() },
             ];
-            let _ = ev_tx.send(Event::Folders(folders)).await;
+            let _ = ev_tx.send(Event::Folders(folders.clone())).await;
+            let mut demo_folders = folders;
+            let mut demo_safety = safety::Demo::default();
             // Во второй демо-переписке меня упомянули.
             let _ = ev_tx.send(Event::Mentioned(vec![2])).await;
             if heavy::on() {
@@ -3241,6 +3275,16 @@ pub fn demo() -> Handle {
                     Cmd::Account(request) => {
                         for reply in demo_account.handle(request) {
                             let _ = ev_tx.send(Event::Account(reply)).await;
+                        }
+                    }
+                    Cmd::Safety(request) => {
+                        for reply in demo_safety.handle(request) {
+                            let _ = ev_tx.send(Event::Safety(reply)).await;
+                        }
+                    }
+                    Cmd::Folders(request) => {
+                        for event in folders::demo(&mut demo_folders, request) {
+                            let _ = ev_tx.send(event).await;
                         }
                     }
                     Cmd::Group(request) => {
@@ -3539,7 +3583,7 @@ pub fn demo() -> Handle {
                     Cmd::Stream { chat, id } if demo_media(id).is_some_and(|m| m.kind == MediaKind::Video) => {
                         demo_stream(&ev_tx, chat, id).await;
                     }
-                    Cmd::Download { chat, id } | Cmd::Stream { chat, id } => {
+                    Cmd::Download { chat, id, .. } | Cmd::Stream { chat, id } => {
                         if shared_demo::download(&ev_tx, chat, id).await {
                             continue;
                         }

@@ -7,6 +7,12 @@
 - **Фильтры сообщений** по словам и шаблонам, скрытие отдельных людей, перенос фильтров из AyuGram.
 - Меню сообщения, кнопки поля ввода, общее меню и меню трея настраиваются. Новое: повторить сообщение, скрыть у себя, сообщения автора, подробности.
 - Переводчик на выбор (Telegram, Google, Яндекс), вопрос перед отправкой стикера, GIF или голосового, предупреждение о ссылке, спрятанной под чужой подписью, и новые настройки вида.
+- **Новые разделы настроек «Чаты» и «Папки»:** отправка по Enter или Ctrl+Enter, смайлики в эмодзи, быстрая реакция, поведение архива; папки можно создавать, менять, переставлять и брать из рекомендованных.
+- **Данные и память:** папка загрузок, вопрос, куда сохранять, автозагрузка отдельно по видам чатов, размер и срок хранения кэша, его очистка.
+- **Безопасность:** код-пароль на программу с автоблокировкой (Ctrl+L), облачный пароль, автоудаление сообщений, сайты со входом через Telegram, срок хранения аккаунта. Код-пароль закрывает окно, но файлы на диске не шифрует.
+- Запуск вместе с Windows, запуск в трее, открытие ссылок `tg://`, заголовок окна, отключение анимаций и сброс настроек.
+- Поле ввода растёт на несколько строк, Shift+Enter переносит строку.
+- Выбор значка программы и снимок сообщения картинкой из его меню.
 - **Живой отклик на мышь:** подсветка под курсором мягко проявляется и гаснет, кнопки, строки и значки плавно нажимаются. При выключенных в Windows «эффектах анимации» всё, как и раньше, меняется сразу.
 - **Вид ближе к Telegram для macOS:** переписка проходит под плавающей шапкой и мягко гаснет у краёв, а не обрывается.
 - **Группы с темами:** новый список тем со значками, временем и счётчиками; в открытой теме под шапкой есть вкладки, чтобы сразу перейти в другую.
@@ -32,6 +38,12 @@
 - **Message filters** by words and patterns, hiding single people, import of AyuGram filters.
 - The message menu, input buttons, main menu and tray menu can be set up. New: repeat a message, hide it here, messages of the author, details.
 - A choice of translator (Telegram, Google, Yandex), a question before sending a sticker, GIF or voice message, a warning about a link hidden under another address, and new look options.
+- **New settings sections, Chats and Folders:** send with Enter or Ctrl+Enter, smileys to emoji, quick reaction, archive behaviour; folders can be created, edited, reordered and added from the recommended ones.
+- **Data and storage:** download folder, asking where to save, auto-download for each kind of chat, cache size and age limits, clearing the cache.
+- **Security:** a passcode with auto-lock (Ctrl+L), cloud password, auto-delete, websites signed in with Telegram, account lifetime. The passcode locks the window but does not encrypt files on the disk.
+- Start with Windows, start in the tray, opening `tg://` links, window title, turning animations off and resetting the settings.
+- The input field grows to several lines, Shift+Enter starts a new one.
+- A choice of program icons, and saving a message as a picture from its menu.
 - **Closer to Telegram for macOS:** the chat scrolls under the floating header and fades at the edges instead of being cut off.
 - **Groups with topics:** a new topic list with icons, times and counters; an open topic has tabs under the header to jump to another one.
 - Stickers in the panel load faster: they no longer wait for photos from chats, visible ones go first, and a failed download is repeated.

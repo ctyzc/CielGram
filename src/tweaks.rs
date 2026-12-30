@@ -116,23 +116,6 @@ impl Default for FieldButtons {
     }
 }
 
-/// Что попадает на снимок сообщений.
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct Shot {
-    pub background: bool,
-    pub date: bool,
-    pub reactions: bool,
-    pub colorful_replies: bool,
-    pub spoilers: bool,
-}
-
-impl Default for Shot {
-    fn default() -> Self {
-        Self { background: true, date: false, reactions: false, colorful_replies: true, spoilers: false }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Tweaks {
@@ -174,7 +157,6 @@ pub struct Tweaks {
     pub channel_button: ChannelButton,
     pub admin_shortcuts: bool,
     pub message_shot: bool,
-    pub shot: Shot,
     /// Значки вместо слов «удалено» и «изменено».
     pub mark_icons: bool,
     pub deleted_mark: String,
@@ -222,7 +204,6 @@ impl Default for Tweaks {
             channel_button: ChannelButton::Discuss,
             admin_shortcuts: true,
             message_shot: true,
-            shot: Shot::default(),
             mark_icons: false,
             deleted_mark: String::new(),
             edited_mark: String::new(),

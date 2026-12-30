@@ -112,6 +112,9 @@ pub struct Shell {
     /// Щелчок по уведомлению другого аккаунта: открыть этот чат, когда переключимся.
     opening: Option<(u32, i64)>,
     _clicks: Task<()>,
+    /// Ссылки `tg://` из браузера.
+    _links: Task<()>,
+    pub(super) lock: super::lock::Lock,
 }
 
 /// Куда вести щелчок по уведомлению.
@@ -155,7 +158,36 @@ impl Shell {
                 }
             }
         });
-        let mut shell = Self { accounts, current, view: None, stopper: None, error: None, watchers: Vec::new(), unread, drafts: HashMap::new(), calls: HashMap::new(), opening: None, _clicks };
+        let links = crate::shell_link::links();
+        let _links = cx.spawn_in(window, async move |this, cx| {
+            while let Ok(link) = links.recv().await {
+                // Пока окно закрыто кодом или вход не готов, ссылка ждёт.
+                loop {
+                    let ready = this.update(cx, |this, cx| !crate::passcode::locked() && this.view.as_ref().is_some_and(|(v, _)| v.read(cx).signed_in()));
+                    match ready {
+                        Ok(true) => break,
+                        Ok(false) => cx.background_executor().timer(std::time::Duration::from_millis(500)).await,
+                        Err(_) => return,
+                    }
+                }
+                let opened = this.update_in(cx, |this, window, cx| {
+                    crate::tray::show_main();
+                    if let Some((view, _)) = &this.view {
+                        view.update(cx, |view, cx| view.open_link(&link, window, cx));
+                    }
+                });
+                if opened.is_err() {
+                    break;
+                }
+            }
+        });
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(RawWindowHandle::Win32(h)) = HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
+            crate::tray::set_main(h.hwnd.get());
+        }
+        crate::appicon::apply();
+        let lock = super::lock::Lock::new(window, cx);
+        let mut shell = Self { accounts, current, view: None, stopper: None, error: None, watchers: Vec::new(), unread, drafts: HashMap::new(), calls: HashMap::new(), opening: None, _clicks, _links, lock };
         shell.open(current, window, cx);
         shell
     }
@@ -195,6 +227,10 @@ impl Shell {
             }
             Click::Nowhere => {}
         }
+    }
+
+    pub(super) fn screen(&self) -> Option<Entity<Cielgram>> {
+        self.view.as_ref().map(|(view, _)| view.clone())
     }
 
     /// Крестик окна, пока не всё отправлено: спрашивает открытый аккаунт.
@@ -400,8 +436,11 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let screen = div().relative().size_full().bg(c(theme::BACKDROP));
+        if crate::passcode::locked() {
+            return screen.child(self.lock_screen(window, cx));
+        }
         let screen = match &self.view {
             Some((view, _)) => screen.child(view.clone()),
             None => screen.flex().items_center().justify_center().text_color(c(theme::SUB)).child(tr("Переключаемся…", "Switching…")),

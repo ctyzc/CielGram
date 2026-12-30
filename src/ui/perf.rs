@@ -87,7 +87,7 @@ pub(super) fn start(window: &mut Window, cx: &mut Context<Cielgram>) {
         report += &bench::recorded("typing");
         let typed = this.update(cx, |this, cx| this.compose.read(cx).value().len()).unwrap_or(0);
         report += &format!("typed chars: {typed}\n");
-        let _ = act!(|this, window, cx| this.compose.update(cx, |s, cx| s.set_value("", window, cx)));
+        let _ = act!(|this, window, cx| this.compose.update(cx, |s, cx| super::compose::put(s, "", window, cx)));
 
         // Входящие подряд: в открытый чат и в другие.
         for (name, other) in [("incoming into open chat", false), ("incoming into other chats", true)] {

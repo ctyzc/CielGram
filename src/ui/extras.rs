@@ -571,7 +571,7 @@ impl Cielgram {
         let Some(chat) = self.selected else { return };
         self.extra.draft = None;
         self.error = None;
-        self.compose.update(cx, |s, cx| s.set_value("", window, cx));
+        self.compose.update(cx, |s, cx| super::compose::put(s, "", window, cx));
         let reply_to = self.take_reply();
         let _ = self.dispatch(Cmd::Send { chat, text, reply_to, quote: None, plain: false });
         self.picked.set(None);
@@ -596,8 +596,9 @@ impl Cielgram {
                 self.compose.update(cx, |s, cx| s.focus(window, cx));
             }
             DoubleClick::Like => {
-                let mine = m.reactions.iter().any(|r| r.emoji == "👍" && r.mine);
-                self.react(chat, id, "👍".into(), mine, false);
+                let quick = crate::options::quick_reaction();
+                let mine = m.reactions.iter().any(|r| r.emoji == quick && r.mine);
+                self.react(chat, id, quick, mine, false);
             }
             DoubleClick::Translate => self.translate_click(chat, id, &m.text, cx),
             DoubleClick::Copy => cx.write_to_clipboard(ClipboardItem::new_string(m.text.clone())),

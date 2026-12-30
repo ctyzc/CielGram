@@ -161,7 +161,7 @@ impl Cielgram {
         self.comments.thread = Some(thread);
         let root = self.topic_root().unwrap_or_default();
         let draft = self.thread_draft(chat, root);
-        self.compose.update(cx, |s, cx| s.set_value(draft, window, cx));
+        self.compose.update(cx, |s, cx| super::compose::put(s, draft, window, cx));
         self.msgs.insert(chat, list);
         self.ready.insert(chat);
         self.read_out.insert(chat, read_outbox);

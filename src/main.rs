@@ -20,6 +20,7 @@ mod errors;
 mod export;
 mod files;
 mod find;
+mod folders;
 mod extras;
 mod rates;
 mod reactions;
@@ -44,13 +45,19 @@ mod days;
 mod model;
 mod msg_search;
 mod notify;
+mod options;
+mod appicon;
+mod snapshot;
+mod passcode;
 mod outgoing;
 mod phone;
 mod photo;
 mod poll;
+mod safety;
 mod schedule;
 mod settings;
 mod shared;
+mod shell_link;
 mod sticker;
 mod stretch;
 mod sticker_check;
@@ -107,10 +114,19 @@ fn embed_font(cx: &mut App) {
 }
 
 fn main() {
+    // Ссылку `tg://` открывает уже работающая программа, вторая не нужна.
+    let link = shell_link::link_in(std::env::args().skip(1));
+    if let Some(link) = link {
+        if !desktop::demo() && shell_link::hand_over(&link) {
+            return;
+        }
+        shell_link::ask(link);
+    }
     ui::launched();
     // Настройки нужны раньше сети: режим призрака должен действовать с первого запроса.
     settings::load(&data_dir());
     extras::load(&data_dir());
+    passcode::load();
     alerts::load(&data_dir());
     // Кэш картинок и видео зашифрован; всё, что лежит открытым (от прошлых сборок), стирается.
     // Демо берёт случайный ключ и чужое не трогает.
@@ -153,6 +169,7 @@ fn main() {
         // Окно всегда тёмное: без этого при светлой теме Windows набранный текст чёрный на чёрном.
         gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
         apply_font(cx);
+        cx.set_reduce_motion(!extras::option(|o| o.animations));
         embed_font(cx);
         ui::bind_keys(cx);
         // Демо-окна открываются на втором мониторе и не забирают фокус, чтобы не мешать.
@@ -161,7 +178,9 @@ fn main() {
             let main = cx.primary_display()?.id();
             cx.displays().into_iter().find(|d| d.id() != main)
         });
-        if aside.is_none() {
+        // Запустила сама Windows: окно ждёт в трее. Без значка его было бы не открыть.
+        let in_tray = std::env::args().any(|a| a == shell_link::AUTOSTART) && extras::option(|o| o.start_hidden && o.tray_icon);
+        if aside.is_none() && !in_tray {
             cx.activate(true);
         }
         let bounds = match &aside {
@@ -177,7 +196,8 @@ fn main() {
             display_id: aside.as_ref().map(|d| d.id()),
             // Уже этого карточки опросов, фото и кнопки ботов обрезаются по краю.
             window_min_size: Some(size(px(800.), px(480.))),
-            focus: aside.is_none(),
+            focus: aside.is_none() && !in_tray,
+            show: !in_tray,
             titlebar: Some(TitlebarOptions {
                 title: Some("ciel".into()),
                 // Шапки Windows нет: вместо неё кнопки-«светофор», как в macOS.

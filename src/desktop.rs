@@ -20,6 +20,12 @@ pub fn pick(cx: &App, options: PathPromptOptions) -> impl Future<Output = Option
     async move { asked?.await.ok()?.ok()? }
 }
 
+/// Куда сохранить файл `name`: системное окно «Сохранить как». `None`: отменили или это демо.
+pub fn pick_new(cx: &App, dir: &std::path::Path, name: &str) -> impl Future<Output = Option<PathBuf>> + use<> {
+    let asked = (!demo()).then(|| cx.prompt_for_new_path(dir, Some(name)));
+    async move { asked?.await.ok()?.ok()? }
+}
+
 /// Ссылка в браузере. Ссылка на MTProxy браузеру не отдаётся: предлагаем подключить здесь.
 pub fn open_url(cx: &mut App, url: &str) {
     if crate::mtproxy::is_link(url) {

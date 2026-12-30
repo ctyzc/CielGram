@@ -132,6 +132,9 @@ fn input_key(key: Key) -> tl::enums::InputPrivacyKey {
         Key::About => K::About,
         Key::Birthday => K::Birthday,
         Key::FindByPhone => K::AddedByPhone,
+        Key::Direct => K::PhoneP2P,
+        Key::Gifts => K::StarGiftsAutoSave,
+        Key::Music => K::SavedMusic,
     }
 }
 
@@ -347,6 +350,9 @@ impl Default for Demo {
                 (Key::About, rules(Audience::Everybody, &[], &[])),
                 (Key::Birthday, rules(Audience::Contacts, &[], &[])),
                 (Key::FindByPhone, rules(Audience::Everybody, &[], &[])),
+                (Key::Direct, rules(Audience::Contacts, &[], &[])),
+                (Key::Gifts, rules(Audience::Everybody, &[], &[])),
+                (Key::Music, rules(Audience::Everybody, &[], &[])),
             ]),
             blocked: vec![person(201, "Спамер"), person(202, "Незнакомец")],
             contacts: vec![person(101, "Анна"), person(102, "Борис"), person(103, "Вера"), person(104, "Глеб")],

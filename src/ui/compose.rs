@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui_kit::{
-    component::input::{self, Input, InputEvent, InputState},
+    component::input::{self, InputEvent, InputState, Textarea, TextareaState},
     *,
 };
 
@@ -136,6 +136,7 @@ impl Cielgram {
         }
         let found = match word.strip_prefix('@') {
             Some(prefix) => matching_members(self.composer.members.get(&chat)?, prefix),
+            None if !crate::extras::option(|o| o.emoji_hints) => return None,
             None => matching_emoji(&word[1..]),
         };
         (!found.is_empty()).then(|| (start..cursor, word.to_string(), found))
@@ -213,7 +214,7 @@ impl Cielgram {
     }
 
     /// Поле сообщения с клавишами оформления, меню правой кнопки и управлением подсказками.
-    pub(super) fn compose_field(&self, input: Input, cx: &mut Context<Self>) -> Div {
+    pub(super) fn compose_field(&self, input: Textarea, cx: &mut Context<Self>) -> Div {
         macro_rules! on {
             ($d:expr, $action:ty, $style:expr) => {
                 $d.on_action(cx.listener(|this, _: &$action, window, cx| this.format($style, window, cx)))
@@ -233,7 +234,7 @@ impl Cielgram {
                 if ev.button == MouseButton::Right {
                     this.compose.update(cx, |s, cx| s.focus(window, cx));
                     this.input_menu = Some(ev.position);
-                    this.menu_input = Some(this.compose.clone());
+                    this.menu_input = Some(super::menu::Field::Message);
                     cx.stop_propagation();
                     cx.notify();
                 }
@@ -245,6 +246,12 @@ impl Cielgram {
             }))
             .capture_action(cx.listener(|this, _: &input::MoveDown, _, cx| {
                 if this.move_suggestion(1, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            // Когда отправляет Ctrl+Enter, простой Enter поле забрало бы на новую строку мимо подсказок.
+            .capture_action(cx.listener(|this, enter: &input::Enter, window, cx| {
+                if !enter.secondary && !enter.shift && this.accept_suggestion(window, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -351,8 +358,15 @@ impl Cielgram {
     }
 }
 
+/// Новый текст поля. Многострочное поле само оставило бы курсор в начале.
+pub(super) fn put(s: &mut TextareaState, text: impl Into<String>, window: &mut Window, cx: &mut Context<TextareaState>) {
+    s.set_value(text.into(), window, cx);
+    let end = s.value().len();
+    s.set_selected_range(end..end, cx);
+}
+
 /// Заменяет весь текст поля (с отменой по Ctrl+Z) и возвращает выделение на место.
-fn replace_all(s: &mut InputState, value: String, selection: Range<usize>, window: &mut Window, cx: &mut Context<InputState>) {
+fn replace_all(s: &mut TextareaState, value: String, selection: Range<usize>, window: &mut Window, cx: &mut Context<TextareaState>) {
     let all = 0..s.value().len();
     s.set_selected_range(all, cx);
     s.replace(value, window, cx);

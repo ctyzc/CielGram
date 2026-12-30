@@ -4,7 +4,7 @@ use super::touch::Touch as _;
 use crate::lang::tr;
 use gpui_kit::{assets::IconName, *};
 
-use super::{Cielgram, motion, save_to_downloads, viewer::{self, BOTTOM, DIM, TOP, passed, white}};
+use super::{Cielgram, motion, viewer::{self, BOTTOM, DIM, TOP, passed, white}};
 use crate::{audio, theme::{self, c}};
 use std::{cell::Cell, path::PathBuf, rc::Rc, sync::atomic::Ordering, time::{Duration, Instant}};
 
@@ -190,10 +190,10 @@ impl Cielgram {
         match &v.stream {
             // Ещё качается: сохранится, когда придёт весь, даже если окно закроют.
             Some(s) if !s.done() => s.save.store(true, Ordering::Relaxed),
-            _ if !v.saved && !v.pending() => match save_to_downloads(&v.path, "video") {
-                Ok(()) => v.saved = true,
-                Err(e) => self.error = Some(tf!("Не удалось сохранить: {e}", "Could not save: {e}")),
-            },
+            _ if !v.saved && !v.pending() => {
+                let path = v.path.clone();
+                self.save_file(path, "video", super::Saved::Video, cx);
+            }
             _ => {}
         }
         cx.notify();

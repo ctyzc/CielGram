@@ -3,6 +3,8 @@
 
 use std::time::{Duration, Instant};
 
+use crate::theme::{self, c};
+use super::touch::Touch as _;
 use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
 
 use super::{Cielgram, account::chevron_row, extras::{choice, pill}, mac, settings_view::Sub};
@@ -280,7 +282,43 @@ impl Cielgram {
         window.refresh();
     }
 
-    fn page_row(&self, key: &'static str, title: &str, value: String, sub: Sub, cx: &mut Context<Self>) -> AnyElement {
+    /// Значки программы на выбор.
+    fn icon_card(&self, cx: &mut Context<Self>) -> AnyElement {
+        static PICTURES: std::sync::LazyLock<Vec<std::sync::Arc<Image>>> = std::sync::LazyLock::new(|| {
+            (0..crate::appicon::LOOKS.len())
+                .filter_map(|look| {
+                    let mut png = std::io::Cursor::new(Vec::new());
+                    crate::appicon::picture(look, 96)?.write_to(&mut png, image::ImageFormat::Png).ok()?;
+                    Some(std::sync::Arc::new(Image::from_bytes(ImageFormat::Png, png.into_inner())))
+                })
+                .collect()
+        });
+        let now = crate::appicon::chosen();
+        let items = PICTURES.iter().zip(crate::appicon::LOOKS).enumerate().map(|(i, (picture, (ru, en, ..)))| {
+            div()
+                .id(("tw-icon", i))
+                .w(px(76.))
+                .py_2()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1()
+                .rounded(px(12.))
+                .cursor_pointer()
+                .lit(i == now, c(theme::DIALOG_ACTIVE))
+                .wash(c(theme::DIALOG_OVER))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    extras::change(|e| e.tweaks.app_icon = i as u8);
+                    crate::appicon::apply();
+                    cx.notify();
+                }))
+                .child(img(picture.clone()).size(px(44.)))
+                .child(div().text_size(theme::text(11.)).text_color(c(theme::SUB)).child(tr(ru, en)))
+        });
+        mac::card(vec![div().p_2().flex().flex_wrap().gap_1().children(items).into_any_element()]).into_any_element()
+    }
+
+    pub(super) fn page_row(&self, key: &'static str, title: &str, value: String, sub: Sub, cx: &mut Context<Self>) -> AnyElement {
         chevron_row(key, title, value).on_click(cx.listener(move |this, _, _, cx| this.open_sub(sub, cx))).into_any_element()
     }
 
@@ -372,6 +410,9 @@ impl Cielgram {
                 self.tweak_toggle("tw-nobadge", tr("Без счётчика на значке программы", "Hide the app icon badge"), "", t.hide_badge, |t, v| t.hide_badge = v, cx),
             ])
             .into_any_element(),
+            mac::section_title(tr("Значок программы", "App icon")).into_any_element(),
+            self.icon_card(cx),
+            mac::note(tr("Меняется на панели задач, в Alt+Tab и в трее. Значок файла и ярлыка в Windows остаётся прежним.", "Changes on the taskbar, in Alt+Tab and in the tray. The icon of the file and its shortcut stays the same in Windows.")).into_any_element(),
             mac::section_title(tr("Детали", "Details")).into_any_element(),
             mac::card(vec![
                 self.tweak_toggle("tw-same", tr("Одинаковые аватарки у групп с темами", "Same avatar corners for forums"), tr("Иначе у групп с темами квадрат со скруглением", "Otherwise forums have rounded squares"), t.same_radius, |t, v| t.same_radius = v, cx),
@@ -397,7 +438,8 @@ impl Cielgram {
                     ("mm-repeat", tr("Повторить", "Repeat"), t.menu.repeat, |t, v| t.menu.repeat = v),
                     ("mm-filter", tr("Добавить фильтр", "Add a filter"), t.menu.filter, |t, v| t.menu.filter = v),
                 ];
-                let rows = items.into_iter().map(|(key, label, now, set)| self.tweak_choice(key, label, now, &list(label).each_ref().map(|(v, n, _)| (*v, *n)), set, cx)).collect();
+                let mut rows: Vec<AnyElement> = items.into_iter().map(|(key, label, now, set)| self.tweak_choice(key, label, now, &list(label).each_ref().map(|(v, n, _)| (*v, *n)), set, cx)).collect();
+                rows.push(self.tweak_toggle("mm-shot", tr("Снимок сообщения", "Message shot"), tr("Картинка с сообщением в буфер обмена или в файл", "A picture of the message to the clipboard or a file"), t.message_shot, |t, v| t.message_shot = v, cx));
                 let note = tr("«С Ctrl или Shift» — пункт виден, если держать клавишу при правом щелчке. «Повторить» с зажатым Shift отправляет копию без «Переслано от».", "“With Ctrl or Shift” shows the item when the key is held during the right click. “Repeat” with Shift sends a copy without “Forwarded from”.");
                 (tr("Меню сообщения", "Message menu").into(), vec![mac::card(rows).into_any_element(), mac::note(note).into_any_element()])
             }

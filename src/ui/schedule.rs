@@ -121,7 +121,7 @@ impl Cielgram {
                     self.schedule.editing = None;
                     self.schedule.error = Some(tr("Это сообщение уже отправлено или удалено.", "This message is already sent or deleted.").into());
                     if self.selected == Some(chat) && self.compose.read(cx).value().is_empty() {
-                        self.compose.update(cx, |s, cx| s.set_value(text, window, cx));
+                        self.compose.update(cx, |s, cx| super::compose::put(s, text, window, cx));
                     }
                 }
                 if items.is_empty() && self.schedule.open == Some(chat) && self.schedule.error.is_none() {
@@ -181,7 +181,7 @@ impl Cielgram {
         if self.staged.is_empty() && text.trim().is_empty() {
             return;
         }
-        self.compose.update(cx, |s, cx| s.set_value("", window, cx));
+        self.compose.update(cx, |s, cx| super::compose::put(s, "", window, cx));
         let paths = std::mem::take(&mut self.staged);
         let reply_to = self.take_reply();
         let request = if paths.is_empty() {

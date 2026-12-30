@@ -113,6 +113,7 @@ pub struct Extras {
     /// «Хвостик»: острый угол пузыря со стороны отправителя.
     pub tail: bool,
     pub tweaks: Tweaks,
+    pub options: crate::options::Options,
 }
 
 impl Default for Extras {
@@ -136,6 +137,7 @@ impl Default for Extras {
             density: Density::Normal,
             tail: true,
             tweaks: Tweaks::default(),
+            options: Default::default(),
         }
     }
 }
@@ -179,6 +181,17 @@ pub fn tweak<T>(f: impl Fn(&Tweaks) -> T) -> T {
     }
 }
 
+/// То же для `options`.
+pub fn option<T>(f: impl Fn(&crate::options::Options) -> T) -> T {
+    match CURRENT.read() {
+        Ok(current) => match current.as_ref() {
+            Some(e) => f(&e.options),
+            None => f(&Default::default()),
+        },
+        Err(_) => f(&Default::default()),
+    }
+}
+
 /// Скругление аватарок 0–23. Пока ползунок не трогали, действует прежний выбор формы.
 pub fn avatar_points() -> u8 {
     let of = |e: &Extras| {
@@ -189,6 +202,22 @@ pub fn avatar_points() -> u8 {
         })
     };
     read(of).unwrap_or(tweaks::MAX_AVATAR)
+}
+
+/// Группы с темами: у их аватарок своя форма.
+static FORUMS: RwLock<Option<std::collections::HashSet<i64>>> = RwLock::new(None);
+
+pub fn set_forums(ids: std::collections::HashSet<i64>) {
+    if let Ok(mut forums) = FORUMS.write() {
+        *forums = Some(ids);
+    }
+}
+
+/// Скругление аватарки чата: у групп с темами квадрат, если не просили одинаковые.
+pub fn chat_radius(id: i64, size: f32) -> f32 {
+    let usual = avatar_radius(size);
+    let forum = FORUMS.read().is_ok_and(|f| f.as_ref().is_some_and(|f| f.contains(&id)));
+    if forum && !tweak(|t| t.same_radius) { usual.min(size * 0.3) } else { usual }
 }
 
 pub fn avatar_radius(size: f32) -> f32 {

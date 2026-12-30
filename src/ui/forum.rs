@@ -180,7 +180,7 @@ impl Cielgram {
         if open {
             let typed = self.compose.read(cx).value().to_string();
             if let Some(text) = self.forum.drafts.remote((chat, topic), &text, &typed) {
-                self.compose.update(cx, |s, cx| s.set_value(text, window, cx));
+                self.compose.update(cx, |s, cx| super::compose::put(s, text, window, cx));
             }
         } else {
             let kept = self.thread_draft(chat, topic);
@@ -197,7 +197,7 @@ impl Cielgram {
     pub(super) fn begin_edit(&mut self, id: i32, text: String, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_draft(cx);
         self.editing = Some(id);
-        self.compose.update(cx, |s, cx| s.set_value(text, window, cx));
+        self.compose.update(cx, |s, cx| super::compose::put(s, text, window, cx));
     }
 
     /// Правка брошена или отправлена: в поле возвращается черновик. `false` — правки не было.
@@ -212,7 +212,7 @@ impl Cielgram {
             },
             None => String::new(),
         };
-        self.compose.update(cx, |s, cx| s.set_value(draft, window, cx));
+        self.compose.update(cx, |s, cx| super::compose::put(s, draft, window, cx));
         true
     }
 
@@ -273,7 +273,7 @@ impl Cielgram {
         self.forum.open = Some((chat, topic));
         self.clear_pane(chat, cx);
         let draft = self.thread_draft(chat, topic);
-        self.compose.update(cx, |s, cx| s.set_value(draft, window, cx));
+        self.compose.update(cx, |s, cx| super::compose::put(s, draft, window, cx));
         match self.forum.topics.get(&chat) {
             Some(list) => {
                 if let Some(t) = list.iter().find(|t| t.id == topic) {
@@ -311,7 +311,7 @@ impl Cielgram {
         self.keep_draft(cx);
         self.forum.open = None;
         self.clear_pane(chat, cx);
-        self.compose.update(cx, |s, cx| s.set_value("", window, cx));
+        self.compose.update(cx, |s, cx| super::compose::put(s, "", window, cx));
         // Список перечитывается: счётчики и последние сообщения могли измениться.
         self.reload(chat);
         cx.notify();

@@ -155,15 +155,8 @@ impl Cielgram {
             return;
         }
         let stem = super::photo_stem(self.media_info((v.chat, v.id)).map_or("", |i| i.label.as_str()));
-        match super::save_to_downloads(&path, &stem) {
-            Ok(()) => {
-                if let Some(v) = &mut self.photo_viewer {
-                    v.saved = true;
-                }
-            }
-            Err(e) => self.error = Some(tf!("Не удалось сохранить: {e}", "Could not save: {e}")),
-        }
-        cx.notify();
+        let mark = super::Saved::Photo(v.chat, v.id);
+        self.save_file(path, &stem, mark, cx);
     }
 
     fn copy_photo(&mut self, cx: &mut Context<Self>) {
@@ -238,7 +231,7 @@ impl Cielgram {
         }
         let path = self.viewed_file();
         if path.is_none() && self.media.borrow_mut().busy.insert((chat, id)) {
-            let _ = self.tg.cmds.send(Cmd::Download { chat, id });
+            let _ = self.tg.cmds.send(Cmd::Download { chat, id, to: None });
         }
 
         let view = window.viewport_size();

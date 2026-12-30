@@ -103,7 +103,7 @@ pub(super) fn tile(m: &Msg, (w, h): (f32, f32), st: &MediaState, weak: &WeakEnti
     let key = (m.chat_id, m.id);
     let id = m.id;
     let video = m.media.as_ref().filter(|i| i.kind == MediaKind::Video);
-    let playing = video.filter(|i| i.animated).and_then(|_| st.gifs.show(key));
+    let playing = video.filter(|i| i.animated && crate::extras::option(|o| o.play_gifs)).and_then(|_| st.gifs.show(key));
     let mut note = video.map(|i| note(i, w >= 180. && !st.done.contains_key(&key)));
     if let Some(p) = st.progress.get(&key) {
         note = Some(tf!("{p}% · отменить", "{p}% · cancel"));

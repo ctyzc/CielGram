@@ -103,6 +103,24 @@ pub fn load(dir: &Path) {
     crate::ghost::load(dir, old_ghost(dir));
 }
 
+/// Всё, кроме языка, прокси и устройств звонков, как после установки.
+pub fn reset() {
+    NOTIFY.store(true, Ordering::Relaxed);
+    FLASH.store(true, Ordering::Relaxed);
+    CLOSE_TO_TRAY.store(false, Ordering::Relaxed);
+    KEEP_DELETED.store(false, Ordering::Relaxed);
+    KEEP_EDITS.store(false, Ordering::Relaxed);
+    FADE_DELETED.store(false, Ordering::Relaxed);
+    CHECK_UPDATES.store(true, Ordering::Relaxed);
+    STREAMER.store(false, Ordering::Relaxed);
+    set_font_size(normal_font());
+    set_accent(0);
+    set_stories(true);
+    set_voice_speed(0);
+    set_archive_expanded(false);
+    save();
+}
+
 pub fn save() {
     let Some(file) = FILE.get() else { return };
     let s = Stored { notify: notify(), flash: flash(), close_to_tray: close_to_tray(), ghost: crate::ghost::reads(), keep_deleted: keep_deleted(), keep_edits: Some(keep_edits()), fade_deleted: fade_deleted(), proxy: proxy(), check_updates: check_updates(), streamer: streamer(), language: language().into(), english: english(), font_size: FONT.load(Ordering::Relaxed), accent: accent(), stories: stories(), call_mic: call_mic(), call_speaker: call_speaker(), voice_speed: voice_speed(), archive_expanded: archive_expanded() };

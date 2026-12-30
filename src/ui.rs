@@ -2,6 +2,11 @@
 
 pub(crate) mod accounts;
 mod account;
+mod options;
+mod shot;
+mod safety;
+mod folders;
+mod lock;
 mod album;
 mod alerts;
 mod ghost_view;
@@ -77,7 +82,7 @@ use gpui_kit::{
     assets::IconName,
     base::ElementExt as _,
     prelude::FluentBuilder as _,
-    component::input::{Input, InputEvent, InputState},
+    component::input::{InputEvent, InputState, Textarea, TextareaState},
     *,
 };
 
@@ -144,18 +149,52 @@ fn open_path(path: &std::path::Path) {
     let _ = explorer.spawn();
 }
 
-/// Копирует файл из кэша в «Загрузки», не перезаписывая то, что там уже есть.
-fn save_to_downloads(path: &std::path::Path, stem: &str) -> std::io::Result<()> {
-    let dir = std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads")).unwrap_or_else(|| PathBuf::from("."));
-    std::fs::create_dir_all(&dir)?;
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("mp4");
-    let mut to = dir.join(format!("{stem}.{ext}"));
-    let mut n = 1;
-    while to.exists() {
-        to = dir.join(format!("{stem} ({n}).{ext}"));
-        n += 1;
+/// Где у «Сохранить» отметка «сохранено».
+#[derive(Clone, Copy)]
+enum Saved {
+    Photo(i64, i32),
+    Video,
+    Nowhere,
+}
+
+impl Cielgram {
+    /// Копирует файл из кэша в папку загрузок, не перезаписывая то, что там уже есть,
+    /// или туда, куда укажут, если в настройках велено спрашивать.
+    fn save_file(&mut self, path: PathBuf, stem: &str, mark: Saved, cx: &mut Context<Self>) {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("mp4");
+        let name = format!("{stem}.{ext}");
+        let dir = crate::options::downloads();
+        if !crate::extras::option(|o| o.ask_folder) {
+            let to = crate::options::free_path(&dir, &name);
+            let result = std::fs::create_dir_all(&dir).and_then(|()| crate::vault::export(&path, &to));
+            return self.file_saved(result, mark, cx);
+        }
+        let asked = crate::desktop::pick_new(cx, &dir, &name);
+        cx.spawn(async move |this, cx| {
+            let Some(to) = asked.await else { return };
+            let result = cx.background_executor().spawn(async move { crate::vault::export(&path, &to) }).await;
+            this.update(cx, |this, cx| this.file_saved(result, mark, cx)).ok();
+        })
+        .detach();
     }
-    crate::vault::export(path, &to)
+
+    fn file_saved(&mut self, result: std::io::Result<()>, mark: Saved, cx: &mut Context<Self>) {
+        match (result, mark) {
+            (Err(e), _) => self.error = Some(tf!("Не удалось сохранить: {e}", "Could not save: {e}")),
+            (Ok(()), Saved::Photo(chat, id)) => {
+                if let Some(v) = self.photo_viewer.as_mut().filter(|v| (v.chat, v.id) == (chat, id)) {
+                    v.saved = true;
+                }
+            }
+            (Ok(()), Saved::Video) => {
+                if let Some(v) = &mut self.video {
+                    v.saved = true;
+                }
+            }
+            (Ok(()), Saved::Nowhere) => {}
+        }
+        cx.notify();
+    }
 }
 
 /// Имя для сохранённого фото: то, что было у присланного файла, без пути и запретных знаков.
@@ -263,6 +302,18 @@ pub struct Cielgram {
     /// Подстраницу открыли из чата: «назад» закрывает и настройки.
     settings_jumped: bool,
     alerts: alerts::State,
+    safety: safety::Safety,
+    book: folders::Book,
+    /// Сколько занимает кэш вложений; `None` — ещё считаем.
+    cache_usage: Option<crate::options::Usage>,
+    /// Отказ Windows на настройку запуска.
+    system_note: Option<String>,
+    /// Длина набранного: по ней видно, что добавился один знак.
+    typed_len: usize,
+    /// Где на экране сообщение, для которого открыто меню.
+    shot_spot: Rc<Cell<Option<(i32, Bounds<Pixels>)>>>,
+    /// Какой заголовок у окна сейчас.
+    titled: String,
     /// Открытый раздел настроек.
     settings_section: usize,
     updates: Entity<crate::update_view::Updates>,
@@ -363,14 +414,14 @@ pub struct Cielgram {
     /// Когда прочитано сообщение открытого меню: чат, сообщение, время.
     read_date: Option<(i64, i32, i64)>,
     /// Поле, для которого открыто меню правки текста.
-    menu_input: Option<Entity<InputState>>,
+    menu_input: Option<menu::Field>,
     reply: Option<i32>,
     editing: Option<i32>,
     scroller: Entity<feed::FeedState>,
     phone: Entity<InputState>,
     code: Entity<InputState>,
     password: Entity<InputState>,
-    compose: Entity<InputState>,
+    compose: Entity<TextareaState>,
     composer: compose::Composer,
     /// Выделенные сообщения открытого чата, общие с отрисовщиком строк.
     selection: Rc<RefCell<select::Selection>>,
@@ -473,7 +524,8 @@ impl Cielgram {
         let code = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Код из Telegram", "Code from Telegram")));
         let password =
             cx.new(|cx| InputState::new(window, cx).placeholder(tr("Облачный пароль", "Cloud password")).masked(true));
-        let compose = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Написать сообщение…", "Write a message…")));
+        let send_by_enter = !crate::extras::option(|o| o.ctrl_enter);
+        let compose = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(send_by_enter).placeholder(tr("Написать сообщение…", "Write a message…")));
         // Подсказку поверх поля рисует сама колонка: она переезжает из середины влево.
         let search = cx.new(|cx| InputState::new(window, cx));
         let key_id = cx.new(|cx| InputState::new(window, cx).placeholder(tr("api_id, например 1234567", "api_id, for example 1234567")));
@@ -511,10 +563,15 @@ impl Cielgram {
         // Enter при открытых подсказках подставляет выбранную, а не отправляет.
         cx.subscribe_in(&compose, window, |this, _, ev: &InputEvent, window, cx| {
             let under = this.covered || this.photo_viewer.is_some() || this.stories.open();
-            if matches!(ev, InputEvent::PressEnter { .. }) && !under && !this.accept_suggestion(window, cx) {
-                this.submit(3, window, cx);
+            // Перенос строки поле тоже называет Enter: отправляет только та клавиша, что выбрана.
+            if let InputEvent::PressEnter { secondary, shift, .. } = ev {
+                let send = *secondary || (!*shift && !crate::extras::option(|o| o.ctrl_enter));
+                if send && !under && !this.accept_suggestion(window, cx) {
+                    this.submit(3, window, cx);
+                }
             }
             if matches!(ev, InputEvent::Change) {
+                this.replace_smiley(window, cx);
                 this.draft_typed(window, cx);
                 this.typed(cx);
             }
@@ -668,6 +725,13 @@ impl Cielgram {
             settings_sub: Vec::new(),
             settings_jumped: false,
             alerts: Default::default(),
+            safety: safety::Safety::new(window, cx),
+            book: folders::Book::new(window, cx),
+            cache_usage: None,
+            system_note: None,
+            typed_len: 0,
+            shot_spot: Default::default(),
+            titled: String::new(),
             settings_open: std::env::var_os("CIEL_DEMO_SETTINGS").is_some(),
             // CIEL_DEMO_SETTINGS=номер раздела.
             settings_section: std::env::var("CIEL_DEMO_SETTINGS").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
@@ -819,7 +883,8 @@ impl Cielgram {
             // Есть файлы в очереди: Enter отправляет их, текст становится подписью.
             _ if !self.staged.is_empty() && self.editing.is_none() => self.send_staged(window, cx),
             _ => {
-                let text = take(&self.compose, window, cx);
+                let text = self.compose.read(cx).value().to_string();
+                self.compose.update(cx, |s, cx| compose::put(s, "", window, cx));
                 if let (Some(chat), false) = (self.selected, text.trim().is_empty()) {
                     if let Some(id) = self.editing {
                         let _ = self.tg.cmds.send(Cmd::Edit { chat, id, text });
@@ -908,7 +973,7 @@ impl Cielgram {
                             self.compose.read(cx).value().to_string()
                         };
                         let back = if typed.is_empty() { text } else { format!("{text} {typed}") };
-                        self.compose.update(cx, |s, cx| s.set_value(back, window, cx));
+                        self.compose.update(cx, |s, cx| compose::put(s, back, window, cx));
                         self.reply = reply_to.filter(|r| Some(*r) != self.topic_root());
                         self.editing = edit;
                     } else if edit.is_none() {
@@ -1081,14 +1146,7 @@ impl Cielgram {
                 self.media.borrow_mut().done.insert((chat, id), stream.path.clone());
                 let mine = self.video.as_ref().is_some_and(|v| v.stream.as_ref().is_some_and(|s| std::sync::Arc::ptr_eq(s, &stream)));
                 if stream.save.load(std::sync::atomic::Ordering::Relaxed) {
-                    match save_to_downloads(&stream.path, "video") {
-                        Ok(()) => {
-                            if let Some(v) = self.video.as_mut().filter(|_| mine) {
-                                v.saved = true;
-                            }
-                        }
-                        Err(e) => self.error = Some(tf!("Не удалось сохранить: {e}", "Could not save: {e}")),
-                    }
+                    self.save_file(stream.path.clone(), "video", if mine { Saved::Video } else { Saved::Nowhere }, cx);
                 }
                 if mine && self.video.as_ref().is_some_and(|v| v.unsupported) {
                     self.close_video(cx);
@@ -1247,7 +1305,7 @@ impl Cielgram {
                     if open && self.editing.is_none() {
                         let typed = self.compose.read(cx).value().to_string();
                         if let Some(text) = self.drafts.remote(chat, &text, &typed) {
-                            self.compose.update(cx, |s, cx| s.set_value(text, window, cx));
+                            self.compose.update(cx, |s, cx| compose::put(s, text, window, cx));
                         }
                     } else {
                         let kept = self.drafts.get(chat).to_string();
@@ -1301,6 +1359,7 @@ impl Cielgram {
             Event::Room { chat, found } => self.room_changed(chat, found.map(|f| *f), cx),
             Event::Chats(mut chats) => {
                 // Список собирается секунды: пришедшее за это время в нём ещё старое.
+                crate::extras::set_forums(chats.iter().filter(|c| c.forum).map(|c| c.id).collect());
                 crate::model::keep_newer(&self.chats, &mut chats, |chat, id| self.live.contains(&(chat, id)));
                 for ch in chats.iter().filter(|c| !c.forum) {
                     let e = self.read_out.entry(ch.id).or_insert(0);
@@ -1330,7 +1389,7 @@ impl Cielgram {
                         self.open_chat(id, window, cx);
                         // CIEL_DEMO_DRAFT=1: набрать текст, уйти в другой чат и вернуться.
                         if std::env::var_os("CIEL_DEMO_DRAFT").is_some() {
-                            self.compose.update(cx, |s, cx| s.set_value("Не забыть купить молоко", window, cx));
+                            self.compose.update(cx, |s, cx| compose::put(s, "Не забыть купить молоко", window, cx));
                             if let Some(other) = self.chats.get(1).map(|c| c.id) {
                                 self.open_chat(other, window, cx);
                                 self.open_chat(id, window, cx);
@@ -1434,7 +1493,7 @@ impl Cielgram {
                         }
                         if std::env::var_os("CIEL_DEMO_FAIL").is_some() {
                             self.error = Some("Не отправлено: нет соединения с Telegram".into());
-                            self.compose.update(cx, |s, cx| s.set_value("Это сообщение не ушло", window, cx));
+                            self.compose.update(cx, |s, cx| compose::put(s, "Это сообщение не ушло", window, cx));
                         }
                         if std::env::var_os("CIEL_DEMO_ALBUM").is_some() {
                             self.scroller.update(cx, |s, cx| {
@@ -1458,7 +1517,7 @@ impl Cielgram {
                         }
                         if std::env::var_os("CIEL_DEMO_DOWNLOAD").is_some() {
                             self.media.borrow_mut().busy.insert((chat, 9));
-                            let _ = self.tg.cmds.send(Cmd::Download { chat, id: 9 });
+                            let _ = self.tg.cmds.send(Cmd::Download { chat, id: 9, to: None });
                             self.scroller.update(cx, |s, cx| {
                                 s.scroll_to_item(8, cx);
                             });
@@ -1466,7 +1525,7 @@ impl Cielgram {
                         if std::env::var_os("CIEL_DEMO_EMOJI").is_some() {
                             self.emoji_open = true;
                             self.compose.update(cx, |s, cx| {
-                                s.set_value("Привет ", window, cx);
+                                compose::put(s, "Привет ", window, cx);
                                 s.insert("😀", window, cx);
                             });
                         }
@@ -1512,6 +1571,8 @@ impl Cielgram {
                 }
             }
             Event::Alerts(reply) => self.alerts_reply(reply, cx),
+            Event::Safety(reply) => self.safety_reply(reply, window, cx),
+            Event::FolderBook(reply) => self.book_reply(reply, cx),
             Event::Liked { chat, id, who, name, emoji } => self.reacted(chat, id, who, name, &emoji),
             Event::Muted(list) => {
                 for (chat, muted) in list {
@@ -2070,7 +2131,7 @@ impl Cielgram {
             self.msgs.remove(&id);
         }
         let draft = self.drafts.get(id).to_string();
-        self.compose.update(cx, |s, cx| s.set_value(draft, window, cx));
+        self.compose.update(cx, |s, cx| compose::put(s, draft, window, cx));
         self.selected = Some(id);
         // Упоминание в непрочитанном увидят, когда долистают; у форума отметки по экрану нет.
         if self.is_forum(id) || !self.chats.iter().any(|c| c.id == id && c.unread > 0) {
@@ -2570,8 +2631,28 @@ impl Cielgram {
         if self.media_info(key).is_some_and(|mi| mi.kind == MediaKind::Sticker) {
             return;
         }
+        let file = self.media_info(key).filter(|mi| mi.kind == MediaKind::File).map(|mi| mi.label.clone());
+        if let Some(label) = file.filter(|_| crate::extras::option(|o| o.ask_folder)) {
+            if self.media.borrow().busy.contains(&key) {
+                return;
+            }
+            let name: String = label.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
+            let asked = crate::desktop::pick_new(cx, &crate::options::downloads(), &name);
+            cx.spawn(async move |this, cx| {
+                let Some(to) = asked.await else { return };
+                this.update(cx, |this, cx| {
+                    if this.media.borrow_mut().busy.insert(key) {
+                        let _ = this.tg.cmds.send(Cmd::Download { chat, id, to: Some(to) });
+                        this.refresh_list(false, false, cx);
+                    }
+                })
+                .ok();
+            })
+            .detach();
+            return;
+        }
         if self.media.borrow_mut().busy.insert(key) {
-            let _ = self.tg.cmds.send(Cmd::Download { chat, id });
+            let _ = self.tg.cmds.send(Cmd::Download { chat, id, to: None });
             self.refresh_list(false, false, cx);
         }
     }
@@ -2606,7 +2687,7 @@ impl Cielgram {
             // Кружок маленький и играет в самой переписке: сначала скачивается целиком.
             None if self.plays_in_chat(key) => {
                 if self.media.borrow_mut().busy.insert(key) {
-                    let _ = self.tg.cmds.send(Cmd::Download { chat: key.0, id: key.1 });
+                    let _ = self.tg.cmds.send(Cmd::Download { chat: key.0, id: key.1, to: None });
                 }
             }
             // Окно открывается сразу, играть начнёт с первыми кусками.
@@ -2786,7 +2867,7 @@ impl Cielgram {
                 Some(p) => self.play_file(key, p, cx),
                 None => {
                     self.media.borrow_mut().busy.insert(key);
-                    let _ = self.tg.cmds.send(Cmd::Download { chat: key.0, id: key.1 });
+                    let _ = self.tg.cmds.send(Cmd::Download { chat: key.0, id: key.1, to: None });
                 }
             }
         }
@@ -2876,7 +2957,7 @@ impl Cielgram {
         }
         let caption = self.compose.read(cx).value().to_string();
         if !caption.is_empty() {
-            self.compose.update(cx, |s, cx| s.set_value("", window, cx));
+            self.compose.update(cx, |s, cx| compose::put(s, "", window, cx));
             if let Some(chat) = self.selected.filter(|c| !self.threaded(*c)) {
                 self.drafts.save(chat, "");
                 self.sync_draft(chat, "");
@@ -3003,7 +3084,7 @@ impl Cielgram {
                         .flex()
                         .items_center()
                         .gap_1()
-                        .child(div().flex_1().min_w_0().child(Input::new(&self.compose).appearance(false).bordered(false).on_paste(move |item, _, cx| {
+                        .child(div().flex_1().min_w_0().child(Textarea::new(&self.compose).appearance(false).bordered(false).on_paste(move |item, _, cx| {
                             let Some(path) = save_pasted(item) else { return false };
                             weak.update(cx, |this, cx| this.stage(vec![path], cx)).is_ok()
                         })))
@@ -3059,6 +3140,7 @@ impl Cielgram {
         }
         // Пузырь не обводим: меню встаёт рядом с ним, и так видно, о каком оно.
         self.picked.set(None);
+        self.shot_spot.set(Some((id, Bounds::default())));
         self.menu_bubble = beside::find(id, pos);
         self.ask_read_date(id);
         self.menu = Some((id, pos));
@@ -3082,7 +3164,7 @@ impl Cielgram {
             return false;
         }
         input.update(cx, |s, cx| s.focus(window, cx));
-        self.menu_input = Some(input);
+        self.menu_input = Some(menu::Field::Line(input));
         self.input_menu = Some(at);
         cx.notify();
         true
@@ -3576,6 +3658,7 @@ impl Cielgram {
         // Строка ленты: пузырь с ответом, пометкой «изменено» и подсветкой выбранного.
         let shown = self.shown.clone();
         let picked = self.picked.clone();
+        let shot_spot = self.shot_spot.clone();
         let media_state = self.media.clone();
         let filter_list = self.filters.list.clone();
         let translations = self.translations.clone();
@@ -3802,6 +3885,7 @@ impl Cielgram {
                 row
             };
             drop(sel);
+            let row = if shot_spot.get().is_some_and(|(at, _)| at == id) { shot::watch(row, id, header_height, shot_spot.clone()) } else { row };
             let row = rows::row(&row_motion, key, spaced(row), window);
             match seen {
                 Some(id) => unread::watch(row, chat_open, id, header_height, this.clone()),
@@ -3942,6 +4026,11 @@ impl Cielgram {
             el.opacity(0.15 + 0.85 * t).left(px((1.0 - t) * travel))
         });
 
+        let title = self.window_title();
+        if self.titled != title {
+            window.set_window_title(&title);
+            self.titled = title;
+        }
         let popup = self.popup();
         self.cursor.follow(popup);
         self.menu_focus.step(popup.is_some(), window, cx);
@@ -3963,6 +4052,9 @@ impl Cielgram {
             self.settings_sub.clear();
             self.settings_jumped = false;
             self.alerts.settings_closed();
+            self.safety.settings_closed();
+            self.book.settings_closed();
+            self.system_note = None;
             self.me.settings_closed();
         }
         if !self.info_open {
@@ -4224,7 +4316,7 @@ impl Cielgram {
                             // Подпись пишут в окне отправки: поле здесь уступает ему.
                             .children((!self.staged.is_empty()).then(|| div().flex_1()))
                             .children(self.staged.is_empty().then(|| self.compose_field(
-                                Input::new(&self.compose).appearance(false).bordered(false).on_paste(move |item, _, cx| {
+                                Textarea::new(&self.compose).appearance(false).bordered(false).on_paste(move |item, _, cx| {
                                     let Some(path) = save_pasted(item) else { return false };
                                     weak.update(cx, |this, cx| {
                                         this.stage(vec![path], cx);
@@ -4496,8 +4588,8 @@ fn sticker_timer(cx: &mut Context<Cielgram>) {
             let next = this.update(cx, |this, cx| {
                 let (old, changed, next) = {
                     let st = this.media.borrow();
-                    let (mut old, changed, next) = st.stickers.tick();
-                    let (more, emoji_changed, emoji_next) = st.emoji.players.tick();
+                    let (mut old, changed, next) = st.stickers.tick(crate::extras::option(|o| o.play_stickers));
+                    let (more, emoji_changed, emoji_next) = st.emoji.players.tick(crate::extras::option(|o| o.play_emoji));
                     old.extend(more);
                     // Под окном просмотра и в спрятанном окне смотреть на GIF некому.
                     let paused = this.video.is_some() || !crate::tray::main_visible();
@@ -4724,6 +4816,9 @@ fn grouped(m: &Msg, next: &Msg) -> bool {
 
 /// Одно-три эмодзи без всего остального показываются крупно и без пузыря.
 fn big_emoji(m: &Msg) -> Option<f32> {
+    if !crate::extras::option(|o| o.big_emoji) {
+        return None;
+    }
     let plain = m.media.is_none() && m.spans.is_empty() && m.reply_to.is_none() && m.forwarded.is_none() && m.link.is_none() && m.reactions.is_empty() && m.replies.is_none() && m.views == 0;
     let n = plain.then(|| crate::emoji::only(&m.text)).flatten()?;
     Some(if n == 1 { 72. } else { 44. })

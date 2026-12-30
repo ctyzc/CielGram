@@ -147,7 +147,7 @@ mod initial_tests {
 pub(super) fn avatar(id: i64, name: &str, picture: Option<std::path::PathBuf>, size: f32) -> Div {
     let (top, bottom) = colors(id);
     let initial = initial(name);
-    let radius = crate::extras::avatar_radius(size);
+    let radius = crate::extras::chat_radius(id, size);
     // У «Ответов» вместо фото стрелка.
     let replies = id == crate::replies::CHAT;
     let picture = picture.filter(|_| !replies);

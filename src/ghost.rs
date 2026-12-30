@@ -218,6 +218,11 @@ pub fn change(edit: impl FnOnce(&mut Ghost)) {
     });
 }
 
+/// Как после установки, у всех аккаунтов.
+pub fn reset() {
+    store(|s| *s = Stored::default());
+}
+
 pub fn toggle() {
     change(|g| g.set_active(!g.active()));
 }

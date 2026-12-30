@@ -560,7 +560,8 @@ pub enum Cmd {
     /// Спросить последнее сообщение чата для списка.
     Preview { chat: i64 },
     /// Скачать вложение сообщения и открыть его.
-    Download { chat: i64, id: i32 },
+    /// `to` — куда именно, если место спросили.
+    Download { chat: i64, id: i32, to: Option<std::path::PathBuf> },
     /// Видео для окна просмотра: играть, не дожидаясь всего файла.
     Stream { chat: i64, id: i32 },
     /// Несколько файлов уходят альбомами; подпись и ответ достаются первому.
@@ -607,6 +608,10 @@ pub enum Cmd {
     /// Экран «Изменить» группы или канала.
     Manage { chat: i64, request: crate::manage::Request },
     Account(crate::account::Request),
+    /// Настройки аккаунта на сервере, см. `safety.rs`.
+    Safety(crate::safety::Request),
+    /// Папки: создать, изменить, переставить.
+    Folders(crate::folders::Request),
     Me(crate::me::Request),
     /// Общие медиа чата для профиля.
     Shared(crate::shared::Request),
@@ -791,6 +796,8 @@ pub enum Event {
     Room { chat: i64, found: Option<Box<crate::find::Found>> },
     Manage { chat: i64, reply: crate::manage::Reply },
     Account(crate::account::Reply),
+    Safety(crate::safety::Reply),
+    FolderBook(crate::folders::Reply),
     Me(crate::me::Reply),
     Shared(crate::shared::Reply),
     Export(crate::export::Reply),

@@ -90,7 +90,7 @@ fn default_folder() -> PathBuf {
     if std::env::var_os("CIEL_DEMO").is_some() {
         return std::env::var_os("CIEL_DEMO_EXPORT_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("cielgram-rs-demo-export"));
     }
-    std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads")).unwrap_or_else(|| PathBuf::from("."))
+    crate::options::downloads()
 }
 
 fn size_line(stat: &Stat) -> String {

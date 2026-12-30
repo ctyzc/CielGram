@@ -16,7 +16,7 @@ use crate::{
 const TILE: u32 = 0x8e8e93;
 
 /// Разделы настроек: значок, цвет плитки, названия.
-const SECTIONS: [(IconName, u32, &str, &str); 7] = [
+const SECTIONS: [(IconName, u32, &str, &str); 9] = [
     (IconName::Settings, TILE, "Основные", "General"),
     (IconName::Bell, TILE, "Уведомления", "Notifications"),
     (IconName::Lock, TILE, "Конфиденциальность", "Privacy"),
@@ -24,7 +24,13 @@ const SECTIONS: [(IconName, u32, &str, &str); 7] = [
     (IconName::Globe, TILE, "Прокси", "Proxy"),
     (IconName::Sparkles, TILE, "cielgram", "cielgram"),
     (IconName::Brush, TILE, "Кастомизация", "Customisation"),
+    (IconName::MessageCircle, TILE, "Чаты", "Chats"),
+    (IconName::Folder, TILE, "Папки", "Folders"),
 ];
+
+/// Порядок разделов на экране: номера в `SECTIONS` постоянные.
+const ORDER: [usize; SECTIONS.len()] = [0, 1, 2, 7, 8, 3, 4, 5, 6];
+
 
 /// Подстраница раздела. Открытые лежат стопкой: «назад» возвращает на предыдущую.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,6 +50,19 @@ pub(super) enum Sub {
     Field,
     Quick,
     Marks,
+    /// Что скачивается само.
+    Auto(super::options::Kind),
+    Cache,
+    Reaction,
+    /// Правка папки и выбор чатов в неё (`true`) или мимо неё.
+    Folder,
+    FolderChats(bool),
+    History,
+    AccountDays,
+    Sites,
+    Password,
+    /// Код-пароль.
+    Lock,
 }
 
 impl Cielgram {
@@ -91,6 +110,11 @@ impl Cielgram {
             Sub::Filters => (tr("Фильтры сообщений", "Message filters").into(), self.filters_page(cx)),
             Sub::Shadow => (tr("Скрытые люди", "Hidden people").into(), self.shadow_page(cx)),
             Sub::MessageMenu | Sub::Field | Sub::Quick | Sub::Marks => self.tweaks_page(sub, cx),
+            Sub::Auto(kind) => self.auto_page(kind, cx),
+            Sub::Cache => (tr("Кэш вложений", "Media cache").into(), self.cache_page(cx)),
+            Sub::Reaction => (tr("Быстрая реакция", "Quick reaction").into(), self.reaction_page(cx)),
+            Sub::Folder | Sub::FolderChats(_) => self.folder_page(sub, cx),
+            Sub::History | Sub::AccountDays | Sub::Sites | Sub::Password | Sub::Lock => self.safety_page(sub, cx),
             _ => self.alerts_page(sub, cx),
         }
     }
@@ -98,7 +122,7 @@ impl Cielgram {
     /// Список разделов вместо списка чатов.
     pub(super) fn settings_sidebar(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let me = self.me_row(cx);
-        let rows = SECTIONS.iter().enumerate().map(|(i, (icon, tile, ru, en))| {
+        let rows = ORDER.into_iter().map(|i| (i, &SECTIONS[i])).map(|(i, (icon, tile, ru, en))| {
             let on = self.settings_section == i && !self.me.open;
             let ink = if on { theme::OUT_FG } else { theme::FG };
             // Цветной акцент красит плитку значка; на выбранной (светлой) строке — сам значок.
@@ -212,7 +236,8 @@ impl Cielgram {
     /// До входа главного окна нет: те же карточки всех разделов в окне поверх.
     pub(super) fn settings_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let mut all = Vec::new();
-        for (i, (.., ru, en)) in SECTIONS.iter().enumerate() {
+        for i in ORDER {
+            let (.., ru, en) = SECTIONS[i];
             all.push(mac::section_title(tr(ru, en)).into_any_element());
             all.extend(self.settings_cards(i, cx));
         }
@@ -276,9 +301,10 @@ impl Cielgram {
 
     fn settings_cards(&mut self, section: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match section {
-            0 => vec![
+            0 => {
+                let mut list = self.window_cards(cx);
+                list.extend([
                 mac::card(vec![
-                    self.toggle_row("set-tray", tr("Сворачивать в трей", "Close to tray"), tr("Крестик прячет окно в трей, выйти можно из меню значка", "The close button hides the window in the tray; quit from the icon menu"), settings::close_to_tray(), settings::set_close_to_tray, cx),
                     self.toggle_row("set-stories", tr("Истории", "Stories"), tr("Ряд над списком чатов и кольца вокруг аватаров", "A row above the chat list and rings around avatars"), settings::stories(), settings::set_stories, cx),
                 ])
                 .into_any_element(),
@@ -301,7 +327,11 @@ impl Cielgram {
                         .into_any_element(),
                 ])
                 .into_any_element(),
-            ],
+                ]);
+                list.extend(self.motion_cards(cx));
+                list.push(self.reset_card(cx));
+                list
+            }
             1 => self.alerts_cards(cx),
             2 => {
                 let mut list = vec![mac::card(vec![
@@ -321,10 +351,18 @@ impl Cielgram {
                 if !privacy::apply_capture() {
                     list.push(div().px_3().text_xs().text_color(c(theme::RED)).child(tr("Windows не дала убрать окно из захвата экрана", "Windows did not allow removing the window from screen capture")).into_any_element());
                 }
+                list.extend(self.security_cards(cx));
                 list.extend(self.account_cards(cx));
+                list.extend(self.data_cards(cx));
                 list
             }
-            3 => vec![
+            3 => {
+                if self.cache_usage.is_none() {
+                    self.count_cache(false, cx);
+                }
+                let mut list = self.load_cards(cx);
+                list.push(mac::section_title(tr("Удалённое и изменённое", "Deleted and edited")).into_any_element());
+                list.extend([
                 mac::card(vec![
                     self.toggle_row("set-keep", tr("Сохранять удалённые сообщения", "Keep deleted messages"), tr("Удалённые собеседником остаются у вас с пометкой корзины", "Messages deleted by others stay with you, marked with a bin"), settings::keep_deleted(), settings::set_keep_deleted, cx),
                     self.extra_toggle("x-keep-bots", tr("Сохранять и в чатах с ботами", "Keep them in chats with bots too"), "", crate::extras::tweak(|t| t.keep_bots), |e, v| e.tweaks.keep_bots = v, cx),
@@ -349,7 +387,11 @@ impl Cielgram {
                     "The latest messages of opened chats are stored encrypted on this computer, so chats open at once. Kept deleted messages are not part of it.",
                 ))
                 .into_any_element(),
-            ],
+                ]);
+                list
+            }
+            7 => self.chat_cards(cx),
+            8 => self.folder_cards(cx),
             5 => self.extras_cards(cx),
             6 => self.custom_cards(cx),
             _ => {

@@ -230,7 +230,12 @@ impl Cielgram {
     /// Страница поверх раздела настроек.
     pub(super) fn account_pane(&mut self, page: Page, cx: &mut Context<Self>) -> Div {
         let (title, content) = match page {
-            Page::Devices => (tr("Устройства", "Devices"), self.devices_page(cx)),
+            Page::Devices => {
+                let mut list = self.devices_page(cx);
+                list.extend(self.session_days_card(cx));
+                list.extend(self.safety_note());
+                (tr("Устройства", "Devices"), list)
+            }
             Page::Key(key) => (key.title(), self.key_page(key, cx)),
             Page::Pick(key, allow) => (
                 if allow { tr("Всегда разрешать", "Always allow") } else { tr("Никогда не разрешать", "Never allow") },
