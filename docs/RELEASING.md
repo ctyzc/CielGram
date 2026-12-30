@@ -6,7 +6,7 @@ Releases are built by GitHub Actions ([`release.yml`](../.github/workflows/relea
 
 ## One-time setup / Один раз
 
-1. Register an app at <https://my.telegram.org> (title `cielgram`) and copy its `api_id` and `api_hash`.
+1. Register an app at <https://my.telegram.org> (title `CielGram`) and copy its `api_id` and `api_hash`.
 2. In the GitHub repository: **Settings → Secrets and variables → Actions → New repository secret**, create two secrets: `CIEL_API_ID` and `CIEL_API_HASH`.
 3. The release build bakes them into the `exe`, so users do not have to create their own keys.
 

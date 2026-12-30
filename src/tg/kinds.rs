@@ -79,7 +79,7 @@ pub(super) fn unsupported(media: &M) -> Option<String> {
         M::VideoStream(_) => tr("Трансляция", "Live stream").to_string(),
         _ => tr("Вложение нового вида", "A new kind of attachment").to_string(),
     };
-    Some(tf!("{what}\ncielgram это не показывает: откройте в официальном Telegram", "{what}\ncielgram cannot show this: open it in the official Telegram"))
+    Some(tf!("{what}\nCielGram это не показывает: откройте в официальном Telegram", "{what}\nCielGram cannot show this: open it in the official Telegram"))
 }
 
 /// Звонок как вложение: по нему рисуется пузырь, а не служебная строка.

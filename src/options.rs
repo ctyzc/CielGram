@@ -220,7 +220,7 @@ fn compose_title(chat: Option<&str>, unread: usize) -> String {
         out.push_str(&chat.chars().filter(|c| !c.is_control()).take(60).collect::<String>());
         out.push_str(" – ");
     }
-    out.push_str("ciel");
+    out.push_str("CielGram");
     out
 }
 
@@ -298,9 +298,9 @@ mod tests {
 
     #[test]
     fn titles() {
-        assert_eq!(compose_title(None, 0), "ciel");
-        assert_eq!(compose_title(Some("Анна"), 3), "(3) Анна – ciel");
-        assert_eq!(compose_title(Some(""), 0), "ciel");
+        assert_eq!(compose_title(None, 0), "CielGram");
+        assert_eq!(compose_title(Some("Анна"), 3), "(3) Анна – CielGram");
+        assert_eq!(compose_title(Some(""), 0), "CielGram");
     }
 
     #[test]

@@ -96,13 +96,13 @@ GPUI window (ui.rs)  --Cmd-->  network thread (tg/mod.rs)  --Telegram-->  server
 
 | What | Where |
 |---|---|
-| Settings, filters, `config.txt`, the account list (`accounts.json`, encrypted) | `%APPDATA%\cielgram-rs`, shared by all accounts |
-| Session, chat cache, avatars, kept messages of the first account | `%APPDATA%\cielgram-rs`, the same place as before there were several accounts |
-| The same for every other account | `%APPDATA%\cielgram-rs\accounts\<n>` |
-| Photo previews (auto-cleaned after 2 days) | `%TEMP%\cielgram-rs\media` |
-| Voice messages (played in the window) | `%TEMP%\cielgram-rs\media`, cleaned with the previews |
-| Videos (played in the window; "Save" copies to Downloads) | `%TEMP%\cielgram-rs\media`, cleaned with the previews |
-| Stickers (shown in the window) | `%TEMP%\cielgram-rs\media`, cleaned with the previews |
+| Settings, filters, `config.txt`, the account list (`accounts.json`, encrypted) | `%APPDATA%\CielGram`, shared by all accounts |
+| Session, chat cache, avatars, kept messages of the first account | `%APPDATA%\CielGram`, the same place as before there were several accounts |
+| The same for every other account | `%APPDATA%\CielGram\accounts\<n>` |
+| Photo previews (auto-cleaned after 2 days) | `%TEMP%\CielGram\media` |
+| Voice messages (played in the window) | `%TEMP%\CielGram\media`, cleaned with the previews |
+| Videos (played in the window; "Save" copies to Downloads) | `%TEMP%\CielGram\media`, cleaned with the previews |
+| Stickers (shown in the window) | `%TEMP%\CielGram\media`, cleaned with the previews |
 | Downloaded files | the user's `Downloads` folder |
 
 API keys come from `TG_ID` / `TG_HASH` (environment or `config.txt`), or are baked into official release builds. **They must never appear in the source or in a commit.**

@@ -344,7 +344,7 @@ fn demo_info() -> BotChat {
     let command = |name: &str, description: &str| Command { name: name.into(), description: description.into(), bot: String::new() };
     BotChat {
         commands: vec![command("start", "Начать заново"), command("help", "Что умеет бот"), command("settings", "Настройки")],
-        about: "Я показываю, как выглядят боты в cielgram.".into(),
+        about: "Я показываю, как выглядят боты в CielGram.".into(),
         menu: Some(("Меню".into(), DEMO_APP.into())),
     }
 }

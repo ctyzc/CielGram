@@ -58,7 +58,7 @@ impl Cielgram {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::new(corner, size(px(w), px(h))))),
             window_min_size: Some(size(px(200.), px(112.))),
-            titlebar: Some(TitlebarOptions { title: Some("ciel".into()), appears_transparent: true, ..Default::default() }),
+            titlebar: Some(TitlebarOptions { title: Some("CielGram".into()), appears_transparent: true, ..Default::default() }),
             focus: false,
             is_minimizable: false,
             ..Default::default()

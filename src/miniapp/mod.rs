@@ -412,17 +412,17 @@ impl App {
             }
             "web_app_request_phone" => vec![
                 Effect::Page("phone_requested", json!({ "status": "cancelled" })),
-                self.notice(tr("Приложение просит номер телефона. cielgram не передаёт его.", "The app asks for your phone number. cielgram does not share it.")),
+                self.notice(tr("Приложение просит номер телефона. CielGram не передаёт его.", "The app asks for your phone number. CielGram does not share it.")),
             ],
             "web_app_request_location" => vec![
                 Effect::Page("location_requested", json!({ "available": false })),
-                self.notice(tr("Приложение просит геопозицию. cielgram не передаёт её.", "The app asks for your location. cielgram does not share it.")),
+                self.notice(tr("Приложение просит геопозицию. CielGram не передаёт её.", "The app asks for your location. CielGram does not share it.")),
             ],
             "web_app_check_location" => vec![Effect::Page("location_checked", json!({ "available": false }))],
             "web_app_request_write_access" => vec![Effect::Page("write_access_requested", json!({ "status": "cancelled" }))],
             "web_app_open_invoice" => vec![
                 Effect::Page("invoice_closed", json!({ "slug": text("slug"), "status": "cancelled" })),
-                self.notice(tr("Оплата в cielgram не поддерживается.", "Payments are not supported in cielgram.")),
+                self.notice(tr("Оплата в CielGram не поддерживается.", "Payments are not supported in CielGram.")),
             ],
             // Буфер обмена странице не отдаём: в ответе нет поля `data`.
             "web_app_read_text_from_clipboard" => vec![Effect::Page("clipboard_text_received", json!({ "req_id": req() }))],

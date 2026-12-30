@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="cielgram" width="88" height="88" />
+  <img src="assets/logo.svg" alt="CielGram" width="88" height="88" />
 </p>
 
-<h1 align="center">cielgram</h1>
+<h1 align="center">CielGram</h1>
 
 <p align="center">
   <strong>A fast, native Telegram client written in Rust (GPUI + grammers).</strong><br />
@@ -43,16 +43,16 @@
 - **Secret chats**: end-to-end encrypted, with a key picture to compare, key rotation and self-destructing messages; the keys and messages stay encrypted on this computer only. Not checked against official clients yet.
 - **Privacy**: ghost mode (no read marks, no story views) and keeping messages that others deleted or edited (with a list of the deleted ones and the edit history), both off by default; streamer mode keeps the windows out of screen sharing and recordings. Photos, videos, voice messages and avatars are cached encrypted and read into memory; a readable file appears only when you save or open it yourself.
 - **Desktop manners**: tray icon, Telegram-style popup notifications, taskbar flash, optional close-to-tray, local cache so the chat list appears at once; a click on a notification opens its chat; keyboard shortcuts like Telegram Desktop (Ctrl+F, Ctrl+Tab, Ctrl+1…9, Ctrl+0, arrows to edit and reply).
-- **No telemetry.** Your session and cache stay in `%APPDATA%\cielgram-rs`. Optional features contact other services only for what they need: update checks ask GitHub, currency hints ask frankfurter.dev for a rate.
+- **No telemetry.** Your session and cache stay in `%APPDATA%\CielGram`. Optional features contact other services only for what they need: update checks ask GitHub, currency hints ask frankfurter.dev for a rate.
 
 ## Install
 
 1. From **[Releases](https://github.com/ctyzc/cielgram/releases/latest)**, download `cielgram-setup-vX.Y.Z.exe` and run it (no administrator rights needed), or take the zip and unpack it anywhere.
-2. Start cielgram and sign in with your phone number.
+2. Start CielGram and sign in with your phone number.
 
 The installed copy offers new versions from inside the app. The installer is not code-signed, so Windows SmartScreen may warn about it.
 
-If your copy has no built-in keys (for example, a build from source), the first screen asks for your own `api_id` and `api_hash`: get them at <https://my.telegram.org> (API development tools) and paste them in. They are saved on your computer only, in `%APPDATA%\cielgram-rs\config.txt`:
+If your copy has no built-in keys (for example, a build from source), the first screen asks for your own `api_id` and `api_hash`: get them at <https://my.telegram.org> (API development tools) and paste them in. They are saved on your computer only, in `%APPDATA%\CielGram\config.txt`:
 
 ```
 TG_ID=<your api_id>
@@ -95,13 +95,13 @@ Releases include `THIRD_PARTY_LICENSES.txt` with the licences of the libraries i
 
 ## По-русски
 
-**cielgram** — неофициальный клиент Telegram для Windows на Rust: один `exe` без браузерного движка, тёмная и светлая темы ciel, плавные анимации.
+**CielGram** — неофициальный клиент Telegram для Windows на Rust: один `exe` без браузерного движка, тёмная и светлая темы ciel, плавные анимации.
 
 **Что уже есть:** вход по номеру и коду, облачному паролю или QR; список чатов с папками, контактами, закреплением и выключением звука на время, отметками упоминаний и счётчиками непрочитанного; поиск по всем чатам и по всему Telegram; чат открывается на первом непрочитанном; черновики общие с другими устройствами; группы с темами и фото авторов; комментарии под постами каналов; отправка, ответ, правка, удаление, все разрешённые в чате реакции, включая кастомные, закреплённые, отметки о прочтении, «Избранное»; ссылки-приглашения, наборы стикеров и публичные ссылки `t.me` открываются в программе, вступление всегда с вопросом; клавиши как в Telegram Desktop; выделение нескольких сообщений; оформление текста и подсказки по @участникам и :эмодзи; фото с просмотрщиком, альбомы, GIF, анимированные стикеры, кастомные эмодзи; запись и проигрывание голосовых, видео в окне, общие медиа в профиле; просмотр историй; опросы, викторины и списки задач; видеозвонки, голосовые чаты групп, секретные чаты и история звонков; запись видеосообщений; чат в отдельном окне; обрезка и рисование на фото; видео поверх окон; контакты, геопозиция и кубики; спойлеры и фото на один просмотр; кнопки и команды ботов, боты в поле ввода и поиск GIF; создание и настройка групп и каналов; свой профиль, устройства, приватность и чёрный список; отправка без звука и по расписанию; экспорт чата; перевод; фильтры сообщений; режим призрака, режим стримера и сохранение удалённых и изменённых; значок в трее и уведомления.
 
 **Чего пока нет:** оплаты и функций Premium, нескольких аккаунтов в одном окне. Самые новые функции мало проверялись на настоящих аккаунтах.
 
-**Установка:** скачайте на странице [Releases](https://github.com/ctyzc/cielgram/releases/latest) установщик `cielgram-setup-vX.Y.Z.exe` (права администратора не нужны; установленная копия сама предлагает обновления) или zip, который можно распаковать куда угодно. Если в вашей сборке нет вшитых ключей (например, при сборке из исходников), первый экран попросит ваши `api_id` и `api_hash`: получите их на <https://my.telegram.org> (API development tools) и вставьте. Они сохранятся только на вашем компьютере, в `%APPDATA%\cielgram-rs\config.txt`. Не публикуйте эти значения.
+**Установка:** скачайте на странице [Releases](https://github.com/ctyzc/cielgram/releases/latest) установщик `cielgram-setup-vX.Y.Z.exe` (права администратора не нужны; установленная копия сама предлагает обновления) или zip, который можно распаковать куда угодно. Если в вашей сборке нет вшитых ключей (например, при сборке из исходников), первый экран попросит ваши `api_id` и `api_hash`: получите их на <https://my.telegram.org> (API development tools) и вставьте. Они сохранятся только на вашем компьютере, в `%APPDATA%\CielGram\config.txt`. Не публикуйте эти значения.
 
 **Сборка:** `cargo run --release` (нужны Rust и Visual Studio Build Tools). Демо без аккаунта: переменная `CIEL_DEMO=1`.
 

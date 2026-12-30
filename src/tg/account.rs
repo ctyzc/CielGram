@@ -334,7 +334,7 @@ impl Default for Demo {
         let rules = |audience, allow: &[Who], deny: &[Who]| Rules { audience, allow: allow.to_vec(), deny: deny.to_vec(), extra: Vec::new() };
         Self {
             sessions: vec![
-                session(0, "cielgram 0.1.0", "PC, Windows 11", "Белград", "Сербия", 0),
+                session(0, "CielGram 0.1.0", "PC, Windows 11", "Белград", "Сербия", 0),
                 session(1, "Telegram Android 12.1", "Pixel 9, Android 16", "Белград", "Сербия", 4_000),
                 session(2, "Telegram Desktop 6.2", "Ноутбук, Windows 11", "Нови-Сад", "Сербия", 90_000),
                 session(3, "Telegram Web 2.0", "Chrome, Linux", "Берлин", "Германия", 900_000),

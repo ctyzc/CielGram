@@ -2,7 +2,8 @@
 
 ## Не выпущено / Unreleased
 
-- **Установщик ставит cielgram в папку с его данными** (`%APPDATA%\cielgram-rs`). Копии в прежних папках переносятся сами, вход и настройки остаются.
+- **Программа теперь называется CielGram** в окне, трее, уведомлениях и текстах.
+- **Установщик ставит CielGram в папку с его данными**, а сама папка теперь `%APPDATA%\CielGram`. Прежняя папка переименовывается целиком, вход и настройки остаются.
 - **Светлая тема:** выбирается в «Кастомизации», там же «Как в Windows». Фото, видео и истории по-прежнему открываются на тёмном.
 - **Вкладка «Звонки»:** история звонков со всеми и отдельно пропущенные, перезвонить можно кнопкой в строке.
 - **Обрезка, поворот и рисование** на фото прямо в окне отправки.
@@ -103,11 +104,11 @@
 - Программа ставится в `%LOCALAPPDATA%\Programs\cielgram`. Уже установленная 0.2.0 переезжает туда из `cielgram-rs` при обновлении; вход, настройки и сообщения остаются.
 - Вкладка «Оформление» объединена с «Кастомизацией».
 - **Кружки** (видеосообщения) показываются круглыми и играют прямо в переписке; часть из них больше не выглядит как аудиофайл video.mp4.
-- cielgram теперь учитывает общее отключение уведомлений в Telegram для личных чатов, групп и каналов.
+- CielGram теперь учитывает общее отключение уведомлений в Telegram для личных чатов, групп и каналов.
 - The program is installed to `%LOCALAPPDATA%\Programs\cielgram`. An installed 0.2.0 moves there from `cielgram-rs` when updated; your login, settings and messages stay.
 - The Appearance section is merged into Customisation.
 - Video messages are round and play in the chat; some no longer show as an audio file called video.mp4.
-- cielgram now follows the Telegram setting that turns notifications off for all private chats, groups or channels.
+- CielGram now follows the Telegram setting that turns notifications off for all private chats, groups or channels.
 
 ## 0.2.0
 
