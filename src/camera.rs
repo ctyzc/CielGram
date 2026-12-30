@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use anyhow::Context as _;
 use windows::{
     Win32::{
         Foundation::HGLOBAL,
@@ -334,7 +335,7 @@ impl Writer {
             options.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
             // Кадры и звук приходят с настоящей скоростью: придерживать запись незачем.
             options.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
-            let writer = MFCreateSinkWriterFromURL(None, &bytes, &options)?;
+            let writer = MFCreateSinkWriterFromURL(None, &bytes, &options).context("MP4")?;
             let picture = |subtype: &GUID| -> windows::core::Result<IMFMediaType> {
                 let t = MFCreateMediaType()?;
                 t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
@@ -347,8 +348,8 @@ impl Writer {
             };
             let out = picture(&MFVideoFormat_H264)?;
             out.SetUINT32(&MF_MT_AVG_BITRATE, 1_000_000)?;
-            let video = writer.AddStream(&out)?;
-            writer.SetInputMediaType(video, &picture(&MFVideoFormat_NV12)?, None)?;
+            let video = writer.AddStream(&out).context("H.264")?;
+            writer.SetInputMediaType(video, &picture(&MFVideoFormat_NV12)?, None).context("NV12")?;
             let sound = |subtype: &GUID| -> windows::core::Result<IMFMediaType> {
                 let t = MFCreateMediaType()?;
                 t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
@@ -360,12 +361,12 @@ impl Writer {
             };
             let out = sound(&MFAudioFormat_AAC)?;
             out.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 12_000)?;
-            let audio = writer.AddStream(&out)?;
+            let audio = writer.AddStream(&out).context("AAC")?;
             let input = sound(&MFAudioFormat_PCM)?;
             input.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 2)?;
             input.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, RATE * 2)?;
-            writer.SetInputMediaType(audio, &input, None)?;
-            writer.BeginWriting()?;
+            writer.SetInputMediaType(audio, &input, None).context("PCM")?;
+            writer.BeginWriting().context("start")?;
             Ok(Self { writer, memory, video, audio })
         }
     }
@@ -403,7 +404,7 @@ impl Writer {
 
     fn finish(self) -> anyhow::Result<Vec<u8>> {
         unsafe {
-            self.writer.Finalize()?;
+            self.writer.Finalize().context("finish")?;
             let mut stat = Default::default();
             self.memory.Stat(&mut stat, STATFLAG_NONAME)?;
             self.memory.Seek(0, STREAM_SEEK_SET, None)?;
@@ -455,7 +456,7 @@ fn record(synthetic: bool, shared: &Mutex<Shared>, stop: &AtomicBool, done: &mps
     let mut lens = if synthetic { Lens::Drawn { n: 0 } } else { Lens::open(SIDE)? };
     let recorder = Recorder::start(synthetic);
     // Под демо кодировщика может не быть: запись всё равно должна показываться.
-    let writer = if synthetic { video::init_thread().and_then(|()| Writer::new()).ok() } else { Some(Writer::new()?) };
+    let writer = if synthetic { video::init_thread().and_then(|()| Writer::new()).inspect_err(|e| eprintln!("camera: {e:#}")).ok() } else { Some(Writer::new()?) };
     let (mut started, mut sound, mut cover) = (None::<Instant>, Sound::default(), None);
     let mut length = Duration::ZERO;
     while !stop.load(Ordering::Relaxed) && length < MAX {
@@ -555,6 +556,11 @@ mod tests {
     /// Настоящий кодировщик Windows: под Wine его нет.
     #[test]
     fn a_recorded_round_message_plays_back() {
+        video::init_thread().unwrap();
+        // Запись в демо обходится и без кодировщика, поэтому его ошибку видно только здесь.
+        if let Err(e) = Writer::new() {
+            panic!("{e:#}");
+        }
         let camera = Camera::start(true);
         let deadline = Instant::now() + Duration::from_secs(40);
         while camera.length() < Duration::from_millis(1500) && Instant::now() < deadline {
@@ -565,6 +571,7 @@ mod tests {
         let voice = camera.finish().unwrap();
         assert!(voice.round.as_ref().is_some_and(|jpeg| jpeg.starts_with(&[0xff, 0xd8])));
         assert!(crate::vault::is_sealed(&voice.path));
+        assert!(std::fs::metadata(&voice.path).unwrap().len() > 2000, "an empty recording");
         let cover = std::env::temp_dir().join(format!("ciel-test-round-{}.jpg", std::process::id()));
         let (w, h, length) = video::probe(&voice.path, &cover).unwrap();
         let _ = std::fs::remove_file(cover);
