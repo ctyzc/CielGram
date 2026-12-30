@@ -7,6 +7,7 @@
 - **Обрезка, поворот и рисование** на фото прямо в окне отправки.
 - **Чат в отдельном окне** и **предпросмотр** без отметки о прочтении: оба пункта в меню чата.
 - **Картинка в картинке:** видео можно вынести в маленькое окно поверх остальных (кнопка в просмотре или клавиша P).
+- **Видеозвонки:** видео в обе стороны в отдельном окне, камеру можно включить и выключить посреди разговора и выбрать в настройках звонка. Сама камера не включается никогда.
 - **Запись видеосообщений:** «Видеосообщение» в меню скрепки или правой кнопкой по микрофону, до минуты.
 - **Списки задач** видны в переписке, задачи можно отмечать, а свои списки создавать и менять. Отметки и создание Telegram разрешает только с Premium.
 - **Контакты, места и кубики в переписке:** контакт — карточка с кнопками, место — карта, кубик, дартс и автомат показывают выпавшее. Из меню скрепки можно отправить контакт или геопозицию: свою, по координатам или заведение рядом.
@@ -52,6 +53,7 @@
 - **Crop, rotate and draw** on photos right in the send window.
 - **A chat in its own window** and a **preview** that does not mark it as read: both are in the chat menu.
 - **Picture in picture:** a video can move to a small window on top of the others (a button in the viewer or the P key).
+- **Video calls:** video both ways in a window of its own; the camera can be switched on and off during the call and picked in the call settings. It never turns on by itself.
 - **Recording video messages:** Video message in the paperclip menu or a right click on the microphone, up to a minute.
 - **Checklists** show up in chats; tasks can be ticked off, and your own lists created and edited. Telegram allows ticking and creating only with Premium.
 - **Contacts, places and dice in chats:** a contact is a card with buttons, a place is a map, and dice, darts and slots show the result. The paperclip menu sends a contact or a location: your own, by coordinates or a place nearby.
