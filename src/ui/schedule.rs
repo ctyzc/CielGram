@@ -189,6 +189,7 @@ impl Cielgram {
         let how = How { veil: self.take_veil(), ..how };
         self.schedule.sent_veil = how.veil;
         let paths = std::mem::take(&mut self.staged);
+        paths.iter().for_each(|p| self.retouch_gone(p));
         let reply_to = self.take_reply();
         let request = if paths.is_empty() {
             Request::Text { chat, text, reply_to, how }

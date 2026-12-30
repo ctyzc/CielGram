@@ -48,7 +48,7 @@ pub struct Item {
     pub group: Option<i64>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Reply {
     /// `own` — это «Избранное»: там не отправка, а напоминание.
     List { chat: i64, items: Vec<Item>, own: bool },

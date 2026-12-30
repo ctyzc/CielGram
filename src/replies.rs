@@ -27,7 +27,7 @@ pub enum Request {
     View { id: i32 },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Reply {
     Sources(Vec<(i32, Source)>),
     /// Где открыть группу: на каком сообщении и в какой теме (0 — без темы).

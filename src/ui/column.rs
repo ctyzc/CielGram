@@ -329,7 +329,7 @@ pub(super) fn typing(chat: i64) -> Div {
 
 /// Значок непрочитанного: кружок 20, в заглушённых — серый.
 pub(super) fn counter(text: String, quiet: bool) -> Div {
-    let (bg, ink): (u32, Hsla) = if quiet { (theme::BADGE_MUTED, c(theme::FG)) } else { (theme::ACCENT, c(theme::OUT_FG)) };
+    let (bg, ink): (u32, Hsla) = if quiet { (theme::BADGE_MUTED, c(theme::FG)) } else { (theme::ACCENT, c(theme::ON_ACCENT)) };
     div()
         .flex_none()
         .h(px(20.))

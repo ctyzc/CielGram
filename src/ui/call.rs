@@ -15,7 +15,7 @@ use crate::{
 };
 
 const RED: u32 = theme::RED;
-const GREEN: u32 = 0x34c759;
+pub(super) const GREEN: u32 = 0x34c759;
 
 fn proxy_warning() -> &'static str {
     tr(
@@ -58,6 +58,9 @@ impl Cielgram {
 
     /// Позвонить человеку: из шапки чата или по прошлому звонку в переписке.
     pub(super) fn start_call(&mut self, user: i64, cx: &mut Context<Self>) {
+        if self.at_home(cx, move |main, _, cx| main.start_call(user, cx)) {
+            return;
+        }
         // Пока идёт один звонок, второй не начинаем.
         if self.call.view.as_ref().is_none_or(|v| matches!(v.stage, Stage::Ended(_))) {
             if settings::proxied() {
@@ -113,6 +116,7 @@ impl Cielgram {
         if matches!(view.stage, Stage::Ended(_)) {
             let call = view.call;
             self.call.devices = None;
+            self.refresh_calls();
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(Duration::from_millis(2500)).await;
                 let _ = this.update(cx, |this, cx| {

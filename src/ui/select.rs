@@ -220,12 +220,12 @@ pub(super) fn selectable(row: AnyElement, id: i32, on: bool, t: f32, weak: &Weak
     div()
         .w_full()
         .relative()
-        .when(on, |d| d.bg(hsla(0., 0., 1., 0.07)))
+        .when(on, |d| d.bg(theme::glow(0.07)))
         .child(div().w_full().pr(px(27. * t)).child(row))
         .child(
             div().absolute().right(px(12.)).bottom(px(6.)).size(px(22.)).opacity(t).flex().items_center().justify_center().rounded_full().border_1()
                 .border_color(c(theme::SUB))
-                .when(on, |d| d.bg(c(theme::ACCENT)).border_color(c(theme::ACCENT)).child(mac::icon(IconName::Check, 13., theme::OUT_FG))),
+                .when(on, |d| d.bg(c(theme::ACCENT)).border_color(c(theme::ACCENT)).child(mac::icon(IconName::Check, 13., theme::ON_ACCENT))),
         )
         .child(
             div()

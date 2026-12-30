@@ -31,6 +31,7 @@ pub(super) fn of(media: &tl::enums::MessageMedia, date: i32) -> Option<Card> {
         M::Geo(x) => Card::Place { place: place(&x.geo)?, until: 0 },
         M::GeoLive(x) => Card::Place { place: place(&x.geo)?, until: i64::from(date) + i64::from(x.period) },
         M::Venue(x) => Card::Place { place: venue(&x.geo, &x.title, &x.address, &x.provider, &x.venue_id, &x.venue_type)?, until: 0 },
+        M::ToDo(x) => Card::Todo(super::todo::of(x)),
         M::Dice(x) => Card::Dice { emoji: x.emoticon.clone(), value: x.value },
         _ => return None,
     })

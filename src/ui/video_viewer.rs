@@ -149,7 +149,7 @@ impl Cielgram {
         cx.notify();
     }
 
-    fn toggle_video(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_video(&mut self, cx: &mut Context<Self>) {
         let Some(v) = &mut self.video else { return };
         if v.finished() {
             self.play_video(Duration::ZERO, cx);
@@ -226,6 +226,10 @@ impl Cielgram {
                 let to = if key.key == "left" { v.position().saturating_sub(SEEK_STEP) } else { (v.position() + SEEK_STEP).min(v.total) };
                 self.play_video(to, cx);
             }
+            "p" | "з" if self.video_key.is_some_and(|key| !self.is_once(key)) => {
+                let natural = self.video_screen.as_ref().map_or((16., 9.), |s| (f32::from(s.shown.size.width), f32::from(s.shown.size.height)));
+                self.open_pip(natural, window, cx);
+            }
             "f" | "а" => self.fullscreen_video(window, cx),
             "m" | "ь" => self.mute_video(cx),
             _ => {}
@@ -256,8 +260,15 @@ impl Cielgram {
     }
 
     pub(super) fn video_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        theme::at_night(|| self.video_overlay_dark(window, cx))
+    }
+
+    fn video_overlay_dark(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.video_screen.as_ref().and_then(|s| s.closing).is_some_and(|c| passed(c, theme::PHOTO_CLOSE) >= 1.) {
             self.close_video(cx);
+        }
+        if self.pip.is_some() {
+            return None;
         }
         if self.video.is_none() {
             self.video_screen = None;
@@ -387,6 +398,12 @@ impl Cielgram {
                 this.video_point(at, cx);
             }))
             .child(div().flex_1())
+            .children((!self.is_once(key) && !v.pending() && !v.unsupported).then(|| {
+                press!(viewer::action("video-pip", IconName::PictureInPicture2), |this, _, window, cx| {
+                    let Some(natural) = this.video_screen.as_ref().map(|s| (f32::from(s.shown.size.width), f32::from(s.shown.size.height))) else { return };
+                    this.open_pip(natural, window, cx);
+                })
+            }))
             .child(press!(
                 viewer::action("video-full", if full { IconName::Minimize2 } else { IconName::Maximize2 }),
                 |this, _, window, cx| this.fullscreen_video(window, cx)

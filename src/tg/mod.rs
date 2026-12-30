@@ -18,6 +18,7 @@ pub use alerts::tone_file;
 mod me;
 mod bots;
 mod comments;
+mod call_log;
 mod calls;
 mod cards;
 mod contact;
@@ -45,6 +46,7 @@ mod heavy;
 mod manage;
 mod migrated;
 mod polls;
+mod todo;
 mod qr;
 mod search_all;
 mod reactions;
@@ -1317,6 +1319,9 @@ async fn run(
                     Cmd::Account(request) => {
                         tokio::spawn(account::run(client.clone(), tx.clone(), refs.clone(), request));
                     }
+                    Cmd::CallLog(request) => {
+                        farewell.spawn(call_log::run(client.clone(), tx.clone(), refs.clone(), request));
+                    }
                     Cmd::Contact(request) => {
                         let (client, tx, refs, stale) = (client.clone(), tx.clone(), refs.clone(), stale.clone());
                         farewell.spawn(async move {
@@ -1342,6 +1347,10 @@ async fn run(
                     Cmd::Poll(request) => {
                         let (client, tx, refs) = (client.clone(), tx.clone(), refs.clone());
                         tokio::spawn(async move { polls::run(&client, &tx, &refs, request).await });
+                    }
+                    Cmd::Todo(request) => {
+                        let (client, tx, refs) = (client.clone(), tx.clone(), refs.clone());
+                        tokio::spawn(async move { todo::run(&client, &tx, &refs, request).await });
                     }
                     Cmd::Stories(request) => {
                         let (client, tx, refs) = (client.clone(), tx.clone(), refs.clone());
@@ -3170,7 +3179,7 @@ pub fn demo() -> Handle {
                 chats[0].unread = n;
                 let _ = ev_tx.send(Event::ReadMarks(vec![(1, unread::demo::LAST - n)])).await;
             }
-            let _ = ev_tx.send(Event::Chats(chats)).await;
+            let _ = ev_tx.send(Event::Chats(chats.clone())).await;
             if replies::demo::on() {
                 let _ = ev_tx.send(Event::ReadOnly(vec![crate::replies::CHAT])).await;
             }
@@ -3351,6 +3360,9 @@ pub fn demo() -> Handle {
                     Cmd::Lookup(request) => {
                         let _ = ev_tx.send(Event::Lookup(lookup::demo(request))).await;
                     }
+                    Cmd::CallLog(request) => {
+                        let _ = ev_tx.send(Event::CallLog(call_log::demo(request, &chats))).await;
+                    }
                     Cmd::Contact(request) => {
                         if let Some(reply) = demo_contacts.handle(request) {
                             let _ = ev_tx.send(Event::Contact(reply)).await;
@@ -3407,6 +3419,18 @@ pub fn demo() -> Handle {
                     // Отдельной задачей: выгрузка долгая, а отмена должна проходить.
                     Cmd::Export(request) => {
                         tokio::spawn(export::demo(ev_tx.clone(), request));
+                    }
+                    Cmd::Todo(request) => {
+                        let (list, reply) = todo::demo(request);
+                        if let Some((chat, list)) = list {
+                            sent += 1;
+                            for event in demo_card(chat, 2000 + sent, crate::cards::Card::Todo(list), true) {
+                                let _ = ev_tx.send(event).await;
+                            }
+                        }
+                        if let Some(reply) = reply {
+                            let _ = ev_tx.send(Event::Todo(reply)).await;
+                        }
                     }
                     Cmd::Poll(request) => {
                         for event in demo_polls.handle(request) {
@@ -3599,6 +3623,14 @@ pub fn demo() -> Handle {
                                         let _ = ev_tx.send(Event::MediaReady { chat: id, id: n, path }).await;
                                     });
                                 }
+                            }
+                        }
+                        // CIEL_DEMO_TODO=1: чужой общий список задач и свой.
+                        if std::env::var_os("CIEL_DEMO_TODO").is_some() {
+                            for m in msgs.iter_mut().filter(|m| (29..=30).contains(&m.id)) {
+                                let card = crate::cards::Card::Todo(todo::sample(m.id == 30));
+                                let media = MediaInfo { kind: MediaKind::Other, label: card.line(), size: 0, card: Some(Box::new(card)), ..demo_media(9).unwrap_or_else(|| unreachable!()) };
+                                *m = Msg { chat_id: m.chat_id, outgoing: m.id == 30, date: m.date, read: true, media: Some(media), ..Msg::blank(m.id) };
                             }
                         }
                         // CIEL_DEMO_CIRCLES: кружки в конце переписки и голосовое между ними.

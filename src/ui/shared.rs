@@ -384,7 +384,7 @@ impl Cielgram {
                             .min_w_0()
                             .child(div().truncate().text_size(theme::text(theme::T_NAME)).font_weight(FontWeight::SEMIBOLD).child(title))
                             .children(about.map(|d| div().truncate().text_size(theme::text(12.)).text_color(c(theme::DIALOG_TEXT)).child(d)))
-                            .children(urls.iter().take(3).map(|u| div().truncate().text_size(theme::text(12.)).text_color(c(0x7ab3ff)).child(u.clone())))
+                            .children(urls.iter().take(3).map(|u| div().truncate().text_size(theme::text(12.)).text_color(c(theme::link(false))).child(u.clone())))
                             .child(div().text_size(theme::text(theme::T_TIME)).text_color(c(theme::SUB)).child(date)),
                     )
                     .into_any_element()

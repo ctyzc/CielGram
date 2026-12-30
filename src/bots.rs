@@ -173,7 +173,7 @@ pub struct Answer {
     pub url: String,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Reply {
     Answer { chat: i64, id: i32, data: Vec<u8>, result: Result<Answer, String> },
     Info { chat: i64, info: Result<BotChat, String> },

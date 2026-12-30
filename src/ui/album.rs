@@ -129,10 +129,10 @@ pub(super) fn tile(m: &Msg, (w, h): (f32, f32), st: &MediaState, weak: &WeakEnti
         .bg(hsla(0., 0., 0.5, 0.15))
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, media_press(m.chat_id, id, weak.clone()))
-        .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
+        .on_mouse_down(MouseButton::Right, move |ev, window, cx| {
             cx.stop_propagation();
             let (pos, held) = (ev.position, ev.modifiers);
-            menu.update(cx, |this, cx| this.open_menu(id, pos, held, cx)).ok();
+            menu.update(cx, |this, cx| this.open_menu(id, pos, held, window, cx)).ok();
         });
     let holder = round(holder, corners);
     let still = playing.is_none();

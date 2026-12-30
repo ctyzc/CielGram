@@ -70,7 +70,10 @@ impl Cielgram {
         if let Some(found) = found {
             self.add_found(found);
         }
-        self.open_chat(id, window, cx);
+        // Чат уже открыт в отдельном окне: выводим его вперёд.
+        if !self.show_apart(id, cx) {
+            self.open_chat(id, window, cx);
+        }
     }
 
     /// Открытая ссылка на сообщение: переходим к нему, когда переписка пришла.

@@ -186,6 +186,7 @@ struct Layer {
     paint: Paint,
     style: StyleRefinement,
     corners: CornersRefinement<AbsoluteLength>,
+    night: bool,
 }
 
 const KEY: &str = "touch";
@@ -319,6 +320,8 @@ impl Layer {
         };
         let bounds = bounds.dilate(px(-SINK * look.press));
         let round = round.clamp_radii_for_quad_size(bounds.size);
+        let tint = |hex: u32| if self.night { crate::theme::at_night(|| c(hex)) } else { c(hex) };
+        let glow = if self.night { hsla(0., 0., 1., 0.05) } else { crate::theme::glow(0.05) };
         let mut put = |color: Hsla| {
             if color.a > 0. {
                 window.paint_quad(fill(bounds, color).corner_radii(round));
@@ -328,12 +331,12 @@ impl Layer {
             Paint::Sense => {}
             Paint::Wash(color) | Paint::Lit(_, color) => {
                 put(color.opacity(hover));
-                put(hsla(0., 0., 1., 0.05 * press));
+                put(glow.opacity(press));
             }
-            Paint::Ink(ink) => put(c(ink).opacity(0.05 * hover + 0.09 * press)),
+            Paint::Ink(ink) => put(tint(ink).opacity(0.05 * hover + 0.09 * press)),
             Paint::Plate { bg, edge, ink } => {
                 window.paint_quad(quad(bounds, round, bg, if edge.is_some() { px(1.) } else { px(0.) }, edge.unwrap_or_default(), BorderStyle::Solid));
-                let ink = c(ink).opacity(0.05 * hover + 0.09 * press);
+                let ink = tint(ink).opacity(0.05 * hover + 0.09 * press);
                 if ink.a > 0. {
                     window.paint_quad(fill(bounds, ink).corner_radii(round));
                 }
@@ -376,13 +379,15 @@ fn layered<T: Styled + ParentElement>(mut el: T, paint: Paint) -> T {
     let corners = el.style().corner_radii.clone();
     let mut style = StyleRefinement::default();
     style = style.absolute().top_0().left_0().size_full();
-    el.child(Layer { paint, style, corners })
+    el.child(Layer { paint, style, corners, night: crate::theme::night() })
 }
 
 /// Часть нажимаемого, которая сама меняется от наведения и нажатия. Кладётся прямо в элемент
 /// с `wash`, `ink` или `plate`; у элемента должен быть свой `id`.
 pub(super) fn live(build: impl FnOnce(Look) -> AnyElement + 'static) -> Live {
-    Live(Some(Box::new(build)))
+    // Строится позже, при раскладке: палитру надо запомнить сейчас.
+    let night = crate::theme::night();
+    Live(Some(Box::new(move |look| if night { crate::theme::at_night(|| build(look)) } else { build(look) })))
 }
 
 /// Значок, который под курсором чуть подрастает, а нажатый поджимается.

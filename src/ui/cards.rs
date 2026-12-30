@@ -155,7 +155,7 @@ pub(super) fn view(m: &Msg, st: &MediaState, can_add: bool, picture: Option<std:
                     .into_any_element(),
             )
         }
-        Card::Place { .. } => None,
+        Card::Place { .. } | Card::Todo(_) => None,
     }
 }
 

@@ -48,6 +48,16 @@ pub enum Tone {
     Navy,
 }
 
+/// Тёмное окно, светлое или какое выбрано в Windows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Look {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
 /// Что лежит под перепиской.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -106,6 +116,7 @@ pub struct Extras {
     pub icons: IconSet,
     /// Пружинные анимации; читают их сами анимации через `springs()`.
     pub springs: bool,
+    pub look: Look,
     pub tone: Tone,
     pub wallpaper: Wallpaper,
     pub picture: String,
@@ -131,6 +142,7 @@ impl Default for Extras {
             bubble_radius: 17,
             icons: IconSet::Regular,
             springs: false,
+            look: Look::Dark,
             tone: Tone::Graphite,
             wallpaper: Wallpaper::Plain,
             picture: String::new(),
@@ -144,6 +156,7 @@ impl Default for Extras {
 
 /// Оттенок отдельно: его спрашивает каждый цвет при каждой отрисовке.
 static TONE: AtomicU8 = AtomicU8::new(0);
+static LOOK: AtomicU8 = AtomicU8::new(0);
 static CURRENT: RwLock<Option<Extras>> = RwLock::new(None);
 static FILE: OnceLock<PathBuf> = OnceLock::new();
 
@@ -151,6 +164,7 @@ pub fn load(dir: &Path) {
     let file = dir.join("cielgram.json");
     let read = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Extras>(&b).ok());
     TONE.store(read.as_ref().map_or(0, |e| e.tone as u8), Ordering::Relaxed);
+    LOOK.store(read.as_ref().map_or(0, |e| e.look as u8), Ordering::Relaxed);
     if let Ok(mut current) = CURRENT.write() {
         *current = read;
     }
@@ -238,6 +252,18 @@ pub fn wide() -> f32 {
     f32::from(tweak(|t| t.wide).clamp(100, tweaks::MAX_WIDE)) / 100.0
 }
 
+pub fn demo_light() {
+    LOOK.store(Look::Light as u8, Ordering::Relaxed);
+}
+
+pub fn look() -> Look {
+    match LOOK.load(Ordering::Relaxed) {
+        1 => Look::Light,
+        2 => Look::System,
+        _ => Look::Dark,
+    }
+}
+
 pub fn tone() -> Tone {
     match TONE.load(Ordering::Relaxed) {
         1 => Tone::Black,
@@ -277,6 +303,7 @@ pub fn change(edit: impl FnOnce(&mut Extras)) {
         }
     }
     TONE.store(now.tone as u8, Ordering::Relaxed);
+    LOOK.store(now.look as u8, Ordering::Relaxed);
     if let Ok(mut current) = CURRENT.write() {
         *current = Some(now);
     }

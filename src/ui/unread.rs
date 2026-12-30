@@ -61,6 +61,11 @@ impl Reading {
         self.newer = None;
     }
 
+    /// Отметки прочтения для второго окна.
+    pub(super) fn copy_marks(&mut self, from: &Self) {
+        self.marks = from.marks.clone();
+    }
+
     fn held(&self, chat: i64) -> bool {
         self.held == Some(chat)
     }
@@ -133,12 +138,12 @@ pub(super) fn watch(row: AnyElement, chat: i64, id: i32, header: f32, this: Weak
     div().relative().w_full().child(row).child(probe).into_any_element()
 }
 
-/// Демо-окно открывается без фокуса: для проверки непрочитанного он не нужен.
-fn looking() -> bool {
-    window_focused() || crate::tg::demo_unread()
-}
-
 impl Cielgram {
+    /// Демо-окно открывается без фокуса: для проверки непрочитанного он не нужен.
+    fn looking(&self) -> bool {
+        self.focused() || (crate::tg::demo_unread() && !self.peeking())
+    }
+
     /// Открывают чат: запоминаем, что в нём не прочитано.
     pub(super) fn want_unread(&mut self, chat: i64) {
         self.reading.line = None;
@@ -152,7 +157,7 @@ impl Cielgram {
     /// Пришло, пока окно было не на виду: черта встаёт над первым таким сообщением.
     pub(super) fn note_unread(&mut self, chat: i64, id: i32) {
         let first = self.chats.iter().any(|c| c.id == chat && c.unread <= 1);
-        if self.selected == Some(chat) && !self.threaded(chat) && !looking() && first {
+        if self.selected == Some(chat) && !self.threaded(chat) && !self.looking() && first {
             self.reading.line = Some((chat, id));
         }
     }
@@ -276,7 +281,7 @@ impl Cielgram {
     /// Входящее `id` было на экране.
     pub(super) fn saw(&mut self, chat: i64, id: i32, cx: &mut Context<Self>) {
         let mark = self.reading.mark(chat);
-        if self.selected != Some(chat) || id <= mark || !looking() || self.threaded(chat) || self.under_something() || self.settings_open || self.info_open {
+        if self.selected != Some(chat) || id <= mark || !self.looking() || self.threaded(chat) || self.under_something() || self.settings_open || self.info_open {
             return;
         }
         // Пока не нашли, откуда читать, отметку не двигаем: иначе черта пропадёт. То же, пока

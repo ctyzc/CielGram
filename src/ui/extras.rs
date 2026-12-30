@@ -9,7 +9,7 @@ use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
 use super::{Cielgram, mac};
 use crate::{
     calc::{self, Found},
-    extras::{self, Density, DoubleClick, IconSet, Tone, Wallpaper},
+    extras::{self, Density, DoubleClick, IconSet, Look, Tone, Wallpaper},
     lang::tr,
     model::{ChatKind, Cmd, Msg},
     rates,
@@ -69,6 +69,15 @@ pub(super) fn tick(cx: &mut Context<Cielgram>) {
 
 /// Цвета градиента фона переписки: сверху и снизу.
 fn gradient(w: Wallpaper) -> Option<(u32, u32)> {
+    if theme::light() {
+        return match w {
+            Wallpaper::Plain | Wallpaper::Picture => None,
+            Wallpaper::Blue => Some((0xc9dcf5, 0xe8f0fa)),
+            Wallpaper::Green => Some((0xcbe8d3, 0xebf6ee)),
+            Wallpaper::Violet => Some((0xdccff2, 0xf1ebfa)),
+            Wallpaper::Sunset => Some((0xf6d5d2, 0xfbeee0)),
+        };
+    }
     match w {
         Wallpaper::Plain | Wallpaper::Picture => None,
         Wallpaper::Blue => Some((0x10233d, 0x0b1220)),
@@ -92,7 +101,7 @@ pub(super) fn wallpaper() -> Option<Div> {
         layer
             .child(img(std::path::PathBuf::from(&now.picture)).size_full().rounded(px(theme::R_PANEL)).object_fit(ObjectFit::Cover))
             // Притемнение, чтобы на светлой картинке читались подписи.
-            .child(div().absolute().top_0().left_0().size_full().rounded(px(theme::R_PANEL)).bg(hsla(0., 0., 0., 0.35))),
+            .child(div().absolute().top_0().left_0().size_full().rounded(px(theme::R_PANEL)).bg(if theme::light() { hsla(0., 0., 1., 0.35) } else { hsla(0., 0., 0., 0.35) })),
     )
 }
 
@@ -107,7 +116,7 @@ pub(super) fn pill(id: (&'static str, usize), label: &str, chosen: bool) -> Stat
         .cursor_pointer()
         .text_color(c(theme::FG))
         .when(chosen, |d| d.bg(c(theme::DIALOG_ACTIVE)))
-        .wash(hsla(0., 0., 1., 0.06))
+        .wash(theme::glow(0.06))
         .child(label.to_string())
 }
 
@@ -138,6 +147,11 @@ impl Cielgram {
         }
         if let Some(chat) = self.selected {
             self.ask_seen(chat);
+        }
+        if gpui_kit::component::Theme::global(cx).is_dark() == theme::light() {
+            crate::apply_look(cx);
+            // Отдельные окна чатов тоже перекрашиваются.
+            cx.refresh_windows();
         }
         // Время в пузырях могло измениться.
         self.refresh_list(false, false, cx);
@@ -315,6 +329,8 @@ impl Cielgram {
         let now = extras::get();
         let sets = self.options("x-icons", now.icons, &[(IconSet::Thin, tr("Тонкие", "Thin")), (IconSet::Regular, tr("Обычные", "Regular")), (IconSet::Bold, tr("Жирные", "Bold"))], |e, v| e.icons = v, cx);
         let tones = self.options("x-tone", now.tone, &[(Tone::Graphite, tr("Графит", "Graphite")), (Tone::Black, tr("Чёрный", "Black")), (Tone::Navy, tr("Тёмно-синий", "Navy"))], |e, v| e.tone = v, cx);
+        let looks = self.options("x-look", now.look, &[(Look::Dark, tr("Тёмная", "Dark")), (Look::Light, tr("Светлая", "Light")), (Look::System, tr("Как в Windows", "As in Windows"))], |e, v| e.look = v, cx);
+        let shade = (!theme::light()).then(|| choice(tr("Цвет окна", "Window colour"), tones));
         let mut papers = self.options(
             "x-paper",
             now.wallpaper,
@@ -340,7 +356,7 @@ impl Cielgram {
         vec![
             mac::card(vec![sample]).into_any_element(),
             mac::section_title(tr("Цвета и текст", "Colours and text")).into_any_element(),
-            mac::card(vec![choice(tr("Цвет окна", "Window colour"), tones), accent, font_size]).into_any_element(),
+            mac::card([choice(tr("Тема", "Theme"), looks)].into_iter().chain(shade).chain([accent, font_size]).collect()).into_any_element(),
             mac::section_title(tr("Фон переписки", "Chat background")).into_any_element(),
             mac::card(vec![choice(tr("Фон", "Background"), papers)]).into_any_element(),
             mac::section_title(tr("Список чатов", "Chat list")).into_any_element(),

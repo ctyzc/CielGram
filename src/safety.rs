@@ -124,7 +124,7 @@ impl std::fmt::Debug for Request {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Reply {
     Value(Value),
     Done(String),

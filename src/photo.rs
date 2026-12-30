@@ -162,6 +162,15 @@ pub fn decode(path: &std::path::Path) -> Option<DynamicImage> {
     Some(pic)
 }
 
+/// Ширина и высота, как снимок увидят: с учётом поворота из камеры. Читается только начало файла.
+pub fn dimensions(path: &std::path::Path) -> Option<(u32, u32)> {
+    let file = std::io::BufReader::new(crate::vault::open(path).ok()?);
+    let mut decoder = ImageReader::new(file).with_guessed_format().ok()?.into_decoder().ok()?;
+    let sideways = decoder.orientation().is_ok_and(|o| o.to_exif() >= 5);
+    let (w, h) = decoder.dimensions();
+    Some(if sideways { (h, w) } else { (w, h) })
+}
+
 /// Обрезает по центру до пропорций рамки и уменьшает. Увеличивать незачем: это сделает видеокарта.
 fn fit(pic: DynamicImage, w: u32, h: u32) -> DynamicImage {
     let (w, h) = (w.max(1), h.max(1));

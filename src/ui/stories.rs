@@ -31,7 +31,6 @@ const TAP: Duration = Duration::from_millis(250);
 const REACTIONS: [&str; 6] = ["❤️", "🔥", "👍", "😂", "😮", "😢"];
 /// Кольцо непросмотренных: сверху и снизу.
 const RING: (u32, u32) = (0x34c76f, 0x3da1fd);
-const RING_SEEN: u32 = 0x4a4a4a;
 
 fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
@@ -185,7 +184,7 @@ fn ringed(id: i64, name: &str, picture: Option<PathBuf>, size: f32, unseen: bool
             if unseen {
                 d.bg(linear_gradient(180., linear_color_stop(c(RING.0), 0.), linear_color_stop(c(RING.1), 1.)))
             } else {
-                d.bg(c(RING_SEEN))
+                d.bg(c(theme::RING_SEEN))
             }
         })
         .child(
@@ -716,6 +715,10 @@ impl Cielgram {
     }
 
     pub(super) fn story_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        theme::at_night(|| self.story_overlay_dark(window, cx))
+    }
+
+    fn story_overlay_dark(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let at = self.stories.viewer.as_ref()?.at;
         let posted = self.stories.viewer.as_ref()?.posted;
         let person = self.stories.list().iter().find(|p| p.id == at.0)?.clone();

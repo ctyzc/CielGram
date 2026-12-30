@@ -126,6 +126,9 @@ impl Cielgram {
     }
 
     pub(super) fn open_export(&mut self, chat: i64, cx: &mut Context<Self>) {
+        if self.at_home(cx, move |main, _, cx| main.open_export(chat, cx)) {
+            return;
+        }
         let Some(ch) = self.chats.iter().find(|c| c.id == chat) else { return };
         let title = crate::privacy::chat_name(crate::privacy::on(), ch);
         self.export.error = None;

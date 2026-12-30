@@ -311,7 +311,7 @@ impl RenderOnce for SlidingPill {
             .left(relative(at * share))
             .w(relative(share))
             .rounded_full()
-            .bg(hsla(0., 0., 1., 0.10))
+            .bg(theme::glow(0.10))
     }
 }
 
@@ -492,6 +492,7 @@ pub(super) fn smooth_wheel() -> impl IntoElement {
 pub(super) struct State {
     pub menu: Leaving<(super::menu::Which, Point<Pixels>)>,
     pub forward: Leaving<(i64, i32)>,
+    pub peek: Leaving<(i64, gpui_kit::Entity<super::Cielgram>)>,
     pub invite: Leaving<crate::find::Preview>,
     pub kept: Leaving<super::kept_view::Sheet>,
     pub story_post: Leaving<super::story_post::Form>,

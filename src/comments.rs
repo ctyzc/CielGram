@@ -38,14 +38,14 @@ pub enum Request {
     Older { chat: i64, root: i32, before_id: i32 },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Reply {
     Opened(Box<Opened>),
     Older { chat: i64, root: i32, msgs: Vec<Msg> },
     Failed { channel: i64, post: i32, error: String },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Opened {
     pub channel: i64,
     pub post: i32,

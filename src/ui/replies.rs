@@ -92,7 +92,7 @@ impl Cielgram {
                 if !super::find::answer_wanted(self.asked.take(), self.selected, busy) {
                     return;
                 }
-                self.contacts_open = false;
+                self.show_chats();
                 if let Some(post) = post {
                     self.open_chat(id, window, cx);
                     self.open_comment(id, post, msg, window, cx);

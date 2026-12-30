@@ -161,7 +161,7 @@ impl Cielgram {
         out
     }
 
-    fn can_write(&self, chat: i64) -> bool {
+    pub(super) fn can_write(&self, chat: i64) -> bool {
         !self.readonly.contains(&chat) && !self.outside.contains(&chat)
     }
 

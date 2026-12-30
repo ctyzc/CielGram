@@ -61,7 +61,7 @@ impl Cielgram {
 
     /// Esc без открытого чата возвращает из архива к общему списку.
     pub(super) fn archive_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        let leave = self.folder == ARCHIVE && self.selected.is_none() && !self.info_open && !self.contacts_open && !self.settings_open;
+        let leave = self.folder == ARCHIVE && self.selected.is_none() && !self.info_open && self.side() == 2;
         if leave {
             self.open_archive(false, cx);
         }

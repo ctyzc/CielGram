@@ -8,25 +8,26 @@ use gpui_kit::*;
 const GAP: f32 = 8.;
 
 thread_local! {
-    /// Где пузыри оказались на экране: номер сообщения, его границы и очередь отрисовки.
-    static BUBBLES: RefCell<(u64, HashMap<i32, (u64, Bounds<Pixels>)>)> = RefCell::default();
+    /// Где пузыри оказались на экране: окно и номер сообщения, его границы и очередь отрисовки.
+    static BUBBLES: RefCell<(u64, HashMap<(WindowId, i32), (u64, Bounds<Pixels>)>)> = RefCell::default();
 }
 
 /// Запоминает границы нарисованного пузыря.
-pub(super) fn record(id: i32, bounds: Bounds<Pixels>) {
+pub(super) fn record(window: &Window, id: i32, bounds: Bounds<Pixels>) {
     BUBBLES.with_borrow_mut(|(turn, map)| {
         *turn += 1;
-        map.insert(id, (*turn, bounds));
+        map.insert((window.window_handle().window_id(), id), (*turn, bounds));
     });
 }
 
 /// Пузырь сообщения, по которому нажали в точке `at`. У альбома нажимают по плитке с другим
 /// номером, поэтому тогда берётся последний нарисованный пузырь под курсором.
-pub(super) fn find(id: i32, at: Point<Pixels>) -> Option<Bounds<Pixels>> {
+pub(super) fn find(window: &Window, id: i32, at: Point<Pixels>) -> Option<Bounds<Pixels>> {
+    let here = window.window_handle().window_id();
     BUBBLES.with_borrow(|(_, map)| {
-        map.get(&id)
+        map.get(&(here, id))
             .filter(|(_, b)| b.contains(&at))
-            .or_else(|| map.values().filter(|(_, b)| b.contains(&at)).max_by_key(|(turn, _)| *turn))
+            .or_else(|| map.iter().filter(|((w, _), (_, b))| *w == here && b.contains(&at)).map(|(_, v)| v).max_by_key(|(turn, _)| *turn))
             .map(|(_, b)| *b)
     })
 }

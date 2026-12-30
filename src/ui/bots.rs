@@ -102,7 +102,7 @@ pub(super) fn inline(m: &Msg, pressed: &HashSet<Pressed>, weak: &WeakEntity<Ciel
             let busy = matches!(&b.action, Action::Callback(data) if pressed.contains(&(chat, id, data.clone())));
             let weak = weak.clone();
             let off = matches!(b.action, Action::Disabled);
-            face(b, busy, 0x333333)
+            face(b, busy, theme::BOT_BUTTON)
                 .id(("bot-inline", (r << 16) | (col + 1)))
                 .when(!off, |d| {
                     d.cursor_pointer().ink(theme::FG).on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -358,11 +358,11 @@ impl Cielgram {
             .flex()
             .items_center()
             .rounded_full()
-            .text_color(c(theme::OUT_FG))
+            .text_color(c(theme::ON_ACCENT))
             .text_size(theme::text(theme::T_TIME))
             .font_weight(FontWeight::SEMIBOLD)
             .cursor_pointer()
-            .plate(c(theme::ACCENT), None, theme::OUT_FG)
+            .plate(c(theme::ACCENT), None, theme::ON_ACCENT)
             .child(tr("Открыть", "Open"))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();

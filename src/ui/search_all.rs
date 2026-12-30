@@ -42,7 +42,7 @@ impl Cielgram {
     fn open_hit(&mut self, hit: &Hit, window: &mut Window, cx: &mut Context<Self>) {
         let (chat, id, topic) = (hit.chat.id, hit.msg.id, hit.msg.topic);
         self.add_found(crate::find::Found { chat: hit.chat.clone(), outside: false, readonly: hit.readonly });
-        self.contacts_open = false;
+        self.show_chats();
         self.info_open = false;
         if self.is_forum(chat) {
             self.open_chat(chat, window, cx);

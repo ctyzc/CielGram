@@ -102,7 +102,7 @@ fn mark(square: bool, on: bool, color: u32) -> Div {
         .map(|d| if square { d.rounded(px(theme::R_MARK)) } else { d.rounded_full() })
         .border_1()
         .border_color(c(color))
-        .when(on, |d| d.bg(c(color)).child(mac::icon(IconName::Check, 12., theme::OUT_FG)))
+        .when(on, |d| d.bg(c(color)).child(mac::icon(IconName::Check, 12., theme::over(color))))
 }
 
 /// Строка варианта. Проценты и полоса растут от нуля, когда появляются итоги.
@@ -192,7 +192,7 @@ impl RenderOnce for OptionRow {
                         .rounded_full()
                         .bg(c(color))
                         .opacity(shown)
-                        .child(mac::icon(name, 11., theme::OUT_FG))
+                        .child(mac::icon(name, 11., theme::over(color)))
                 })),
             )
     }
@@ -319,6 +319,7 @@ impl Cielgram {
     pub(super) fn polls_opened(&mut self, chat: i64, cx: &mut Context<Self>) {
         self.polls.attach = None;
         self.poll_send(Request::CanCreate { chat });
+        self.send_cmd(Cmd::Todo(crate::todo::Request::Rights));
         if std::mem::replace(&mut self.polls.refreshing, true) {
             return;
         }
@@ -336,7 +337,7 @@ impl Cielgram {
     /// Итоги чужих голосов Telegram присылает не всегда: идущие опросы перечитываются сами.
     fn refresh_polls(&mut self) {
         let Some(chat) = self.selected else { return };
-        if !super::window_focused() {
+        if !self.focused() {
             return;
         }
         let polls: Vec<(i32, i64)> = self
@@ -494,9 +495,11 @@ impl Cielgram {
         let polls = self.selected.and_then(|c| self.polls.can.get(&c)).is_some_and(|c| c.0);
         let file = entry(IconName::Image, tr("Фото или файл", "Photo or file"), |this, window, cx| this.pick_files(window, cx));
         let poll = polls.then(|| entry(IconName::ListChecks, tr("Опрос", "Poll"), |this, window, cx| this.open_poll_form(window, cx)));
+        let todo = (self.todo_allowed && self.selected.is_some_and(|c| self.can_write(c)))
+            .then(|| entry(IconName::CircleCheck, tr("Список задач", "Checklist"), |this, window, cx| this.open_todo(crate::todo::Goal::New, window, cx)));
         let place = entry(IconName::MapPin, tr("Геопозиция", "Location"), |this, window, cx| this.open_place(window, cx));
         let person = entry(IconName::CircleUserRound, tr("Контакт", "Contact"), |this, window, cx| this.open_pick(window, cx));
-        vec![std::iter::once(file).chain(poll).chain([place, person]).collect()]
+        vec![std::iter::once(file).chain(poll).chain(todo).chain([place, person]).collect()]
     }
 
     pub(super) fn attach_click(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {

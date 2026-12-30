@@ -412,7 +412,7 @@ impl Cielgram {
         self.forum.topics.insert(chat, list);
         if let (Some(topic), Some(max)) = (open, outbox) {
             self.topic_outbox(chat, topic, max, cx);
-            if super::window_focused() && self.ready.contains(&chat) {
+            if self.focused() && self.ready.contains(&chat) {
                 self.read_topic(chat);
             }
         }
@@ -475,7 +475,7 @@ impl Cielgram {
         }
         let (mine, rest): (Vec<Msg>, Vec<Msg>) = std::mem::take(&mut self.forum.unsure).into_iter().partition(|m| (m.chat_id, m.topic.max(1)) == (chat, topic));
         self.forum.unsure = rest;
-        if super::window_focused() || self.topic_quiet(chat, quiet) {
+        if self.focused() || self.topic_quiet(chat, quiet) {
             return;
         }
         for m in &mine {

@@ -50,7 +50,7 @@ impl Cielgram {
     /// Убирает одно сохранённое удалённое сообщение из переписки и с диска.
     pub(super) fn drop_deleted(&mut self, id: i32, cx: &mut Context<Self>) {
         let Some(chat) = self.selected else { return };
-        self.kept.remove(chat, id);
+        self.kept.borrow_mut().remove(chat, id);
         if let Some(list) = self.msgs.get_mut(&chat) {
             list.retain(|m| !(m.id == id && m.deleted));
         }
@@ -59,7 +59,7 @@ impl Cielgram {
     }
 
     fn clear_deleted(&mut self, chat: i64, cx: &mut Context<Self>) {
-        self.kept.clear_deleted(chat);
+        self.kept.borrow_mut().clear_deleted(chat);
         if let Some(list) = self.msgs.get_mut(&chat) {
             list.retain(|m| !m.deleted);
         }
@@ -100,6 +100,7 @@ impl Cielgram {
                 let hidden = privacy::on();
                 let rows = self
                     .kept
+                    .borrow_mut()
                     .chat(chat)
                     .values()
                     .rev()

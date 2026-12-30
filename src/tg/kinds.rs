@@ -108,6 +108,15 @@ pub(super) fn service_text(a: &A, who: &str) -> String {
         A::TopicCreate(t) => tf!("{who} создал(а) тему «{}»", "{who} created the topic “{}”", t.title),
         A::TopicEdit(_) => tf!("{who} изменил(а) тему", "{who} changed a topic"),
         A::SetMessagesTtl(_) => tf!("{who} изменил(а) автоудаление сообщений", "{who} changed auto-delete"),
+        A::TodoCompletions(t) if t.completed.is_empty() => tf!("{who} снял(а) отметку с задачи", "{who} marked a task as not done"),
+        A::TodoCompletions(_) => tf!("{who} выполнил(а) задачу", "{who} completed a task"),
+        A::TodoAppendTasks(t) => match t.list.as_slice() {
+            [grammers_client::tl::enums::TodoItem::Item(i)] => {
+                let grammers_client::tl::enums::TextWithEntities::Entities(title) = &i.title;
+                tf!("{who} добавил(а) задачу «{}»", "{who} added the task “{}”", title.text)
+            }
+            many => tf!("{who} добавил(а) задачи: {}", "{who} added tasks: {}", many.len()),
+        },
         A::PhoneCall(c) => match (&c.reason, c.duration) {
             (Some(R::Missed), _) => tr("Пропущенный звонок", "Missed call").to_string(),
             (Some(R::Busy), _) => tr("Звонок: занято", "Call: busy").to_string(),

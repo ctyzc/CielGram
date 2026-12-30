@@ -63,6 +63,10 @@ impl Cielgram {
         if !matches!(self.phase, Phase::Ready { .. }) || self.covered || self.covered_by_window() {
             return;
         }
+        // В отдельном окне нет ни папок, ни других чатов.
+        if self.apart.is_some() && matches!(action, Shortcut::Saved | Shortcut::Folder(_) | Shortcut::Archive | Shortcut::NextChat | Shortcut::PrevChat) {
+            return;
+        }
         match action {
             Shortcut::Saved => {
                 self.asked = Some(self.selected);
@@ -70,11 +74,11 @@ impl Cielgram {
             }
             Shortcut::Folder(n) if n <= self.folders.len() => {
                 self.folder = n;
-                self.contacts_open = false;
+                self.show_chats();
             }
             Shortcut::Folder(_) => return,
             Shortcut::Archive if self.chats.iter().any(|ch| ch.archived) => {
-                self.contacts_open = false;
+                self.show_chats();
                 self.open_archive(true, cx);
             }
             Shortcut::Archive => return,

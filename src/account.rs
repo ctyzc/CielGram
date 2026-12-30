@@ -222,7 +222,7 @@ pub enum Request {
     Unblock { id: i64 },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Reply {
     Sessions(Vec<Session>),
     Privacy { key: Key, rules: Rules, names: Vec<(Who, String)> },

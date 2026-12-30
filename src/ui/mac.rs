@@ -174,7 +174,7 @@ pub(super) fn avatar(id: i64, name: &str, picture: Option<std::path::PathBuf>, s
 }
 
 impl Cielgram {
-    /// Плавающая панель внизу списка: чаты и настройки.
+    /// Плавающая панель внизу списка: контакты, звонки, чаты и настройки.
     pub(super) fn bottom_bar(&self, cx: &mut Context<Self>) -> Div {
         let item = |id: &'static str, name: IconName, on: bool| {
             div()
@@ -186,7 +186,7 @@ impl Cielgram {
                 .justify_center()
                 .rounded_full()
                 .cursor_pointer()
-                .wash(hsla(0., 0., 1., 0.07))
+                .wash(theme::glow(0.07))
                 .child(touch::icon(name, 22., if on { theme::FG } else { theme::SUB }))
         };
         let unread = crate::badges::folder(&self.chats, None, &self.mentions, true);
@@ -204,15 +204,16 @@ impl Cielgram {
             .occlude()
             .child(div().relative().size_full().flex()
             // Пилюля под выбранным пунктом переезжает.
-            .child(motion::SlidingPill { index: if self.settings_open { 2 } else if self.contacts_open { 0 } else { 1 }, count: 3 })
-            .child(item("tab-contacts", IconName::ContactRound, !self.settings_open && self.contacts_open)
+            .child(motion::SlidingPill { index: self.side(), count: 4 })
+            .child(item("tab-contacts", IconName::ContactRound, self.side() == 0)
                 .on_click(cx.listener(|this, _, _, cx| this.open_contacts(cx))))
-            .child(item("tab-chats", IconName::MessagesSquare, !self.settings_open && !self.contacts_open)
+            .child(item("tab-calls", IconName::Phone, self.side() == 1).on_click(cx.listener(|this, _, _, cx| this.open_calls(cx))))
+            .child(item("tab-chats", IconName::MessagesSquare, self.side() == 2)
                 .relative()
                 .children(unread.map(|(n, quiet)| div().absolute().top(px(1.)).left(relative(0.54)).child(super::column::counter(n.to_string(), quiet).h(px(16.)).min_w(px(16.)).px(px(4.)))))
                 .on_click(cx.listener(
                 |this, _, _, cx| {
-                    this.contacts_open = false;
+                    this.show_chats();
                     this.settings_open = false;
                     this.folder = this.home_folder();
                     cx.notify();
@@ -335,7 +336,7 @@ pub(super) fn check_row(id: impl Into<ElementId>, text: &str, on: bool) -> State
                 .justify_center()
                 .rounded_full()
                 .bg(c(theme::ACCENT))
-                .child(icon(IconName::Check, 13., theme::OUT_FG))
+                .child(icon(IconName::Check, 13., theme::ON_ACCENT))
         }))
 }
 
@@ -368,14 +369,14 @@ impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let on = self.on;
         let v = motion::value("switch", f32::from(u8::from(on)), theme::SWITCH_MOVE, window, cx);
-        let track = match theme::out_dark() {
+        let track = match theme::plain() {
             true => theme::SWITCH_ON,
             false => theme::out_bg(),
         };
         // Как в Material: у выключенного рамка и маленькая ручка, у включённого — большая.
         if crate::extras::tweak(|t| t.material_switch) {
             let knob = 10. + 6. * v;
-            let ink = if on && !theme::out_dark() { theme::OUT_FG } else if on { theme::SWITCH_KNOB } else { theme::SUB };
+            let ink = if on && !theme::plain() { theme::OUT_FG } else if on { theme::SWITCH_KNOB } else { theme::SUB };
             return div()
                 .relative()
                 .w(px(40.))
@@ -405,7 +406,7 @@ impl RenderOnce for Switch {
                     .w(px(26. + long))
                     .h(px(16.))
                     .rounded_full()
-                    .bg(c(if on && !theme::out_dark() { theme::OUT_FG } else { theme::SWITCH_KNOB }))
+                    .bg(c(if on && !theme::plain() { theme::OUT_FG } else { theme::SWITCH_KNOB }))
                     .into_any_element()
             }))
     }
@@ -454,7 +455,7 @@ impl RenderOnce for Slider {
                 set(slid(ev.position.x, track), window, cx);
             })
             .child(line(theme::SWITCH_OFF).w_full())
-            .child(line(if theme::out_dark() { theme::SWITCH_ON } else { theme::out_bg() }).w(relative(at)))
+            .child(line(if theme::plain() { theme::SWITCH_ON } else { theme::out_bg() }).w(relative(at)))
             .child(
                 // Ручка ездит по дорожке, укороченной на свою ширину.
                 div().absolute().top_0().left_0().h_full().w_full().pr(px(KNOB)).child(
@@ -529,7 +530,7 @@ fn overlay_base() -> Div {
 }
 
 fn shade() -> Div {
-    div().absolute().top_0().left_0().size_full().bg(hsla(0., 0., 0., theme::SCRIM))
+    div().absolute().top_0().left_0().size_full().bg(hsla(0., 0., 0., theme::scrim()))
 }
 
 fn rise(card: Div, t: f32) -> Div {
@@ -574,7 +575,7 @@ pub(super) fn sheet_header(title: &str, close: impl IntoElement) -> Div {
 
 /// Поле ввода капсулой.
 pub(super) fn field(input: &Entity<InputState>) -> Div {
-    text_menu(capsule().px_3().py_1(), input).child(Input::new(input).appearance(false).bordered(false))
+    text_menu(capsule().px_3().py_1(), input).child(Input::new(input).appearance(false).bordered(false).text_color(c(theme::FG)))
 }
 
 /// Окно, которое показывает меню полей ввода: поля рисуются и там, где его под рукой нет.
@@ -599,7 +600,7 @@ pub(super) fn text_menu(holder: Div, input: &Entity<InputState>) -> Div {
 
 /// Поле без рамки, с нашим меню.
 pub(super) fn plain(input: &Entity<InputState>) -> Div {
-    text_menu(div().w_full(), input).child(Input::new(input).appearance(false).bordered(false))
+    text_menu(div().w_full(), input).child(Input::new(input).appearance(false).bordered(false).text_color(c(theme::FG)))
 }
 
 /// Главная кнопка окна во всю ширину.
@@ -678,7 +679,7 @@ pub(super) fn scroll_card(id: &'static str, height: f32, rows: Vec<AnyElement>) 
 
 /// Поле ввода строкой карточки: текст начинается там же, где подписи соседних строк.
 pub(super) fn row_input(input: &Entity<InputState>) -> Div {
-    text_menu(div().px(px(2.)).py_2(), input).child(Input::new(input).appearance(false).bordered(false))
+    text_menu(div().px(px(2.)).py_2(), input).child(Input::new(input).appearance(false).bordered(false).text_color(c(theme::FG)))
 }
 
 /// Текстовая ссылка под главной кнопкой.
@@ -688,7 +689,7 @@ pub(super) fn link(id: &'static str, text: &str) -> Stateful<Div> {
         .flex()
         .justify_center()
         .text_sm()
-        .text_color(c(0x7ab3ff))
+        .text_color(c(theme::link(false)))
         .cursor_pointer()
         .sense()
         .child({
@@ -714,7 +715,7 @@ pub(super) fn segment(id: &'static str, text: &str, on: bool) -> Stateful<Div> {
         .cursor_pointer()
         .relative()
         .child(motion::Highlight { on, color: theme::DIALOG_ACTIVE })
-        .wash(hsla(0., 0., 1., 0.05))
+        .wash(theme::glow(0.05))
         .child(div().relative().child(text.to_string()))
 }
 

@@ -155,7 +155,7 @@ impl Cielgram {
                 .gap(px(12.))
                 .rounded(px(18.))
                 .cursor_pointer()
-                .text_color(c(if on { theme::OUT_FG } else { theme::FG }))
+                .text_color(c(if on { theme::ON_ACCENT } else { theme::FG }))
                 .when(on, |d| d.bg(c(theme::ACCENT_CELL)))
                 .when(!on, |d| d.wash(c(theme::DIALOG_OVER)))
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -175,7 +175,7 @@ impl Cielgram {
                         .child(div().truncate().text_size(theme::text(theme::T_SETTING)).font_weight(FontWeight::SEMIBOLD).child(name))
                         .child(div().truncate().text_size(theme::text(12.)).opacity(0.6).child(handle)),
                 )
-                .child(mac::icon(IconName::ChevronRight, 15., if on { theme::OUT_FG } else { theme::SUB }))
+                .child(mac::icon(IconName::ChevronRight, 15., if on { theme::ON_ACCENT } else { theme::SUB }))
                 .into_any_element(),
         )
     }

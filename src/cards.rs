@@ -10,6 +10,7 @@ pub enum Card {
     Place { place: Place, until: i64 },
     /// Кубик, мяч, автомат: что выпало, решает сервер.
     Dice { emoji: String, value: i32 },
+    Todo(crate::todo::Todo),
 }
 
 /// Точка на карте; у заведения есть название, адрес и номер в справочнике.
@@ -48,6 +49,7 @@ impl Card {
             Self::Place { place, .. } if !place.title.is_empty() => tf!("Место: {}", "Place: {}", place.title),
             Self::Place { .. } => tr("Геопозиция", "Location").into(),
             Self::Dice { emoji, .. } => emoji.clone(),
+            Self::Todo(t) => format!("☑️ {}", t.title),
         }
     }
 }

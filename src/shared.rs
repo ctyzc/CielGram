@@ -34,7 +34,7 @@ pub enum Request {
     Page { chat: i64, tab: Tab, before: i32 },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Reply {
     Counts { chat: i64, counts: Result<[i32; 5], String> },
     /// Сообщения от новых к старым; `end` — дальше ничего нет.

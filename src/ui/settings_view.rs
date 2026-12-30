@@ -124,9 +124,10 @@ impl Cielgram {
         let me = self.me_row(cx);
         let rows = ORDER.into_iter().map(|i| (i, &SECTIONS[i])).map(|(i, (icon, tile, ru, en))| {
             let on = self.settings_section == i && !self.me.open;
-            let ink = if on { theme::OUT_FG } else { theme::FG };
+            let ink = if on { theme::ON_ACCENT } else { theme::FG };
             // Цветной акцент красит плитку значка; на выбранной (светлой) строке — сам значок.
             let (tile_bg, tile_ink) = match (theme::tinted(), on) {
+                (_, true) if theme::light() => (*tile, 0xffffff),
                 (true, false) => (theme::out_bg(), theme::OUT_FG),
                 (true, true) => (theme::OUT_FG, theme::out_bg()),
                 (false, false) => (*tile, 0xffffff),
@@ -167,7 +168,7 @@ impl Cielgram {
                         .child(mac::icon(*icon, 16., tile_ink)),
                 )
                 .child(div().flex_1().min_w_0().truncate().child(tr(ru, en)))
-                .child(mac::icon(IconName::ChevronRight, 15., if on { theme::OUT_FG } else { theme::SUB }))
+                .child(mac::icon(IconName::ChevronRight, 15., if on { theme::ON_ACCENT } else { theme::SUB }))
         }).collect::<Vec<_>>();
         div()
             .id("settings-sections")

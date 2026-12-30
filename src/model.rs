@@ -638,6 +638,7 @@ pub enum Cmd {
     Shared(crate::shared::Request),
     Export(crate::export::Request),
     Poll(crate::poll::Request),
+    Todo(crate::todo::Request),
     /// Без звука, по расписанию и список запланированных, см. `schedule.rs`.
     Scheduled(crate::schedule::Request),
     Bot(crate::bots::Request),
@@ -649,6 +650,7 @@ pub enum Cmd {
     Seen { chat: i64 },
     Stories(crate::stories::Request),
     Call(crate::calls::Request),
+    CallLog(crate::call_log::Request),
     /// Обсуждение поста канала, см. `comments.rs`.
     Comments(crate::comments::Request),
     /// Чат «Ответы», см. `replies.rs`.
@@ -695,7 +697,7 @@ pub struct ChatInfo {
 }
 
 /// Что Telegram-часть сообщает окну.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Event {
     /// Докуда прочитаны входящие в чатах списка.
     ReadMarks(Vec<(i64, i32)>),
@@ -827,12 +829,14 @@ pub enum Event {
     Shared(crate::shared::Reply),
     Export(crate::export::Reply),
     Poll(crate::poll::Reply),
+    Todo(crate::todo::Reply),
     Scheduled(crate::schedule::Reply),
     Bot(crate::bots::Reply),
     Stories(crate::stories::Reply),
     Comments(crate::comments::Reply),
     Replies(crate::replies::Reply),
     Call(crate::calls::View),
+    CallLog(crate::call_log::Reply),
     Translated { chat: i64, id: i32, result: Result<String, String> },
     TextTranslated { ticket: u64, result: Result<String, String> },
     Seen { chat: i64, seen: crate::seen::Seen },

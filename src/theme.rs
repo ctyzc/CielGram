@@ -4,26 +4,121 @@
 // Часть значений ещё не занята: окна переезжают на них по очереди.
 #![allow(dead_code)]
 
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
-use gpui_kit::{Hsla, Rems, Rgba, rems, rgb};
+use gpui_kit::{Hsla, Rems, Rgba, hsla, rems, rgb};
 
-use crate::extras::Tone;
+use crate::extras::{Look, Tone};
 
 pub fn c(hex: u32) -> Hsla {
-    Hsla::from(Rgba::from(rgb(toned(hex, crate::extras::tone()))))
+    Hsla::from(Rgba::from(rgb(if light() { bright(hex) } else { toned(hex, crate::extras::tone()) })))
+}
+
+/// Как Windows показывает свои окна; спрашивается, когда вид выбран «как в системе».
+static SYSTEM_LIGHT: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// Просмотр фото, видео и историй остаётся тёмным и в светлой теме.
+    static NIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Запоминает вид системы; `true` — он сменился.
+pub fn system_is(light: bool) -> bool {
+    SYSTEM_LIGHT.swap(light, Ordering::Relaxed) != light
+}
+
+pub fn light() -> bool {
+    !NIGHT.get()
+        && match crate::extras::look() {
+            Look::Dark => false,
+            Look::Light => true,
+            Look::System => SYSTEM_LIGHT.load(Ordering::Relaxed),
+        }
+}
+
+pub fn night() -> bool {
+    NIGHT.get()
+}
+
+/// Строит то, что лежит на чёрном: цвета внутри берутся из тёмной палитры.
+pub fn at_night<T>(build: impl FnOnce() -> T) -> T {
+    let was = NIGHT.replace(true);
+    let out = build();
+    NIGHT.set(was);
+    out
+}
+
+/// Подсветка поверх обычного фона: светлая на тёмном, тёмная на светлом.
+pub fn glow(alpha: f32) -> Hsla {
+    hsla(0., 0., if light() { 0. } else { 1. }, alpha)
+}
+
+/// Затемнение под окнами: светлую тему оно не должно превращать в ночь.
+pub fn scrim() -> f32 {
+    if light() { 0.32 } else { SCRIM }
+}
+
+/// Чем писать на заливке цвета `hex`: белым или почти чёрным.
+pub fn over(hex: u32) -> u32 {
+    if c(hex).l > 0.62 { OUT_FG } else { 0xffffff }
+}
+
+/// Светлая палитра. Как и в `toned`, цвет узнаётся по значению в графите;
+/// чего здесь нет (фото, аватарки, цветные кнопки), то остаётся как есть.
+fn bright(hex: u32) -> u32 {
+    const DAY: [(u32, u32); 33] = [
+        (BACKDROP, 0xffffff),
+        (PANEL, 0xf5f5f7),
+        (COMPOSE, 0xf2f2f4),
+        (BORDER, 0xdedee2),
+        (SEPARATOR, 0xe4e4e8),
+        (SEARCH_BG, 0xe9e9ec),
+        (FG, 0x141416),
+        (SUB, 0x6d6d73),
+        (DIALOG_OVER, 0xe9e9ec),
+        (DIALOG_ACTIVE, 0xdadadf),
+        (IN_BG, 0xededf0),
+        (OUT_GRAPHITE, 0xd9e2ec),
+        (OUT_QUOTE, 0xc8d4e1),
+        (ACCENT, 0x2f2f33),
+        (ACCENT_CELL, 0x3d3d42),
+        (ON_ACCENT, 0xffffff),
+        (SHORTCUT, 0x8a8a90),
+        (CALL_GREEN, 0x2c8a3c),
+        (SWITCH_ON, 0x4a4a50),
+        (SWITCH_OFF, 0xd3d3d8),
+        (MENU_BG, 0xfafafb),
+        (MENU_OVER, 0xe6e6ea),
+        (MENU_EDGE, 0xd6d6db),
+        (MENU_LINE, 0xe2e2e6),
+        (IN_DATE, 0x85858b),
+        (BADGE_MUTED, 0xb4b4ba),
+        (DIALOG_BG, 0xf7f7f9),
+        (DIALOG_CANCEL, 0xe2e2e6),
+        (DIALOG_NEUTRAL, 0x77777d),
+        (RED, 0xd23b3b),
+        (RING_SEEN, 0xc3c3c9),
+        (BOT_BUTTON, 0xdfdfe4),
+        (0xf5f6f9, 0xe3e5ea), // белый акцент: на белом фоне его не было бы видно
+    ];
+    DAY.iter().find(|(graphite, _)| *graphite == hex).map_or(hex, |(_, day)| *day)
 }
 
 /// Нейтральные цвета палитры в выбранном оттенке; остальные цвета не меняются.
 /// Цвет узнаётся по значению в графите, поэтому значения в первом столбце не повторяются.
 fn toned(hex: u32, tone: Tone) -> u32 {
     // Графит, чёрный, тёмно-синий.
-    const NEUTRAL: [(u32, u32, u32); 14] = [
+    const NEUTRAL: [(u32, u32, u32); 16] = [
         (BACKDROP, 0x000000, 0x0e1621),
         (PANEL, 0x0b0b0b, 0x17212b),
         (COMPOSE, 0x101010, 0x1b2734),
         (SEARCH_BG, 0x131313, 0x242f3d),
         (DIALOG_OVER, 0x181818, 0x202b36),
+        (IN_BG, 0x181818, 0x202b36),
+        (DIALOG_BG, 0x181818, 0x202b36),
         (BORDER, 0x202020, 0x253242),
         (OUT_GRAPHITE, 0x222222, 0x2b5278),
         (DIALOG_ACTIVE, 0x2a2a2a, 0x2f4a66),
@@ -54,12 +149,12 @@ pub const SUB: u32 = 0xadadad;
 pub const DIALOG_OVER: u32 = 0x222222; // наведение на строку
 pub const DIALOG_ACTIVE: u32 = 0x393939; // выбранный чат и выбранный вариант
 pub const DIALOG_TEXT: u32 = 0xadadad;
-pub const IN_BG: u32 = 0x222222; // входящий пузырь
+pub const IN_BG: u32 = 0x222223; // входящий пузырь; на шаг от DIALOG_OVER, чтобы различать в палитрах
 /// Свой пузырь на графитовом акценте и цитата внутри него.
 pub const OUT_GRAPHITE: u32 = 0x3e3e3e;
 pub const OUT_QUOTE: u32 = 0x4f4f4f;
 /// Светлый акцент: значок непрочитанного, выбранный раздел настроек, главная кнопка.
-/// Текст на нём — `OUT_FG`.
+/// Текст на нём — `ON_ACCENT`.
 pub const ACCENT: u32 = 0xe3e3e3;
 /// Выбранная ячейка своего профиля в настройках.
 pub const ACCENT_CELL: u32 = 0xcacaca;
@@ -94,13 +189,17 @@ pub fn out_date() -> u32 {
 pub fn out_fg() -> u32 {
     accent().2
 }
+/// Обычный графитовый акцент, без цвета.
+pub fn plain() -> bool {
+    out_fg() != OUT_FG
+}
 /// Тёмный ли пузырь своих сообщений: от этого зависит оттенок ссылок.
 pub fn out_dark() -> bool {
-    out_fg() != OUT_FG
+    plain() && !light()
 }
 /// Фон и текст включённой кнопки: на графитовом акценте она должна отличаться от выключенной.
 pub fn on_colors() -> (u32, u32) {
-    if out_dark() { (ACCENT, OUT_FG) } else { (out_bg(), out_fg()) }
+    if plain() { (ACCENT, ON_ACCENT) } else { (out_bg(), out_fg()) }
 }
 /// Галочки прочитанного: голубые и на тёмном, и на светлом пузыре.
 pub fn read_tick() -> u32 {
@@ -108,14 +207,18 @@ pub fn read_tick() -> u32 {
 }
 /// Цветной ли акцент: графит по умолчанию значки настроек не красит.
 pub fn tinted() -> bool {
-    !out_dark()
+    !plain()
 }
 /// Цвет упоминаний, хэштегов и карточек ссылок.
 pub fn link(outgoing: bool) -> u32 {
-    if outgoing && !out_dark() { 0x1d5fbf } else { 0x7ab3ff }
+    if light() || (outgoing && !out_dark()) { 0x1d5fbf } else { 0x7ab3ff }
 }
 /// Тёмный текст на светлом: значки непрочитанного и светлые акценты.
 pub const OUT_FG: u32 = 0x0d0e11;
+/// Надпись на светлом акценте; в светлой теме акцент тёмный, а она белая.
+pub const ON_ACCENT: u32 = 0x0d0e12;
+pub const RING_SEEN: u32 = 0x4a4a4a; // кольцо просмотренной истории
+pub const BOT_BUTTON: u32 = 0x333333; // кнопка бота под сообщением
 pub const IN_DATE: u32 = 0x858585;
 pub const BADGE_MUTED: u32 = 0x505050;
 pub const RED: u32 = 0xe56362; // опасное действие
@@ -148,7 +251,7 @@ pub const DIALOG_FORWARD: f32 = 361.0;
 pub const R_DIALOG: f32 = 26.0; // подтверждение
 pub const R_FORWARD: f32 = 22.0;
 pub const PROFILE_COLUMN: f32 = 673.0; // профиль шире настроек
-pub const DIALOG_BG: u32 = 0x222222;
+pub const DIALOG_BG: u32 = 0x222224;
 pub const DIALOG_CANCEL: u32 = 0x343438;
 pub const DIALOG_NEUTRAL: u32 = 0x55555a; // действие без потерь
 pub const DIALOG_DANGER: u32 = 0xc24447;
@@ -222,6 +325,17 @@ mod tests {
         assert_eq!(toned(BACKDROP, Tone::Black), 0);
         assert_eq!(toned(IN_BG, Tone::Navy), toned(DIALOG_OVER, Tone::Navy));
         assert_eq!((toned(RED, Tone::Navy), toned(FG, Tone::Black)), (RED, FG));
+    }
+
+    #[test]
+    fn the_light_palette_reads_dark_on_light() {
+        let light = |hex: u32| Hsla::from(Rgba::from(rgb(bright(hex)))).l;
+        for paper in [BACKDROP, PANEL, COMPOSE, IN_BG, OUT_GRAPHITE, MENU_BG, DIALOG_BG, DIALOG_ACTIVE, DIALOG_CANCEL, BOT_BUTTON] {
+            assert!(light(paper) - light(FG) > 0.7 && light(paper) - light(SUB) > 0.35, "{paper:06x}");
+        }
+        assert!(light(ON_ACCENT) - light(ACCENT) > 0.7 && light(ON_ACCENT) - light(ACCENT_CELL) > 0.7);
+        // Фото, аватарки и цветные акценты тема не трогает.
+        assert_eq!((bright(0xffffff), bright(OUT_FG), bright(0xcfe3ff)), (0xffffff, OUT_FG, 0xcfe3ff));
     }
 
     #[test]

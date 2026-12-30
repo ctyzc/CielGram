@@ -2,6 +2,12 @@
 
 ## Не выпущено / Unreleased
 
+- **Светлая тема:** выбирается в «Кастомизации», там же «Как в Windows». Фото, видео и истории по-прежнему открываются на тёмном.
+- **Вкладка «Звонки»:** история звонков со всеми и отдельно пропущенные, перезвонить можно кнопкой в строке.
+- **Обрезка, поворот и рисование** на фото прямо в окне отправки.
+- **Чат в отдельном окне** и **предпросмотр** без отметки о прочтении: оба пункта в меню чата.
+- **Картинка в картинке:** видео можно вынести в маленькое окно поверх остальных (кнопка в просмотре или клавиша P).
+- **Списки задач** видны в переписке, задачи можно отмечать, а свои списки создавать и менять. Отметки и создание Telegram разрешает только с Premium.
 - **Контакты, места и кубики в переписке:** контакт — карточка с кнопками, место — карта, кубик, дартс и автомат показывают выпавшее. Из меню скрепки можно отправить контакт или геопозицию: свою, по координатам или заведение рядом.
 - **Контакты:** добавить, переименовать и удалить можно из профиля и списка контактов; над перепиской с незнакомцем есть «Добавить», «Заблокировать» и «Спам»; в профиле видны общие группы.
 - **Спойлер и «на один просмотр»** для фото и видео: закрытые фото открываются щелчком, исчезающие показываются один раз; при отправке это выбирается в меню окна.
@@ -40,6 +46,12 @@
 - Скачанные программы и скрипты не запускаются щелчком, а показываются в папке.
 - Слишком большие и вытянутые картинки отправляются файлом.
 - Значок в трее возвращается после перезапуска Проводника, развёрнутое окно остаётся развёрнутым.
+- **A light theme:** pick it in Customization, where “As in Windows” is too. Photos, videos and stories still open on dark.
+- **A Calls tab:** call history with everyone and missed calls on their own, with a button to call back in every row.
+- **Crop, rotate and draw** on photos right in the send window.
+- **A chat in its own window** and a **preview** that does not mark it as read: both are in the chat menu.
+- **Picture in picture:** a video can move to a small window on top of the others (a button in the viewer or the P key).
+- **Checklists** show up in chats; tasks can be ticked off, and your own lists created and edited. Telegram allows ticking and creating only with Premium.
 - **Contacts, places and dice in chats:** a contact is a card with buttons, a place is a map, and dice, darts and slots show the result. The paperclip menu sends a contact or a location: your own, by coordinates or a place nearby.
 - **Contacts:** add, rename and delete them from the profile and the contact list; a chat with a stranger has Add, Block and Spam at the top; profiles list the groups in common.
 - **Spoilers and view-once** for photos and videos: a hidden photo opens with a click, a view-once one is shown a single time; the menu of the send window turns them on.

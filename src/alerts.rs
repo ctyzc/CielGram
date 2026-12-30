@@ -217,7 +217,7 @@ pub enum Request {
     FetchTone(i64),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Reply {
     /// Общие настройки поменялись: окно читает их из `tg::shared_alerts`.
     Changed,

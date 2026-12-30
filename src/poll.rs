@@ -286,7 +286,7 @@ pub enum Request {
 }
 
 /// Что приходит в ответ.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Reply {
     CanCreate { chat: i64, allowed: bool, channel: bool },
     /// Итоги или само описание опроса изменились.

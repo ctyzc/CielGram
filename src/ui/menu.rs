@@ -58,6 +58,8 @@ pub(super) enum Which {
     Topic(i64, i32),
     /// Общее меню над списком чатов.
     Quick,
+    /// Строка истории звонков: номер последнего звонка в ней.
+    Call(i32),
 }
 
 type Action = Rc<dyn Fn(&mut Cielgram, &mut Window, &mut Context<Cielgram>)>;
@@ -77,7 +79,7 @@ pub(super) struct Entry {
 }
 
 /// Меню — группы пунктов, между группами черта.
-type Groups = Vec<Vec<Entry>>;
+pub(super) type Groups = Vec<Vec<Entry>>;
 
 pub(super) fn entry(icon: IconName, label: impl Into<SharedString>, action: impl Fn(&mut Cielgram, &mut Window, &mut Context<Cielgram>) + 'static) -> Entry {
     Entry { icon, label: label.into(), danger: false, action: Some(Rc::new(action)), sub: Vec::new(), hint: SharedString::default(), line: false, face: None }
@@ -89,7 +91,7 @@ fn lined(mut e: Entry) -> Entry {
     e
 }
 
-fn danger(mut e: Entry) -> Entry {
+pub(super) fn danger(mut e: Entry) -> Entry {
     e.danger = true;
     e
 }
@@ -220,6 +222,7 @@ impl Cielgram {
             .or_else(|| self.input_menu.map(|at| (Which::Input, at)))
             .or_else(|| self.forum.menu.map(|(chat, topic, at)| (Which::Topic(chat, topic), at)))
             .or_else(|| self.quick_menu.map(|at| (Which::Quick, at)))
+            .or_else(|| self.call_log.menu.map(|(id, at)| (Which::Call(id), at)))
     }
 
     pub(super) fn close_popups(&mut self, cx: &mut Context<Self>) {
@@ -233,6 +236,7 @@ impl Cielgram {
         self.input_menu = None;
         self.forum.menu = None;
         self.quick_menu = None;
+        self.call_log.menu = None;
         self.attach_hovered = false;
         cx.notify();
     }
@@ -252,6 +256,7 @@ impl Cielgram {
             Which::Input => self.input_entries(cx),
             Which::Topic(chat, topic) => self.topic_entries(chat, topic),
             Which::Quick => self.quick_entries(),
+            Which::Call(id) => self.call_log_entries(id),
         };
         groups.retain(|g| !g.is_empty());
         groups
@@ -390,6 +395,7 @@ impl Cielgram {
             }))
         });
         acts.extend(polls);
+        acts.extend(self.todo_entries(&m));
         let read = self.read_date.filter(|(chat, msg, _)| Some(*chat) == self.selected && *msg == id).map(|(_, _, date)| {
             let words = crate::schedule::when(crate::schedule::local(date), crate::schedule::local(crate::schedule::now()));
             let mut row = entry(IconName::CheckCheck, words, |_, _, _| {});
@@ -562,6 +568,13 @@ impl Cielgram {
                 this.send_cmd(Cmd::MarkUnread { chat, on: !unread });
             }));
         }
+        let mut look = Vec::new();
+        if self.apart.is_none() {
+            look.push(entry(IconName::AppWindow, tr("Открыть в отдельном окне", "Open in New Window"), move |this, window, cx| this.open_apart(chat, window, cx)));
+            if self.selected != Some(chat) && !ch.forum {
+                main.push(entry(IconName::Eye, tr("Предпросмотр", "Preview"), move |this, window, cx| this.open_peek(chat, window, cx)));
+            }
+        }
         let mut copies = Vec::new();
         if archive::can_archive(ch) {
             let on = !ch.archived;
@@ -609,7 +622,7 @@ impl Cielgram {
         }
         let icon = if matches!(ch.kind, ChatKind::Group | ChatKind::Channel) { IconName::LogOut } else { IconName::Trash };
         remove.push(danger(entry(icon, super::cleanup::remove_label(ch), move |this, _, _| this.ask_cleanup(chat, true))));
-        vec![main, copies, remove]
+        vec![look, main, copies, remove]
     }
 
     fn archive_entries(&self) -> Groups {

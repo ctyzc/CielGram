@@ -160,7 +160,10 @@ impl Cielgram {
 
     /// На моё сообщение поставили реакцию.
     pub(super) fn reacted(&mut self, chat: i64, id: i32, who: i64, name: String, emoji: &str) {
-        if !self.alerts.heard.insert((chat, id, who, emoji.to_string())) || super::window_focused() || !settings::notify() {
+        if self.apart.is_some() {
+            return;
+        }
+        if !self.alerts.heard.insert((chat, id, who, emoji.to_string())) || self.focused() || !settings::notify() {
             return;
         }
         let Some(r) = self.alerts.reactions.clone() else { return };
@@ -190,6 +193,10 @@ impl Cielgram {
     }
 
     pub(super) fn show_badge(&self) {
+        // Счётчик ведёт главное окно.
+        if self.apart.is_some() {
+            return;
+        }
         crate::tray::badge(self.unread_total());
     }
 

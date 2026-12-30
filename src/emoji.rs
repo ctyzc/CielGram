@@ -104,7 +104,7 @@ pub fn panel(tab: usize, on_tab: OnTab, on_pick: OnPick, stickers: impl FnOnce(b
             .text_sm()
             .cursor_pointer()
             .when(on, |d| d.bg(c(theme::DIALOG_ACTIVE)))
-            .wash(hsla(0., 0., 1., 0.05))
+            .wash(crate::theme::glow(0.05))
             .child(label)
             .on_click(move |_, _, cx| on_tab(to, cx))
     };

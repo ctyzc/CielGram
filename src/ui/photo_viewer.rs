@@ -236,6 +236,10 @@ impl Cielgram {
     }
 
     pub(super) fn photo_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        theme::at_night(|| self.photo_overlay_dark(window, cx))
+    }
+
+    fn photo_overlay_dark(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (chat, id) = self.photo_viewer.as_ref().map(|v| (v.chat, v.id))?;
         let list = self.photos(chat);
         let Some(at) = list.iter().position(|&x| x == id) else {

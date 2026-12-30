@@ -13,6 +13,7 @@ use crate::theme::{self, c};
 impl Cielgram {
     pub(super) fn open_contacts(&mut self, cx: &mut Context<Self>) {
         self.settings_open = false;
+        self.show_chats();
         self.contacts_open = true;
         self.contacts_error = None;
         let _ = self.tg.cmds.send(Cmd::Group(Request::Contacts));

@@ -145,7 +145,7 @@ fn step(this: &mut Cielgram, n: usize, window: &mut Window, cx: &mut Context<Cie
         }
         3 => {
             if let Some(id) = last_msg {
-                this.open_menu(id, at, Modifiers::default(), cx);
+                this.open_menu(id, at, Modifiers::default(), window, cx);
             }
         }
         4 => this.close_menu(cx),
@@ -158,7 +158,7 @@ fn step(this: &mut Cielgram, n: usize, window: &mut Window, cx: &mut Context<Cie
         11 => this.settings_open = true,
         12 => this.open_contacts(cx),
         13 => {
-            this.contacts_open = false;
+            this.show_chats();
             this.settings_open = false;
         }
         14 => this.info_open = true,

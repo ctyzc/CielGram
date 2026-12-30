@@ -11,6 +11,8 @@ mod audio;
 mod badges;
 mod bots;
 mod calc;
+mod apart;
+mod call_log;
 mod calls;
 mod cards;
 mod contact;
@@ -63,6 +65,7 @@ mod schedule;
 mod settings;
 mod shared;
 mod shell_link;
+mod retouch;
 mod sticker;
 mod stretch;
 mod sticker_check;
@@ -76,6 +79,7 @@ mod tray;
 mod tweaks;
 mod taskbar;
 mod theme;
+mod todo;
 mod ui;
 mod update;
 mod update_view;
@@ -101,6 +105,21 @@ fn data_dir() -> std::path::PathBuf {
 pub static RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Размер шрифта из настроек: от него считаются и буквы, и отступы.
+/// Поля ввода и полосы прокрутки красит библиотека: её тема должна совпадать с нашей.
+pub fn apply_look(cx: &mut App) {
+    use gpui_kit::component::{Theme, ThemeMode};
+    theme::system_is(matches!(cx.window_appearance(), WindowAppearance::Light | WindowAppearance::VibrantLight));
+    let mode = if theme::light() { ThemeMode::Light } else { ThemeMode::Dark };
+    Theme::change(mode, None, cx);
+    apply_font(cx);
+    if TOLD.load(std::sync::atomic::Ordering::Relaxed) {
+        Theme::update(cx, |theme| theme.font_family = "Inter".into());
+    }
+}
+
+/// Шрифт уже встроен.
+static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn apply_font(cx: &mut App) {
     gpui_kit::component::Theme::global_mut(cx).font_size = px(settings::font_size());
 }
@@ -114,6 +133,7 @@ fn embed_font(cx: &mut App) {
         };
     }
     if cx.text_system().add_fonts(faces!("Regular", "Italic", "Medium", "SemiBold", "Bold", "BoldItalic")).is_ok() {
+        TOLD.store(true, std::sync::atomic::Ordering::Relaxed);
         gpui_kit::component::Theme::update(cx, |theme| theme.font_family = "Inter".into());
     }
 }
@@ -156,6 +176,10 @@ fn main() {
     if std::env::var_os("CIEL_DEMO").is_some() && std::env::var_os("CIEL_DEMO_CACHE").is_some() {
         history_cache::init(std::env::temp_dir().join("cielgram-rs-demo-cache"));
     }
+    // CIEL_DEMO_LIGHT=1: светлая тема в демо, на диск не пишется.
+    if std::env::var_os("CIEL_DEMO").is_some() && std::env::var_os("CIEL_DEMO_LIGHT").is_some() {
+        extras::demo_light();
+    }
     // CIEL_DEMO_LOOK=1: английский и голубой акцент в демо, на диск не пишется.
     if std::env::var_os("CIEL_DEMO").is_some() && std::env::var_os("CIEL_DEMO_LOOK").is_some() {
         settings::set_english(true);
@@ -171,8 +195,7 @@ fn main() {
     // Без набора значков кнопки компонентов (например «вниз») выходят пустыми кружками.
     gpui_kit::application().with_assets(icons::Icons).run(move |cx| {
         gpui_kit::init(cx);
-        // Окно всегда тёмное: без этого при светлой теме Windows набранный текст чёрный на чёрном.
-        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        apply_look(cx);
         apply_font(cx);
         cx.set_reduce_motion(!extras::option(|o| o.animations));
         embed_font(cx);
@@ -214,6 +237,13 @@ fn main() {
         gpui_kit::open_window(options, cx, move |window, cx| {
             let view = cx.new(|cx| ui::accounts::Shell::new(accounts, window, cx));
             let asked = view.downgrade();
+            // Windows сменила вид, а мы следуем за ней.
+            window
+                .observe_window_appearance(|_, cx| {
+                    apply_look(cx);
+                    cx.refresh_windows();
+                })
+                .detach();
             // Окошки уведомлений — отдельные окна: без этого они держали бы программу после закрытия.
             let main_window = window.window_handle().window_id();
             cx.on_window_closed(move |cx, closed| {

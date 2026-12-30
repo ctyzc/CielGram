@@ -387,6 +387,7 @@ impl Shell {
                 view.keep_draft(cx);
                 view.flush_read();
                 view.close_mini_app();
+                view.close_apart(cx);
                 (std::mem::take(&mut view.drafts), std::mem::take(&mut view.forum.drafts))
             });
             self.drafts.insert(old, saved);

@@ -41,7 +41,7 @@ pub fn kind_of(path: &Path, size: u64) -> Kind {
 
 /// Слишком большие и слишком вытянутые картинки Telegram как фото не принимает: их отправляем файлом.
 pub fn fitting(path: &Path, kind: Kind) -> Kind {
-    let size = (kind == Kind::Photo).then(|| image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_dimensions().ok()).flatten();
+    let size = (kind == Kind::Photo).then(|| crate::photo::dimensions(path)).flatten();
     match size {
         Some((w, h)) if !photo_size(w, h) => Kind::File,
         _ => kind,

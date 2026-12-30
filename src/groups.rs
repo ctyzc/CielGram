@@ -114,7 +114,7 @@ pub enum Request {
     Open { user: i64, name: String },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Reply {
     Contacts(Vec<Person>),
     /// Группа или канал созданы; `note` — что при этом не получилось.

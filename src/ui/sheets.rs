@@ -2,7 +2,7 @@
 
 use gpui_kit::*;
 
-use super::{Cielgram, cards, contact, mac, motion};
+use super::{Cielgram, cards, contact, mac, motion, todo};
 use crate::theme;
 
 #[derive(Clone)]
@@ -13,6 +13,8 @@ pub(super) enum Sheet {
     Pick { chat: i64, find: contact::Line },
     /// Какое место отправить.
     Place(cards::PlaceForm),
+    /// Новый список задач или правка старого.
+    Todo(todo::Form),
 }
 
 /// Окно по центру поверх затемнения.
@@ -31,6 +33,7 @@ impl Cielgram {
         let Some(sheet) = &self.sheet else { return false };
         let keep = match sheet {
             Sheet::Person(form) => form.touched(cx),
+            Sheet::Todo(form) => form.touched(cx),
             Sheet::Pick { .. } | Sheet::Place(_) => false,
         };
         if !keep {
@@ -44,6 +47,7 @@ impl Cielgram {
         let chat = match &self.sheet {
             Some(Sheet::Pick { chat, .. }) => Some(*chat),
             Some(Sheet::Place(form)) => Some(form.chat),
+            Some(Sheet::Todo(form)) => Some(form.chat),
             _ => None,
         };
         if chat.is_some() && chat != self.selected {
@@ -54,6 +58,7 @@ impl Cielgram {
         let view = match sheet {
             Sheet::Person(form) => self.person_view(&form, cx),
             Sheet::Pick { chat, find } => self.pick_view(chat, &find, cx),
+            Sheet::Todo(form) => self.todo_view(&form, cx),
             Sheet::Place(form) => self.place_view(&form, cx),
         };
         Some(motion::layer(modal(view, shown), open))

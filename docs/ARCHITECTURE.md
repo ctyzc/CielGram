@@ -9,7 +9,8 @@ src/
   lang.rs            interface language: tr("ru", "en") next to where the text is shown
   settings.rs, extras.rs, filters.rs, rates.rs   settings files (written with atomic.rs)
   atomic.rs          write through a temporary file and swap it in
-  theme.rs, icons.rs colours, radii, timings, icon sets
+  theme.rs, icons.rs colours, radii, timings, icon sets; colours always go through theme::c, which knows the light theme;
+                     what lies on black (viewers) is built inside theme::at_night
   tray.rs, desktop.rs, clipboard_image.rs        Windows: tray, dialogs and browser, clipboard
   history_cache.rs, kept.rs                      recent history; deleted and edited messages
   vault.rs           the media cache is encrypted: write with vault::Writer, read with vault::open, show with photo::file
@@ -23,6 +24,9 @@ src/
   account.rs, me.rs          devices, privacy, blocked list; own profile
   groups.rs, manage.rs       creating and editing groups and channels
   cards.rs, contact.rs, whereami.rs  contacts, places and dice in messages; own contacts; where this computer is
+  call_log.rs, todo.rs       call history; checklists
+  retouch.rs         crop, turn and drawing on a photo before it is sent
+  apart.rs           a chat in its own window: which window gets which Event (ui/apart.rs shares state, ui/pip.rs is the small video window)
   inline.rs, lookup.rs       bots in the message field, GIF search, stickers for an emoji; pinned list, who read, message links
   bots.rs, poll.rs, stories.rs, schedule.rs, shared.rs, seen.rs, calc.rs, translate.rs, privacy.rs
   mtproxy.rs         MTProxy behind a local SOCKS5, so the Telegram library does not change

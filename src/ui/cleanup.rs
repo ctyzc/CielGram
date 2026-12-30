@@ -115,9 +115,9 @@ impl Cielgram {
         };
         // Удалил сам — прежние тексты этих сообщений тоже не храним.
         for id in &own {
-            self.kept.remove(chat, *id);
+            self.kept.borrow_mut().remove(chat, *id);
         }
-        self.own_deleted.extend(own.into_iter().map(|id| (chat, id)));
+        self.own_deleted.borrow_mut().extend(own.into_iter().map(|id| (chat, id)));
         let cmd = match what {
             What::Messages(ids) => {
                 self.end_selection(cx);
@@ -135,7 +135,7 @@ impl Cielgram {
         if let Some(list) = self.msgs.get_mut(&chat) {
             list.clear();
         }
-        self.kept.forget(chat);
+        self.kept.borrow_mut().forget(chat);
         crate::history_cache::save(chat, &[]);
         self.pinned.remove(&chat);
         self.exhausted.insert(chat);
