@@ -8,6 +8,7 @@
 - **Боты с мини-приложением:** кнопка «Открыть» прямо в списке чатов.
 - **Ссылки `t.me`** на людей, группы, каналы, сообщения, ботов и номера телефонов открываются в программе во всех видах; кнопки ботов с такими ссылками тоже.
 - **Видео в переписке** выглядит как фото: без рамки, со скруглёнными углами и временем поверх кадра. Вместо мутной миниатюры показывается обложка или первый кадр.
+- У комментариев к постам и в больших группах видны фото профиля всех авторов, в том числе каналов.
 - Время на стикерах стоит в их углу, у голосовых показывается только длительность, стикеры в панели помещаются в свои столбцы.
 - В профиле человека есть кнопка звонка, в комментариях к посту — круглая кнопка «назад».
 - На экране входа кнопка возврата к другому аккаунту больше не закрывает кнопки окна.
@@ -26,6 +27,7 @@
 - **Bots with a mini app:** an Open button right in the chat list.
 - **`t.me` links** to people, groups, channels, messages, bots and phone numbers open in the program in all their forms, and so do bot buttons with such links.
 - **Videos in chats** look like photos: no frame, rounded corners and the time over the picture. The cover or the first frame replaces the blurry thumbnail.
+- Post comments and large groups show the profile photos of all authors, channels included.
 - The time sits in the corner of stickers, voice messages show only their length, and stickers in the panel fit their columns.
 - A person's profile has a call button, and post comments have a round back button.
 - On the sign-in screen the button back to another account no longer covers the window buttons.

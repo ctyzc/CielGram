@@ -1747,16 +1747,18 @@ async fn fetch_photo(
         tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
         let Ok(_permit) = gate.acquire().await else { return Err(()) };
         tokio::time::sleep(pace).await;
-        match peer.photo(false).await {
-            Ok(None) => return Ok(false),
-            Ok(Some(photo)) => {
-                if save_sealed(client, &photo, &part).await.is_ok() && std::fs::rename(&part, path).is_ok() {
-                    return Ok(true);
-                }
-                let _ = std::fs::remove_file(&part);
-            }
-            Err(_) => {}
+        let saved = match faces::face(peer) {
+            Some(face) => save_sealed(client, &face, &part).await,
+            None => match peer.photo(false).await {
+                Ok(None) => return Ok(false),
+                Ok(Some(photo)) => save_sealed(client, &photo, &part).await,
+                Err(_) => continue,
+            },
+        };
+        if saved.is_ok() && std::fs::rename(&part, path).is_ok() {
+            return Ok(true);
         }
+        let _ = std::fs::remove_file(&part);
     }
     Err(())
 }
