@@ -29,6 +29,16 @@ fn peers() -> MutexGuard<'static, HashMap<i64, PeerRef>> {
     PEERS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
+pub(super) fn address(chat: i64) -> Option<PeerRef> {
+    peers().get(&chat).copied()
+}
+
+/// Имена всех, кто упомянут в ответе; заодно запоминает их адреса.
+pub(super) fn names(users: Vec<tl::enums::User>, chats: Vec<tl::enums::Chat>) -> HashMap<i64, String> {
+    let people = users.into_iter().filter_map(user).map(|(p, _)| (p.id, p.name));
+    people.chain(chats.into_iter().filter_map(chat).map(|(id, _, title)| (id, title))).collect()
+}
+
 /// Запоминает человека; отдаёт его и пометку «это я».
 fn user(raw: tl::enums::User) -> Option<(Person, bool)> {
     let tl::enums::User::User(u) = raw else { return None };

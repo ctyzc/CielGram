@@ -251,7 +251,7 @@ impl Cielgram {
         let (chat, target, silent) = (p.chat, p.target.clone(), p.silent);
         self.schedule.picker = None;
         match target {
-            Target::Compose if self.selected == Some(chat) => self.send_composed(How { silent, at: Some(at) }, window, cx),
+            Target::Compose if self.selected == Some(chat) => self.send_composed(How { silent, at: Some(at), ..How::default() }, window, cx),
             Target::Compose => {}
             Target::Mute => {
                 let seconds = i32::try_from(at - schedule::now()).unwrap_or(i32::MAX);
@@ -323,7 +323,7 @@ impl Cielgram {
     }
 
     pub(super) fn send_silently(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.send_composed(How { silent: true, at: None }, window, cx);
+        self.send_composed(How { silent: true, at: None, ..How::default() }, window, cx);
     }
 
     pub(super) fn send_later(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {

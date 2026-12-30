@@ -70,6 +70,15 @@ async fn reply(tx: &Tx, r: Reply) {
     let _ = tx.send(Event::Scheduled(r)).await;
 }
 
+/// Без выбранного времени действует режим призрака. Спрашивается, когда файлы уже загружены.
+async fn settle(client: &Client, how: How) -> anyhow::Result<How> {
+    if how.at.is_some() {
+        return Ok(how);
+    }
+    let way = super::manner::Way::now(client).await?;
+    Ok(How { silent: how.silent || way.silent, at: way.at.map(i64::from), soon: way.at.is_some() })
+}
+
 /// Прямо перед отправкой сверяемся с часами сервера: время в прошлом Telegram понял бы как «сейчас».
 async fn still_ahead(client: &Client, at: i64) -> anyhow::Result<i32> {
     let tl::enums::Config::Config(config) = client.invoke(&tl::functions::help::GetConfig {}).await?;
@@ -86,7 +95,7 @@ async fn timed(client: &Client, message: InputMessage, how: How) -> anyhow::Resu
     let message = message.silent(how.silent);
     Ok(match how.at {
         Some(at) => {
-            let at = still_ahead(client, at).await?;
+            let at = if how.soon { i32::try_from(at)? } else { still_ahead(client, at).await? };
             message.schedule_date(Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at as u64)))
         }
         None => message,
@@ -104,6 +113,7 @@ async fn finish(client: &Client, tx: &Tx, chat: i64, sent: &grammers_client::mes
 }
 
 async fn send_text(client: &Client, tx: &Tx, peer: PeerRef, chat: i64, text: &str, reply_to: Option<i32>, how: How) -> anyhow::Result<()> {
+    let how = settle(client, how).await?;
     let message = timed(client, super::text_message(text).reply_to(reply_to), how).await?;
     let sent = client.send_message(peer, message).await?;
     finish(client, tx, chat, &sent, how).await;
@@ -175,6 +185,7 @@ async fn send_album(
         // Отложенное грузится без полоски.
         ups.push((name, upload(client, path, kind, &mut super::uploading::Meter::new(tx, chat, 0)).await?));
     }
+    let how = settle(client, how).await?;
     if ups.len() == 1 {
         let Some((_, u)) = ups.pop() else { return Ok(()) };
         let msg = super::formatted(caption).reply_to(reply_to);
@@ -188,8 +199,26 @@ async fn send_album(
         finish(client, tx, chat, &sent, how).await;
         return Ok(());
     }
+    let at = match how.at {
+        Some(at) if how.soon => Some(i32::try_from(at)?),
+        Some(at) => Some(still_ahead(client, at).await?),
+        None => None,
+    };
+    multi(client, peer, ups, caption, reply_to, how.silent, at).await
+}
+
+/// Альбом одним запросом: без звука и, если задано время, отложенно.
+pub(super) async fn multi(
+    client: &Client,
+    peer: PeerRef,
+    ups: Vec<(PathBuf, Upload)>,
+    caption: &str,
+    reply_to: Option<i32>,
+    silent: bool,
+    at: Option<i32>,
+) -> anyhow::Result<()> {
     // `Client::send_album` не умеет ни «без звука», ни расписание: собираем запрос сами.
-    let mut multi = Vec::with_capacity(ups.len());
+    let mut parts = Vec::with_capacity(ups.len());
     let first = random_base();
     for (i, (path, u)) in ups.into_iter().enumerate() {
         let media = client.upload_media(peer, uploaded(&path, u)).await?;
@@ -200,20 +229,16 @@ async fn send_album(
         };
         let (message, spans) = crate::markup::parse(if i == 0 { caption } else { "" });
         let marks = super::entities(&message, &spans);
-        multi.push(tl::enums::InputSingleMedia::Media(tl::types::InputSingleMedia {
+        parts.push(tl::enums::InputSingleMedia::Media(tl::types::InputSingleMedia {
             media,
             random_id: first.wrapping_add(i as i64),
             message,
             entities: (!marks.is_empty()).then_some(marks),
         }));
     }
-    let schedule_date = match how.at {
-        Some(at) => Some(still_ahead(client, at).await?),
-        None => None,
-    };
     client
         .invoke(&tl::functions::messages::SendMultiMedia {
-            silent: how.silent,
+            silent,
             background: false,
             clear_draft: false,
             noforwards: false,
@@ -236,8 +261,8 @@ async fn send_album(
                 }
                 .into()
             }),
-            multi_media: multi,
-            schedule_date,
+            multi_media: parts,
+            schedule_date: at,
             send_as: None,
             quick_reply_shortcut: None,
             effect: None,

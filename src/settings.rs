@@ -8,7 +8,6 @@ use std::sync::{Mutex, OnceLock};
 static NOTIFY: AtomicBool = AtomicBool::new(true);
 static FLASH: AtomicBool = AtomicBool::new(true);
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(false);
-static GHOST: AtomicBool = AtomicBool::new(false);
 static KEEP_DELETED: AtomicBool = AtomicBool::new(false);
 static KEEP_EDITS: AtomicBool = AtomicBool::new(false);
 static FADE_DELETED: AtomicBool = AtomicBool::new(false);
@@ -84,7 +83,6 @@ pub fn load(dir: &Path) {
         NOTIFY.store(s.notify, Ordering::Relaxed);
         FLASH.store(s.flash, Ordering::Relaxed);
         CLOSE_TO_TRAY.store(s.close_to_tray, Ordering::Relaxed);
-        GHOST.store(s.ghost, Ordering::Relaxed);
         KEEP_DELETED.store(s.keep_deleted, Ordering::Relaxed);
         KEEP_EDITS.store(s.keep_edits.unwrap_or(s.keep_deleted), Ordering::Relaxed);
         FADE_DELETED.store(s.fade_deleted, Ordering::Relaxed);
@@ -102,11 +100,12 @@ pub fn load(dir: &Path) {
         set_archive_expanded(s.archive_expanded);
     }
     let _ = FILE.set(file);
+    crate::ghost::load(dir, old_ghost(dir));
 }
 
 pub fn save() {
     let Some(file) = FILE.get() else { return };
-    let s = Stored { notify: notify(), flash: flash(), close_to_tray: close_to_tray(), ghost: ghost(), keep_deleted: keep_deleted(), keep_edits: Some(keep_edits()), fade_deleted: fade_deleted(), proxy: proxy(), check_updates: check_updates(), streamer: streamer(), language: language().into(), english: english(), font_size: FONT.load(Ordering::Relaxed), accent: accent(), stories: stories(), call_mic: call_mic(), call_speaker: call_speaker(), voice_speed: voice_speed(), archive_expanded: archive_expanded() };
+    let s = Stored { notify: notify(), flash: flash(), close_to_tray: close_to_tray(), ghost: crate::ghost::reads(), keep_deleted: keep_deleted(), keep_edits: Some(keep_edits()), fade_deleted: fade_deleted(), proxy: proxy(), check_updates: check_updates(), streamer: streamer(), language: language().into(), english: english(), font_size: FONT.load(Ordering::Relaxed), accent: accent(), stories: stories(), call_mic: call_mic(), call_speaker: call_speaker(), voice_speed: voice_speed(), archive_expanded: archive_expanded() };
     if let Ok(bytes) = serde_json::to_vec_pretty(&s) {
         if let Some(parent) = file.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -219,12 +218,9 @@ pub fn set_voice_speed(tenths: u8) {
 pub fn dir() -> Option<PathBuf> {
     FILE.get().and_then(|f| f.parent()).map(Path::to_path_buf)
 }
-/// Режим призрака: не отправлять отметки о прочтении.
-pub fn ghost() -> bool {
-    GHOST.load(Ordering::Relaxed)
-}
-pub fn set_ghost(v: bool) {
-    GHOST.store(v, Ordering::Relaxed);
+/// Прежний единственный переключатель призрака: из него `ghost` один раз берёт свои настройки.
+fn old_ghost(dir: &Path) -> bool {
+    std::fs::read(dir.join("settings.json")).ok().and_then(|b| serde_json::from_slice::<Stored>(&b).ok()).is_some_and(|s| s.ghost)
 }
 pub fn keep_deleted() -> bool {
     KEEP_DELETED.load(Ordering::Relaxed)

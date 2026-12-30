@@ -2,9 +2,11 @@
 
 use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
 
-use super::{Cielgram, account, mac};
+use super::{Cielgram, account, mac, motion};
 use crate::{
+    alerts::Whose,
     lang::tr,
+    notify::Scope,
     privacy, settings,
     theme::{self, c},
 };
@@ -23,7 +25,75 @@ const SECTIONS: [(IconName, u32, &str, &str); 7] = [
     (IconName::Brush, TILE, "Кастомизация", "Customisation"),
 ];
 
+/// Подстраница раздела. Открытые лежат стопкой: «назад» возвращает на предыдущую.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Sub {
+    Ghost,
+    Scope(Scope),
+    /// Уведомления одного чата или темы.
+    Own(Whose),
+    Reactions,
+    /// Выбор звука; `None` — звук реакций.
+    Tone(Option<Whose>),
+    PickException(Scope),
+    Popup,
+    Filters,
+    Shadow,
+    MessageMenu,
+    Field,
+    Quick,
+    Marks,
+}
+
 impl Cielgram {
+    pub(super) fn open_sub(&mut self, sub: Sub, cx: &mut Context<Self>) {
+        self.settings_sub.push(sub);
+        self.sub_opened(sub);
+        cx.notify();
+    }
+
+    /// Подстраница прямо из чата: «назад» закрывает настройки.
+    pub(super) fn jump_to_sub(&mut self, section: usize, sub: Sub, cx: &mut Context<Self>) {
+        self.settings_open = true;
+        self.settings_section = section;
+        self.settings_jumped = true;
+        self.account.page = None;
+        self.me.open = false;
+        self.settings_sub.clear();
+        self.open_sub(sub, cx);
+    }
+
+    /// Шаг назад. `false` — открыт сам раздел.
+    pub(super) fn close_sub(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.settings_sub.pop().is_none() {
+            return false;
+        }
+        if self.settings_sub.is_empty() && std::mem::take(&mut self.settings_jumped) {
+            self.settings_open = false;
+        }
+        cx.notify();
+        true
+    }
+
+    /// Esc на подстранице возвращает на шаг назад.
+    pub(super) fn sub_escape(&mut self, cx: &mut Context<Self>) -> bool {
+        let used = self.settings_open && !self.settings_sub.is_empty();
+        if used {
+            self.close_sub(cx);
+        }
+        used
+    }
+
+    fn sub_page(&mut self, sub: Sub, cx: &mut Context<Self>) -> (String, Vec<AnyElement>) {
+        match sub {
+            Sub::Ghost => (tr("Режим призрака", "Ghost mode").into(), self.ghost_page(cx)),
+            Sub::Filters => (tr("Фильтры сообщений", "Message filters").into(), self.filters_page(cx)),
+            Sub::Shadow => (tr("Скрытые люди", "Hidden people").into(), self.shadow_page(cx)),
+            Sub::MessageMenu | Sub::Field | Sub::Quick | Sub::Marks => self.tweaks_page(sub, cx),
+            _ => self.alerts_page(sub, cx),
+        }
+    }
+
     /// Список разделов вместо списка чатов.
     pub(super) fn settings_sidebar(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let me = self.me_row(cx);
@@ -54,6 +124,8 @@ impl Cielgram {
                 .when(!on, |d| d.hover(|s| s.bg(c(theme::DIALOG_OVER))))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_section = i;
+                    this.settings_sub.clear();
+                    this.settings_jumped = false;
                     this.account.page = None;
                     this.me.open = false;
                     cx.notify();
@@ -95,6 +167,22 @@ impl Cielgram {
             return self.me_pane(cx);
         }
         let section = self.settings_section.min(SECTIONS.len() - 1);
+        if let Some(sub) = self.settings_sub.last().copied() {
+            let (title, content) = self.sub_page(sub, cx);
+            return div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(mac::page_header(
+                    &title,
+                    mac::back_button("sub-back").on_click(cx.listener(|this, _, _, cx| {
+                        this.close_sub(cx);
+                    })),
+                ))
+                .child(motion::slide_in(mac::page("sub-page", content), ElementId::Name(format!("sub-{sub:?}").into())));
+        }
         if section == account::SECTION {
             if let Some(page) = self.account.page {
                 return self.account_pane(page, cx);
@@ -171,7 +259,7 @@ impl Cielgram {
     }
 
     /// Строка с переключателем.
-    fn toggle_row(&self, key: &'static str, label: &str, hint: &str, on: bool, set: fn(bool), cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn toggle_row(&self, key: &'static str, label: &str, hint: &str, on: bool, set: fn(bool), cx: &mut Context<Self>) -> AnyElement {
         mac::row()
             .id(key)
             .cursor_pointer()
@@ -213,14 +301,12 @@ impl Cielgram {
                 ])
                 .into_any_element(),
             ],
-            1 => vec![mac::card(vec![
-                self.toggle_row("set-notify", tr("Уведомления", "Notifications"), tr("Всплывающее окно о новом сообщении, когда окно не в фокусе", "A popup for a new message while the window is not focused"), settings::notify(), settings::set_notify, cx),
-                self.toggle_row("set-flash", tr("Мигание на панели задач", "Taskbar flashing"), tr("Кнопка окна мигает при новом сообщении", "The window button flashes on a new message"), settings::flash(), settings::set_flash, cx),
-            ])
-            .into_any_element()],
+            1 => self.alerts_cards(cx),
             2 => {
                 let mut list = vec![mac::card(vec![
-                    self.toggle_row("set-ghost", tr("Режим призрака", "Ghost mode"), tr("Собеседник не видит, что вы прочитали", "Others do not see that you have read their messages"), settings::ghost(), settings::set_ghost, cx),
+                    account::chevron_row("set-ghost", tr("Режим призрака", "Ghost mode"), super::ghost_view::summary())
+                        .on_click(cx.listener(|this, _, _, cx| this.open_sub(Sub::Ghost, cx)))
+                        .into_any_element(),
                     self.toggle_row("set-streamer", tr("Режим стримера", "Streamer mode"), tr("Окно не видно в демонстрации экрана, записи и на снимках. На самом экране всё остаётся как есть", "The window is not visible in screen sharing, recordings and screenshots. On your screen nothing changes"), settings::streamer(), settings::set_streamer, cx),
                     mac::row()
                         .id("open-filters")
@@ -240,6 +326,7 @@ impl Cielgram {
             3 => vec![
                 mac::card(vec![
                     self.toggle_row("set-keep", tr("Сохранять удалённые сообщения", "Keep deleted messages"), tr("Удалённые собеседником остаются у вас с пометкой корзины", "Messages deleted by others stay with you, marked with a bin"), settings::keep_deleted(), settings::set_keep_deleted, cx),
+                    self.extra_toggle("x-keep-bots", tr("Сохранять и в чатах с ботами", "Keep them in chats with bots too"), "", crate::extras::tweak(|t| t.keep_bots), |e, v| e.tweaks.keep_bots = v, cx),
                     self.toggle_row("set-keep-edits", tr("Сохранять историю изменений", "Keep edit history"), tr("Прежние тексты открываются из меню изменённого сообщения", "Old texts open from the menu of an edited message"), settings::keep_edits(), settings::set_keep_edits, cx),
                     self.toggle_row("set-fade-deleted", tr("Полупрозрачные удалённые", "Translucent deleted messages"), "", settings::fade_deleted(), settings::set_fade_deleted, cx),
                 ])

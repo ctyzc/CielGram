@@ -11,7 +11,7 @@ use anyhow::Context as _;
 use grammers_client::{Client, media::Document, message::InputMessage, tl};
 use grammers_session::types::PeerRef;
 
-use super::{Previews, Tx, previews, to_msg};
+use super::{Previews, Tx, previews};
 use crate::model::{Cmd, Event, Sticker};
 
 /// Всё, что Telegram прислал о стикерах за этот запуск: без этого их не скачать и не отправить.
@@ -220,7 +220,7 @@ async fn fetch_set(client: &Client, stickerset: tl::enums::InputStickerSet) -> a
     })
 }
 
-fn document(raw: tl::types::Document) -> Document {
+pub(super) fn document(raw: tl::types::Document) -> Document {
     Document::from_raw_media(tl::types::MessageMediaDocument {
         nopremium: false,
         spoiler: false,
@@ -423,17 +423,15 @@ async fn send(
         };
         Ok(InputMessage::new().media(tl::enums::InputMedia::Document(media)).reply_to(reply_to))
     };
-    let sent = match client.send_message(peer, message()?).await {
+    let way = super::manner::Way::now(client).await?;
+    let sent = match client.send_message(peer, way.apply(message()?)).await {
         Err(e) if e.to_string().contains("FILE_REFERENCE") => {
             refresh(client, id).await?;
-            client.send_message(peer, message()?).await?
+            client.send_message(peer, way.apply(message()?)).await?
         }
         sent => sent?,
     };
-    if let Some(p) = previews() {
-        p.want(client, tx, chat, &sent);
-    }
-    let _ = tx.send(Event::New(to_msg(&sent))).await;
+    super::manner::finish(client, tx, chat, &sent, way).await;
     Ok(())
 }
 

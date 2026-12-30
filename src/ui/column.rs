@@ -143,13 +143,16 @@ impl Cielgram {
 
     /// Вкладки папок: черта под выбранной переезжает к новой.
     pub(super) fn folder_tabs(&self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (plain, skip) = crate::extras::tweak(|t| (t.hide_folder_counters, usize::from(t.hide_all_chats)));
+        let muted = crate::alerts::get().folders_muted;
         let mut names = vec![(tr("Все чаты", "All Chats").to_string(), None)];
         names.extend(self.folders.iter().map(|f| (f.title.clone(), None)));
-        for (i, name) in names.iter_mut().enumerate() {
-            name.1 = crate::badges::folder(&self.chats, i.checked_sub(1).and_then(|i| self.folders.get(i)), &self.mentions);
+        for (i, name) in names.iter_mut().enumerate().filter(|_| !plain) {
+            name.1 = crate::badges::folder(&self.chats, i.checked_sub(1).and_then(|i| self.folders.get(i)), &self.mentions, muted);
         }
         let marks = self.folder_marks.clone();
-        self.tab_strip("folders", names, self.folder, 20., marks, |this, i, _, _| this.folder = i, window, cx)
+        let names = names.split_off(skip.min(names.len()));
+        self.tab_strip("folders", names, self.folder, skip, 20., marks, |this, i, _, _| this.folder = i, window, cx)
     }
 
     /// Вкладки открытого поиска: стоят на месте папок.
@@ -160,7 +163,7 @@ impl Cielgram {
             this.search_tab = i;
             this.search_all_typed(window, cx);
         };
-        self.tab_strip("search-tabs", names, self.search_tab, 14., marks, choose, window, cx)
+        self.tab_strip("search-tabs", names, self.search_tab, 0, 14., marks, choose, window, cx)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -169,6 +172,8 @@ impl Cielgram {
         id: &'static str,
         names: Vec<(String, Option<(usize, bool)>)>,
         selected: usize,
+        // Номер первой вкладки: общий список могли убрать.
+        first: usize,
         gap: f32,
         marks: Rc<RefCell<Vec<Bounds<Pixels>>>>,
         choose: fn(&mut Self, usize, &mut Window, &mut Context<Self>),
@@ -179,7 +184,7 @@ impl Cielgram {
         // Места вкладок известны только после раскладки, поэтому берём их из прошлого кадра.
         let line = {
             let marks = marks.borrow();
-            marks.get(selected).filter(|_| marks.len() == count).map(|tab| (f32::from(tab.left() - marks[0].left()) + 12.0, f32::from(tab.size.width)))
+            marks.get(selected.wrapping_sub(first)).filter(|_| marks.len() == count).map(|tab| (f32::from(tab.left() - marks[0].left()) + 12.0, f32::from(tab.size.width)))
         };
         let line = line.map(|(x, w)| {
             let x = motion::value(SharedString::from(format!("{id}-line-x")), x, theme::FOLDER, window, cx);
@@ -187,6 +192,7 @@ impl Cielgram {
             div().absolute().bottom_0().left(px(x)).w(px(w)).h(px(2.)).bg(c(theme::FG))
         });
         let tabs = names.into_iter().enumerate().map(|(i, (name, badge))| {
+            let i = i + first;
             let active = selected == i;
             div()
                 .id((id, i))

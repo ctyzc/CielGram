@@ -304,36 +304,42 @@ pub(super) fn newcomer(chat: i64, kind: ChatKind) -> Option<bool> {
     })
 }
 
-/// Звук поменяли здесь: срок, 0 — включён.
-pub(super) fn set_mute(chat: i64, until: i32) {
-    rules(|r, dirty| {
+/// Настройку чата поменяли здесь: без звука ли он теперь.
+pub(super) fn own_changed(chat: i64, s: &tl::types::PeerNotifySettings) -> bool {
+    let muted = rules(|r, dirty| {
         *dirty = true;
-        r.set_own(chat, Some(until), now());
+        r.wish(chat, s);
+        r.set_own(chat, s.mute_until, now())
     });
     save_notify();
+    muted
 }
 
-/// Выключает звук на время. Telegram вернёт его сам, а окно узнаёт об этом по своим часам.
-pub(super) async fn mute_for(client: &Client, tx: &Tx, refs: &HashMap<i64, PeerRef>, chat: i64, seconds: i32) -> anyhow::Result<()> {
-    let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
-    let until = (crate::days::now() as i32).saturating_add(seconds);
-    client
-        .invoke(&tl::functions::account::UpdateNotifySettings {
-            peer: tl::enums::InputNotifyPeer::Peer(tl::types::InputNotifyPeer { peer: peer.into() }),
-            settings: tl::enums::InputPeerNotifySettings::Settings(tl::types::InputPeerNotifySettings {
-                show_previews: None,
-                silent: None,
-                mute_until: Some(until),
-                sound: None,
-                stories_muted: None,
-                stories_hide_sender: None,
-                stories_sound: None,
-            }),
-        })
-        .await?;
-    set_mute(chat, until);
-    let _ = tx.send(Event::ChatFlags { chat, muted: Some(true), archived: None, unread_mark: None }).await;
-    Ok(())
+/// Общую настройку поменяли здесь: у кого от этого переменился звук.
+pub(super) fn shared_changed(scope: Scope, s: &tl::types::PeerNotifySettings) -> Vec<(i64, bool)> {
+    let changed = rules(|r, dirty| {
+        *dirty = true;
+        r.shared(scope, s);
+        r.changes(now())
+    });
+    save_notify();
+    changed
+}
+
+/// Все настройки сброшены: своих у чатов больше нет.
+pub(super) fn forget_own() -> Vec<(i64, bool)> {
+    let changed = rules(|r, dirty| {
+        *dirty = true;
+        r.forget_own();
+        r.changes(now())
+    });
+    save_notify();
+    changed
+}
+
+/// Общая настройка личных чатов, групп или каналов.
+pub fn shared_alerts(scope: Scope) -> crate::notify::Shared {
+    rules(|r, _| r.shown(scope))
 }
 
 #[cfg(test)]

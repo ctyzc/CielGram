@@ -3,6 +3,8 @@
 pub(crate) mod accounts;
 mod account;
 mod album;
+mod alerts;
+mod ghost_view;
 mod archive;
 mod beside;
 mod column;
@@ -55,6 +57,7 @@ mod stories;
 mod story_post;
 mod ticks;
 mod toast;
+mod tweaks;
 mod translate;
 mod voice;
 mod leave;
@@ -165,6 +168,19 @@ pub struct Cielgram {
     /// Меню чата в списке: чей и где открыто.
     chat_menu: Option<(i64, Point<Pixels>)>,
     emoji_open: bool,
+    /// Панель эмодзи и меню скрепки открыло наведение: они и закроются сами.
+    emoji_hovered: bool,
+    attach_hovered: bool,
+    /// Общее меню над списком чатов.
+    quick_menu: Option<Point<Pixels>>,
+    /// Меню сообщения открыли с зажатым Ctrl или Shift.
+    menu_extended: bool,
+    /// Скрытое у себя до перезапуска.
+    hidden: std::collections::HashSet<(i64, i32)>,
+    /// Когда в последний раз сообщали «печатает».
+    typed_at: Option<(i64, Option<i32>, std::time::Instant)>,
+    /// Свои слова вместо «удалено» и «изменено».
+    mark_inputs: [Entity<InputState>; 2],
     emoji_tab: usize,
     sticker_tab: Rc<RefCell<sticker_tab::Stickers>>,
     kept: crate::kept::Kept,
@@ -240,6 +256,11 @@ pub struct Cielgram {
     /// Пока меню открыто, клавиши принадлежат ему, а не полю ввода.
     menu_focus: motion::Borrowed,
     settings_open: bool,
+    /// Открытые подстраницы настроек, последняя сверху.
+    settings_sub: Vec<settings_view::Sub>,
+    /// Подстраницу открыли из чата: «назад» закрывает и настройки.
+    settings_jumped: bool,
+    alerts: alerts::State,
     /// Открытый раздел настроек.
     settings_section: usize,
     updates: Entity<crate::update_view::Updates>,
@@ -493,9 +514,24 @@ impl Cielgram {
             }
             if matches!(ev, InputEvent::Change) {
                 this.draft_typed(window, cx);
+                this.typed(cx);
             }
         })
         .detach();
+        let marks = crate::extras::tweak(|t| [t.deleted_mark.clone(), t.edited_mark.clone()]);
+        let mark_inputs = [(tr("удалено", "deleted"), &marks[0]), (tr("изменено", "edited"), &marks[1])]
+            .map(|(hint, now)| cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(now.clone())));
+        for (i, input) in mark_inputs.iter().enumerate() {
+            cx.subscribe_in(input, window, move |this, input, ev: &InputEvent, _, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    // Длинная пометка вытеснила бы время.
+                    let text: String = input.read(cx).value().trim().chars().take(24).collect();
+                    crate::extras::change(|e| *(if i == 0 { &mut e.tweaks.deleted_mark } else { &mut e.tweaks.edited_mark }) = text);
+                    this.refresh_list(false, false, cx);
+                }
+            })
+            .detach();
+        }
         cx.subscribe_in(&key_id, window, on_enter(4)).detach();
         cx.subscribe_in(&key_hash, window, on_enter(4)).detach();
         // Поиск фильтрует список по мере набора.
@@ -544,7 +580,7 @@ impl Cielgram {
                     cx.notify();
                 } else if this.voice.is_some() {
                     this.cancel_voice(cx);
-                } else if !this.schedule_escape(cx) && !this.manage_escape(window, cx) && !this.cleanup_escape(cx) && !this.close_top_layer(cx) && !this.form_escape(cx) && !this.edit_escape(window, cx) && !this.comments_escape(window, cx) && !this.archive_escape(cx) {
+                } else if !this.schedule_escape(cx) && !this.sub_escape(cx) && !this.manage_escape(window, cx) && !this.cleanup_escape(cx) && !this.close_top_layer(cx) && !this.form_escape(cx) && !this.edit_escape(window, cx) && !this.comments_escape(window, cx) && !this.archive_escape(cx) {
                     if this.info_open {
                         this.close_profile_on_esc(cx);
                     } else {
@@ -573,7 +609,7 @@ impl Cielgram {
                     this.on_event(ev, window, cx);
                     // Окно в трее не рисуется, а счётчик на значке должен быть верным.
                     if counts {
-                        crate::tray::badge(crate::badges::total(&this.chats, &this.mentions));
+                        this.show_badge();
                     }
                 });
                 if handled.is_err() {
@@ -627,8 +663,12 @@ impl Cielgram {
             input_menu: None,
             cursor: Default::default(),
             menu_focus: Default::default(),
+            settings_sub: Vec::new(),
+            settings_jumped: false,
+            alerts: Default::default(),
             settings_open: std::env::var_os("CIEL_DEMO_SETTINGS").is_some(),
-            settings_section: 0,
+            // CIEL_DEMO_SETTINGS=номер раздела.
+            settings_section: std::env::var("CIEL_DEMO_SETTINGS").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             updates: cx.new(crate::update_view::Updates::new),
             media: Rc::new(RefCell::new(MediaState::default())),
             audio: Default::default(),
@@ -659,6 +699,13 @@ impl Cielgram {
             forward_tab: 0,
             chat_menu: None,
             emoji_open: false,
+            emoji_hovered: false,
+            attach_hovered: false,
+            quick_menu: None,
+            menu_extended: false,
+            hidden: Default::default(),
+            typed_at: None,
+            mark_inputs,
             emoji_tab: 0,
             sticker_tab: Default::default(),
             kept: crate::kept::Kept::new(crate::accounts::current_dir()),
@@ -908,6 +955,7 @@ impl Cielgram {
             Event::Me(reply) => self.me_event(reply, window, cx),
             Event::Account(reply) => {
                 self.account.state.apply(reply);
+                self.filters_know();
                 cx.notify();
             }
             Event::Shared(reply) => {
@@ -1232,7 +1280,7 @@ impl Cielgram {
             Event::Folders(f) => {
                 self.folders = f;
                 if self.folder != ARCHIVE {
-                    self.folder = self.folder.min(self.folders.len());
+                    self.folder = self.folder.min(self.folders.len()).max(self.home_folder());
                 }
             }
             // В форуме закреп у каждой темы свой, его приносит `TopicPinned`.
@@ -1271,6 +1319,8 @@ impl Cielgram {
                 for id in ids {
                     self.apply_read(id);
                 }
+                self.count_forums();
+                self.filters_know();
                 self.manage_demo(window, cx);
                 // Для проверки окна без аккаунта: CIEL_DEMO_OPEN=1 открывает первый чат и выбирает сообщение.
                 if std::env::var_os("CIEL_DEMO_OPEN").is_some() && self.selected.is_none() {
@@ -1292,7 +1342,7 @@ impl Cielgram {
                         if std::env::var_os("CIEL_DEMO_MENU").is_some() {
                             // CIEL_DEMO_EDGE=1: у нижнего правого угла, чтобы проверить, что меню остаётся в окне.
                             let at = if std::env::var_os("CIEL_DEMO_EDGE").is_some() { point(px(1030.), px(690.)) } else { point(px(520.), px(260.)) };
-                            self.open_menu(28, at, cx);
+                            self.open_menu(28, at, Modifiers::default(), cx);
                         }
                     }
                 }
@@ -1459,6 +1509,8 @@ impl Cielgram {
                     }
                 }
             }
+            Event::Alerts(reply) => self.alerts_reply(reply, cx),
+            Event::Liked { chat, id, who, name, emoji } => self.reacted(chat, id, who, name, &emoji),
             Event::Muted(list) => {
                 for (chat, muted) in list {
                     match self.chats.iter_mut().find(|c| c.id == chat) {
@@ -1540,7 +1592,7 @@ impl Cielgram {
                 let pinged = self.pinged == Some((chat, m.id));
                 let muted = self.chats.iter().find(|c| c.id == chat).map_or_else(|| self.quiet.contains(&chat), |c| c.muted);
                 // Скрытое фильтром не должно напоминать о себе.
-                let filtered = !m.outgoing && self.filters.list.borrow().matches(chat, &m.text);
+                let filtered = self.filters.list.borrow().drops(&m);
                 if !m.outgoing {
                     // Чат или тема без звука, сообщение уже учтено или скрыто: ни мигания, ни уведомления.
                     if !listed && !filtered && !window_focused() && (pinged || !self.quiet_topic(&m, muted)) {
@@ -1593,6 +1645,7 @@ impl Cielgram {
                 self.tidy_comment(&mut m);
                 let chat = m.chat_id;
                 crate::model::edit_preview(&mut self.chats, chat, m.id, &crate::tg::preview_text(&m));
+                let keep = crate::settings::keep_edits() && self.keeps(chat);
                 if let Some(slot) =
                     self.msgs.get_mut(&chat).and_then(|l| l.iter_mut().find(|x| x.id == m.id))
                 {
@@ -1603,7 +1656,7 @@ impl Cielgram {
                     }
                     m.history = std::mem::take(&mut slot.history);
                     m.history_at = std::mem::take(&mut slot.history_at);
-                    if crate::settings::keep_edits() && slot.text != m.text {
+                    if keep && slot.text != m.text {
                         m.remember_text(slot.text.clone(), crate::days::now());
                         self.kept.put(&m);
                     }
@@ -1639,6 +1692,7 @@ impl Cielgram {
                     .and_then(|c| self.msgs.get(&c))
                     .map(|l| l.iter().filter(|m| ids.contains(&m.id) && m.group.is_none()).cloned().collect())
                     .unwrap_or_default();
+                let bots: Vec<i64> = self.chats.iter().map(|c| c.id).filter(|c| !self.keeps(*c)).collect();
                 for (cid, list) in self.msgs.iter_mut() {
                     // Без номера чата удаление относится к обычным чатам, не к каналам.
                     let applies = match chat {
@@ -1646,7 +1700,7 @@ impl Cielgram {
                         None => *cid > -1_000_000_000_000,
                     };
                     if applies {
-                        let keep = crate::settings::keep_deleted();
+                        let keep = crate::settings::keep_deleted() && !bots.contains(cid);
                         let (kept, own) = (&mut self.kept, &self.own_deleted);
                         list.retain_mut(|m| {
                             if !ids.contains(&m.id) {
@@ -1738,7 +1792,7 @@ impl Cielgram {
     /// Щелчок по уведомлению открывает его чат, если поверх переписки нет окна с несохранённым.
     /// Упоминания увидены. `fresh` — пришло в открытый чат и в списке ещё не отмечено.
     fn see_mentions(&mut self, chat: i64, fresh: bool) {
-        if (self.mentions.remove(&chat) || fresh) && !crate::settings::ghost() {
+        if (self.mentions.remove(&chat) || fresh) && !crate::ghost::reads() {
             let _ = self.tg.cmds.send(Cmd::ReadMentions { chat });
         }
     }
@@ -1751,6 +1805,9 @@ impl Cielgram {
     /// Мигание и окошко о новом сообщении.
     fn announce(&mut self, m: &Msg) {
         let chat = m.chat_id;
+        if !self.alerts.wanted(m) {
+            return;
+        }
         let manner = crate::tg::manner(chat);
         let silent = m.silent || manner.silent;
         if crate::settings::flash() && !silent {
@@ -1772,7 +1829,8 @@ impl Cielgram {
             short(&line, 120)
         };
         let (name, body) = privacy::notification(privacy::on(), name, body);
-        crate::tray::notify_from(chat, &name, sender.as_deref(), &body, silent);
+        self.want_tone(manner.tone);
+        crate::tray::post(crate::tray::Note { account: crate::tray::account(), chat, title: name, sender, text: body, silent, tone: manner.tone });
     }
 
     fn open_notified(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -1856,9 +1914,13 @@ impl Cielgram {
 
     /// Пока мы не слушали, что-то могли удалить или изменить: при включённом сохранении
     /// это остаётся у нас, как и при изменениях на глазах.
+    fn keeps(&self, chat: i64) -> bool {
+        crate::extras::tweak(|t| t.keep_bots) || !self.chats.iter().any(|c| c.id == chat && c.kind == ChatKind::Bot)
+    }
+
     fn note_missed(&mut self, chat: i64, before: &[Msg], fresh: &[Msg]) {
         let (deleted, edits) = (crate::settings::keep_deleted(), crate::settings::keep_edits());
-        if !(deleted || edits) || self.threaded(chat) {
+        if !(deleted || edits) || self.threaded(chat) || !self.keeps(chat) {
             return;
         }
         let skip = before
@@ -1912,6 +1974,9 @@ impl Cielgram {
             if let Err(at) = list.binary_search_by_key(&g.id, |m| m.id) {
                 list.insert(at, g.clone());
             }
+        }
+        if !self.hidden.is_empty() {
+            list.retain(|m| !self.hidden.contains(&(chat, m.id)));
         }
         list
     }
@@ -2042,6 +2107,14 @@ impl Cielgram {
         self.polls_opened(id, cx);
         self.scheduled_opened(id);
         self.bot_opened(id);
+        let (admin, discuss) = crate::extras::tweak(|t| (t.admin_shortcuts, t.channel_button == crate::tweaks::ChannelButton::Discuss));
+        if admin {
+            self.manage_probe(id);
+        }
+        // Есть ли у канала обсуждение, видно только из его описания.
+        if discuss && self.readonly.contains(&id) && !self.info.contains_key(&id) {
+            self.send_cmd(Cmd::Info { chat: id });
+        }
         cx.notify();
     }
 
@@ -2055,7 +2128,7 @@ impl Cielgram {
         }
         self.search_open = false;
         self.results = None;
-        let ix = self.msgs.get(&chat).and_then(|l| l.iter().position(|m| m.id == id));
+        let ix = self.shown.borrow().iter().position(|m| m.id == id);
         match ix {
             Some(ix) => {
                 self.picked.set(Some(id));
@@ -2194,7 +2267,7 @@ impl Cielgram {
                             .text_color(c(theme::SUB))
                             .child(format!("{} {}  {}", fmt_date(m.date), fmt_time(m.date), who)),
                     )
-                    .child(div().text_color(c(theme::FG)).child(if self.filters.list.borrow().hides(chat, id, m.outgoing, &m.text) {
+                    .child(div().text_color(c(theme::FG)).child(if self.filters.list.borrow().hides(m) {
                         tr("Скрыто фильтром", "Hidden by a filter").to_string()
                     } else {
                         // Спойлер и в результатах поиска остаётся скрытым.
@@ -2348,7 +2421,7 @@ impl Cielgram {
         // Меню бывает и над окном (правка текста в его поле): сначала закрывается оно.
         if self.popup().is_some() {
             self.close_popups(cx);
-        } else if self.forwarding.take().is_some() || std::mem::take(&mut self.filters.open) {
+        } else if self.forwarding.take().is_some() {
         } else if self.kept_sheet.take().is_some() {
         } else if self.export.covering() {
             self.close_export(cx);
@@ -2375,7 +2448,6 @@ impl Cielgram {
             || self.kept_sheet.is_some()
             || self.forwarding.is_some()
             || self.video.is_some()
-            || self.filters.open
             || self.groups.covering()
             || self.stories.post.covering()
             || self.composer.covering()
@@ -2976,8 +3048,9 @@ impl Cielgram {
         .detach();
     }
 
-    fn open_menu(&mut self, id: i32, pos: Point<Pixels>, cx: &mut Context<Self>) {
+    fn open_menu(&mut self, id: i32, pos: Point<Pixels>, held: Modifiers, cx: &mut Context<Self>) {
         self.menu_expanded = false;
+        self.menu_extended = held.control || held.shift;
         if let Some(chat) = self.selected {
             self.menu_chat = chat;
             // Ограничения могли измениться: спрашиваем при каждом открытии, а пока видны прежние.
@@ -3022,9 +3095,10 @@ impl Cielgram {
     }
 
     /// Реакция уходит только в тот чат, для которого её предлагали, и только пока он открыт.
-    fn react(&self, chat: i64, id: i32, emoji: String, remove: bool, recent: bool) {
+    fn react(&mut self, chat: i64, id: i32, emoji: String, remove: bool, recent: bool) {
         if self.selected == Some(chat) {
-            let _ = self.tg.cmds.send(Cmd::React { chat, id, emoji, remove, recent });
+            let cmd = self.acted(Cmd::React { chat, id, emoji, remove, recent });
+            self.send_cmd(cmd);
         }
     }
 
@@ -3167,6 +3241,7 @@ impl Cielgram {
 
     /// Отправка, которую нельзя молча потерять при закрытии.
     fn dispatch(&mut self, cmd: Cmd) {
+        let cmd = self.acted(cmd);
         crate::tg::unsent::queued(&cmd);
         let _ = self.tg.cmds.send(cmd);
     }
@@ -3256,7 +3331,12 @@ impl Cielgram {
         // В узком окне колонка уже, чтобы переписке осталось место.
         let view = window.viewport_size().width;
         let width = if view >= px(1200.) { 344. } else { 284. };
-        let panel = div().w(px(width)).h_full().pl_1().child(self.emoji_view(cx));
+        let panel = div().id("emoji-panel").w(px(width)).h_full().pl_1().child(self.emoji_view(cx)).on_hover(cx.listener(|this, over: &bool, _, cx| {
+            if !over && std::mem::take(&mut this.emoji_hovered) {
+                this.emoji_open = false;
+                cx.notify();
+            }
+        }));
         // Совсем узко: колонка сжала бы переписку в полоску, поэтому панель встаёт поверх неё, над полем ввода.
         if f32::from(view) - column::width(window) - width < 440. {
             return Some(
@@ -3281,7 +3361,23 @@ impl Cielgram {
         Some(div().flex_none().h_full().w(px(width * shown)).overflow_hidden().child(panel).into_any_element())
     }
 
+    /// Стикер или GIF из панели; если так настроено — после вопроса.
     fn send_sticker(&mut self, id: i64, cx: &mut Context<Self>) {
+        let gif = self.emoji_tab == crate::emoji::GIFS;
+        let asks = crate::extras::tweak(|t| if gif { t.ask_gif } else { t.ask_sticker });
+        if !asks {
+            return self.send_sticker_now(id, cx);
+        }
+        let text = if gif { tr("Отправить GIF?", "Send the GIF?") } else { tr("Отправить стикер?", "Send the sticker?") };
+        let chat = self.selected;
+        self.ask_do(text.into(), tr("Отправить", "Send"), move |this, _, cx| {
+            if this.selected == chat {
+                this.send_sticker_now(id, cx);
+            }
+        }, cx);
+    }
+
+    fn send_sticker_now(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some(chat) = self.selected else { return };
         let reply_to = self.take_reply();
         let _ = self.dispatch(Cmd::SendSticker { chat, id, reply_to });
@@ -3386,6 +3482,16 @@ impl Cielgram {
             if crate::settings::stories() && !privacy::on() {
                 actions.push(mac::icon_button("open-new-story", IconName::Plus).on_click(cx.listener(|this, _, window, cx| this.open_story_post(window, cx))).into_any_element());
             }
+            if !self.quick_entries().iter().all(Vec::is_empty) {
+                actions.push(
+                    mac::icon_button("open-quick", IconName::Ellipsis)
+                        .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
+                            this.quick_menu = Some(ev.position() + point(px(0.), px(16.)));
+                            cx.notify();
+                        }))
+                        .into_any_element(),
+                );
+            }
             actions.push(mac::icon_button("open-new-chat", IconName::SquarePen).on_click(cx.listener(|this, _, window, cx| this.open_new_chat(window, cx))).into_any_element());
         }
         let header = self.column_header(title, chats_shown && !archived, story_stack, actions, cx);
@@ -3480,6 +3586,11 @@ impl Cielgram {
         let selection = self.selection.clone();
         let chat_open = self.selected.unwrap_or_default();
         let in_replies = chat_open == crate::replies::CHAT;
+        let no_reactions = self.chats.iter().find(|ch| ch.id == chat_open).is_some_and(|ch| crate::extras::tweak(|t| match ch.kind {
+            ChatKind::Channel => t.no_reactions_channels,
+            ChatKind::Group => t.no_reactions_groups,
+            _ => t.no_reactions_private,
+        }));
         let in_group = in_replies || self.comments.on(chat_open) || self.chats.iter().any(|ch| ch.id == chat_open && ch.kind == ChatKind::Group);
         // В комментариях своя отметка: черту и «прочитано» всей группы они не трогают.
         let in_thread = self.comments.on(chat_open);
@@ -3555,13 +3666,16 @@ impl Cielgram {
             {
                 // Альбом прячется целиком, если подходит подпись любого из его сообщений.
                 let filters = filter_list.borrow();
-                let hidden = |x: &&Msg| filters.hides(x.chat_id, x.id, x.outgoing, &x.text);
+                let hidden = |x: &&Msg| filters.hides(x);
                 if let Some(x) = members.iter().chain([&m]).find(hidden) {
                     return spaced(filters::placeholder(x.chat_id, x.id, &this).into_any_element());
                 }
             }
             let last_in_group = all.get(ix + 1).is_none_or(|next| !grouped(&m, next) || crate::days::starts_day(Some(&m), next, offset));
             privacy::message(privacy::on(), &mut m);
+            if no_reactions {
+                m.reactions.clear();
+            }
             // Комментарии альбома числятся за одним из его сообщений.
             let discussed = members.iter().chain([&m]).find_map(|x| Some((x.chat_id, x.id, x.replies?)));
             let part = m.quote.as_ref().map(|q| format!("«{}»", privacy::preview(privacy::on(), short(&q.replace('\n', " "), 60))));
@@ -3570,7 +3684,7 @@ impl Cielgram {
                 let fallback = if rid == 0 { tr("Ответ на сообщение из другого чата", "Reply to a message from another chat") } else { tr("Ответ на сообщение", "Reply to a message") };
                 let mut q = post::Quoted { id: rid, name: String::new(), text: fallback.to_string(), thumb: None, seed: m.chat_id };
                 if let Some(x) = found {
-                    if filter_list.borrow().hides(x.chat_id, x.id, x.outgoing, &x.text) {
+                    if filter_list.borrow().hides(x) {
                         q.text = tr("Скрыто фильтром", "Hidden by a filter").to_string();
                     } else {
                         q.text = privacy::preview(privacy::on(), short(&x.quote_line(), 100));
@@ -3650,7 +3764,7 @@ impl Cielgram {
                     .collect();
                 comments::bar(channel, post, replies, faces, &weak)
             });
-            let side = post.map(|_| post::forward_button(m.chat_id, id, &weak));
+            let side = post.filter(|_| !crate::extras::tweak(|t| t.hide_share)).map(|_| post::forward_button(m.chat_id, id, &weak));
             let under = if answered { Some(replies::bar(id, &weak)) } else { under };
             let author = post.cloned().or(author).filter(|_| !privacy::on() && !in_replies);
             let picture = face.as_ref().and_then(|f| f.as_ref()).and_then(|(id, _)| this.upgrade()?.read(cx).avatars.get(id).cloned());
@@ -3669,8 +3783,8 @@ impl Cielgram {
                         .ok();
                 })
                 .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
-                    let pos = ev.position;
-                    w_open.update(cx, |this, cx| this.open_menu(id, pos, cx)).ok();
+                    let (pos, held) = (ev.position, ev.modifiers);
+                    w_open.update(cx, |this, cx| this.open_menu(id, pos, held, cx)).ok();
                 })
                 .into_any_element();
             let row = match face {
@@ -3845,6 +3959,9 @@ impl Cielgram {
         let manage_confirm = self.manage_confirm(window, cx);
         if !self.settings_open {
             self.account.settings_closed();
+            self.settings_sub.clear();
+            self.settings_jumped = false;
+            self.alerts.settings_closed();
             self.me.settings_closed();
         }
         if !self.info_open {
@@ -3854,7 +3971,6 @@ impl Cielgram {
         let me_confirm = self.me_confirm(window, cx);
         let leave_confirm = self.leave_confirm(window, cx);
         let export = self.export_view(window, cx);
-        let filters = self.filters_view(window, cx);
         let polls = self.poll_layers(window, cx);
         let scheduled = self.schedule_layers(window, cx);
         let bot_dialog = self.bot_dialog(window, cx);
@@ -3878,7 +3994,6 @@ impl Cielgram {
             || account_confirm.is_some()
             || me_confirm.is_some()
             || leave_confirm.is_some()
-            || filters.is_some()
             || kept_sheet.is_some()
             || bot_dialog.is_some()
             || invite.is_some()
@@ -3890,7 +4005,7 @@ impl Cielgram {
             || self.export.sheet_open();
         let taken = self.covered || self.photo_viewer.is_some() || self.stories.open() || self.video.is_some();
         self.window_keys.step(taken, window, cx);
-        div().size_full().relative().flex().gap_1().p_2().child(sidebar).child(pane).children(send_window).children(menu).children(forward).children(kept_sheet).children(new_chat).children(new_story).children(confirm).children(manage_confirm).children(account_confirm).children(me_confirm).children(leave_confirm).children(filters).children(export).children(polls).children(scheduled).children(bot_dialog).children(invite).children(link).children(cleanup).children(proxy_confirm)
+        div().size_full().relative().flex().gap_1().p_2().child(sidebar).child(pane).children(send_window).children(menu).children(forward).children(kept_sheet).children(new_chat).children(new_story).children(confirm).children(manage_confirm).children(account_confirm).children(me_confirm).children(leave_confirm).children(export).children(polls).children(scheduled).children(bot_dialog).children(invite).children(link).children(cleanup).children(proxy_confirm)
     }
 
     /// Шапка открытого чата: капсула с собеседником и капсула с кнопками.
@@ -3975,6 +4090,7 @@ impl Cielgram {
                     .items_center()
                     .gap_1()
                     .children(self.call_button(id, cx))
+                    .children(self.admin_button(id, cx))
                     .children((!self.shows_topics(id)).then(|| mac::icon_button("search-toggle", if self.search_open { IconName::Close } else { IconName::Search })
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.search_open = !this.search_open;
@@ -3996,7 +4112,7 @@ impl Cielgram {
     fn pinned_capsule(&self, id: i64, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = self.pinned.get(&id).filter(|_| !self.comments.on(id) && !self.shows_topics(id))?;
         let pin = p.id;
-        let hidden = self.filters.list.borrow().hides(id, p.id, p.outgoing, &p.text);
+        let hidden = self.filters.list.borrow().hides(p);
         let text = if hidden { tr("Скрыто фильтром", "Hidden by a filter").to_string() } else { privacy::preview(privacy::on(), short(&p.quote_line(), 100)) };
         let thumb = post::thumb(p, &self.media.borrow()).filter(|_| !privacy::on() && !hidden);
         Some(
@@ -4057,6 +4173,7 @@ impl Cielgram {
 
     /// Скрепка, поле ввода со смайлом и кнопка отправки.
     fn compose_bar(&self, cx: &mut Context<Self>) -> Div {
+        let field = crate::extras::tweak(|t| t.field);
         let lit = !self.staged.is_empty() || !self.compose.read(cx).value().trim().is_empty();
         let weak = cx.entity().downgrade();
         let context = self.reply_context(cx).map(|r| r.pt(px(6.)).px_2());
@@ -4084,8 +4201,9 @@ impl Cielgram {
             .flex()
             .items_end()
             .gap(px(10.))
-            .child(mac::round_button("attach", IconName::Paperclip, false).size(px(theme::CAPSULE))
-                .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| this.attach_click(ev.position(), window, cx))))
+            .children(field.attach.then(|| mac::round_button("attach", IconName::Paperclip, false).size(px(theme::CAPSULE))
+                .when(field.attach_hover, |d| d.on_hover(cx.listener(|this, over: &bool, window, cx| this.attach_hover(*over, window, cx))))
+                .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| this.attach_click(ev.position(), window, cx)))))
             .child(
                 mac::capsule()
                     .flex_1()
@@ -4116,16 +4234,19 @@ impl Cielgram {
                             )))
                             .children(self.translate_button(cx))
                             .children(self.scheduled_button(cx))
-                            .children(self.command_button(cx))
+                            .children(field.commands.then(|| self.command_button(cx)).flatten())
                             .children(self.keyboard_button(cx))
-                            .child(mac::icon_button("emoji-toggle", IconName::FaceSlightlySmiling).on_click(cx.listener(|this, _, _, cx| {
-                                this.emoji_open = !this.emoji_open;
-                                cx.notify();
-                            }))),
+                            .children(field.emoji.then(|| mac::icon_button("emoji-toggle", IconName::FaceSlightlySmiling)
+                                .when(field.emoji_hover, |d| d.on_hover(cx.listener(|this, over: &bool, window, cx| this.emoji_hover(*over, window, cx))))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    // Щелчок по открытому наведением оставляет панель на месте.
+                                    this.emoji_open = !this.emoji_open || std::mem::take(&mut this.emoji_hovered);
+                                    cx.notify();
+                                })))),
                     ),
             )
             // Пока нечего отправлять, на месте стрелки микрофон.
-            .child(if lit || self.editing.is_some() {
+            .child(if lit || self.editing.is_some() || !field.voice {
                 send()
                     .on_click(cx.listener(|this, _, window, cx| this.submit(3, window, cx)))
                     .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &MouseDownEvent, _, cx| this.open_send_menu(ev.position, cx)))
@@ -4213,7 +4334,19 @@ fn rich_text(m: &Msg, open: bool, weak: &WeakEntity<Cielgram>) -> (AnyElement, O
         .map(|sp| (sp.range.clone(), sp.kind.clone()))
         .collect();
     hits.extend(covered.into_iter().map(|r| (r, SpanKind::Spoiler)));
-    let styled = StyledText::new(m.text.clone()).with_highlights(highlights);
+    let mono = crate::extras::tweak(|t| if t.mono_font.is_empty() { "Consolas".to_string() } else { t.mono_font.clone() });
+    // Участки кода не пересекаются друг с другом: одинаковые и вложенные схлопываем.
+    let mut code: Vec<Range<usize>> = spans.iter().filter(|sp| sp.kind == SpanKind::Code).map(|sp| sp.range.clone()).collect();
+    code.sort_unstable_by_key(|r| r.start);
+    let mut end = 0;
+    code.retain(|r| {
+        let free = r.start >= end && !r.is_empty();
+        if free {
+            end = r.end;
+        }
+        free
+    });
+    let styled = StyledText::new(m.text.clone()).with_highlights(highlights).with_font_family_overrides(code.into_iter().map(|r| (r, SharedString::from(mono.clone()))));
     let layout = styled.layout().clone();
     if hits.is_empty() {
         return (styled.into_any_element(), Some(layout));
@@ -4234,7 +4367,8 @@ fn rich_text(m: &Msg, open: bool, weak: &WeakEntity<Cielgram>) -> (AnyElement, O
                     .ok();
                 }
                 SpanKind::Link(u) => {
-                    weak.update(cx, |this, cx| this.open_link(u, window, cx)).ok();
+                    let label = text.get(range.clone()).unwrap_or_default();
+                    weak.update(cx, |this, cx| this.open_labelled(label, u, window, cx)).ok();
                 }
                 SpanKind::BotCommand => {
                     let line = text.get(range.clone()).unwrap_or_default().to_string();
@@ -4635,7 +4769,8 @@ fn bubble(
     let date = if bare { theme::IN_DATE } else { date };
     let row = div().w_full().pl(px(14.)).pr(px(20.)).py(px(2.)).flex();
     let row = if m.outgoing { row.justify_end() } else { row.justify_start() };
-    let time = if m.edited { tf!("изменено  {}", "edited  {}", fmt_time(m.date)) } else { fmt_time(m.date) };
+    let time = fmt_time(m.date);
+    let (icons, gone, changed, forwards) = crate::extras::tweak(|t| (t.mark_icons, t.deleted_mark.clone(), t.edited_mark.clone(), t.show_forwards));
     // Подпись под сообщением: пометки со значками и время.
     let marks = |ink: u32| {
         let mark = |name: IconName, text: String| {
@@ -4645,9 +4780,11 @@ fn bubble(
             .flex()
             .items_center()
             .gap(px(3.))
-            .children(m.deleted.then(|| mark(IconName::Trash, tr("удалено", "deleted").into())))
+            .children(m.deleted.then(|| tweaks::mark(IconName::Trash, &gone, tr("удалено", "deleted"), icons, ink)))
             .children((!m.signature.is_empty() && !privacy::on()).then(|| div().mr(px(4.)).child(m.signature.clone())))
             .children((m.views > 0).then(|| mark(IconName::Eye, crate::days::short_count(m.views))))
+            .children((forwards && m.forwards > 0).then(|| mark(IconName::Forward, crate::days::short_count(m.forwards))))
+            .children(m.edited.then(|| tweaks::mark(IconName::Pencil, &changed, tr("изменено", "edited"), icons, ink)))
             .child(time.clone())
     };
     // Простое сообщение: время в той же строке, что и текст.
@@ -4756,7 +4893,7 @@ fn bubble(
     });
     // Кнопки бота лежат под пузырём и тянутся по его ширине.
     let stack = |bubble: Div, under: Option<AnyElement>| match under {
-        Some(under) => div().flex().flex_col().max_w(px(520.)).min_w(px(340.)).child(bubble).child(under),
+        Some(under) => div().flex().flex_col().max_w(px(520. * crate::extras::wide())).min_w(px(340.)).child(bubble).child(under),
         None => bubble,
     };
     // Стикер лежит без пузыря; время — в тёмной плашке поверх его нижнего угла.
@@ -4785,7 +4922,7 @@ fn bubble(
             .flex()
             .flex_col()
             .gap(px(3.))
-            .max_w(px(520.))
+            .max_w(px(520. * crate::extras::wide()))
             .when(m.deleted && crate::settings::fade_deleted(), |d| d.opacity(0.55))
             .children(head)
             .child(
@@ -4835,7 +4972,7 @@ fn bubble(
                 .when(framed, |d| d.min_w(px(300.)))
                 // В узком окне длинный текст переносится, а не уезжает за край.
                 .min_w_0()
-                .when(shape.morph.is_none() || !m.outgoing, |d| d.max_w(px(520.)))
+                .when(shape.morph.is_none() || !m.outgoing, |d| d.max_w(px(520. * crate::extras::wide())))
                 .px(px(11.))
                 .py(px(6.))
                 .when(!bare, |d| d.bg(c(bg)))

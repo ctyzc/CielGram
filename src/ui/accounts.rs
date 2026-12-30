@@ -31,7 +31,7 @@ impl EventEmitter<Action> for Cielgram {}
 pub(super) struct Bar {
     /// Где лежат папки аккаунтов (`None` в демо): оттуда берутся их фото.
     root: Option<std::path::PathBuf>,
-    list: Vec<Account>,
+    pub(super) list: Vec<Account>,
     current: u32,
     /// Непрочитанные неоткрытых аккаунтов.
     unread: HashMap<u32, u32>,
@@ -120,6 +120,8 @@ enum Click {
     Switch(u32, i64),
     /// «Выход» из меню трея, пока не всё отправлено.
     Quit,
+    /// Меню трея переключило режим.
+    Redraw,
     /// Из этого аккаунта уже вышли.
     Nowhere,
 }
@@ -127,6 +129,8 @@ enum Click {
 fn route(current: u32, list: &[Account], account: u32, chat: i64) -> Click {
     if chat == crate::tray::QUIT_ASKED {
         Click::Quit
+    } else if chat == crate::tray::MODES_CHANGED {
+        Click::Redraw
     } else if account == current {
         Click::Here(chat)
     } else if list.iter().any(|a| a.id == account) {
@@ -183,6 +187,11 @@ impl Shell {
                 }),
                 None => cx.quit(),
             },
+            Click::Redraw => {
+                if let Some((view, _)) = &self.view {
+                    view.update(cx, |_, cx| cx.notify());
+                }
+            }
             Click::Nowhere => {}
         }
     }
@@ -223,7 +232,7 @@ impl Shell {
         }
         // Число на значке в трее — по открытому аккаунту.
         let shown = view.read(cx);
-        crate::tray::badge(crate::badges::total(&shown.chats, &shown.mentions));
+        shown.show_badge();
         self.view = Some((view, subscription));
         self.unread.remove(&id);
         self.watch_others(cx);
@@ -261,7 +270,7 @@ impl Shell {
                     let text = tr("Входящий звонок. Нажмите, чтобы переключиться", "Incoming call. Click to switch").to_string();
                     let (name, body) = crate::privacy::notification(crate::privacy::on(), name, text);
                     let account = self.accounts.list().iter().find(|a| a.id == id).map(title).unwrap_or_default();
-                    crate::tray::notify_for(id, user, &format!("{name} → {account}"), &body, false);
+                    crate::tray::post(crate::tray::Note { account: id, chat: user, title: format!("{name} → {account}"), sender: None, text: body, silent: false, tone: None });
                 }
             }
             Watch::Missed { call } => {
@@ -271,14 +280,17 @@ impl Shell {
                 self.unread.insert(id, count);
                 self.refresh(cx);
             }
-            Watch::Message { id: chat_id, chat, text, silent } => {
+            Watch::Message { id: chat_id, chat, text, silent, tone } => {
+                if !crate::alerts::get().other_accounts {
+                    return;
+                }
                 if crate::settings::flash() && !silent {
                     super::flash_if_unfocused();
                 }
                 if crate::settings::notify() {
                     let (name, body) = crate::privacy::notification(crate::privacy::on(), chat, text);
                     let account = self.accounts.list().iter().find(|a| a.id == id).map(title).unwrap_or_default();
-                    crate::tray::notify_for(id, chat_id, &format!("{name} → {account}"), &body, silent);
+                    crate::tray::post(crate::tray::Note { account: id, chat: chat_id, title: format!("{name} → {account}"), sender: None, text: body, silent, tone });
                 }
             }
         }

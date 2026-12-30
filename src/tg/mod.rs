@@ -1,6 +1,6 @@
 //! Связь с Telegram: отдельный поток с tokio, команды внутрь, события наружу.
 
-use crate::lang::tr;
+use crate::{alerts::{Change, Whose}, lang::tr};
 use std::{collections::{HashMap, HashSet}, path::PathBuf, sync::Arc};
 
 use grammers_client::{
@@ -13,6 +13,8 @@ use grammers_session::{storages::SqliteSession, types::PeerRef};
 use tokio::sync::mpsc;
 
 mod account;
+mod alerts;
+pub use alerts::tone_file;
 mod me;
 mod bots;
 mod comments;
@@ -25,7 +27,7 @@ mod outbox;
 mod cleanup;
 mod kinds;
 mod live;
-pub use live::{forget_notify, manner};
+pub use live::{forget_notify, manner, shared_alerts};
 mod pins;
 mod download;
 mod emoji;
@@ -52,6 +54,7 @@ mod stories;
 mod stories_demo;
 mod translate;
 mod uploading;
+mod manner;
 pub mod unsent;
 
 use crate::outgoing;
@@ -198,6 +201,7 @@ fn reset() {
     groups::reset();
     stickers::reset();
     account::reset();
+    alerts::reset();
     export::reset();
     schedule::reset();
     stories::reset();
@@ -259,6 +263,11 @@ fn to_msg(m: &grammers_client::message::Message) -> Msg {
         reply_to: shown.reply_to,
         quote: quoted(&m.raw),
         silent: is_silent(m),
+        forwards: match &m.raw {
+            grammers_client::tl::enums::Message::Message(raw) => raw.forwards.unwrap_or(0),
+            _ => 0,
+        },
+        about: kinds::about(&m.raw),
         edited: m.edit_date().is_some() && !m.edit_hide(),
         spans: spans(m.text(), m.fmt_entities()),
         reactions: reactions(m),
@@ -504,7 +513,7 @@ fn poll_media(poll: crate::poll::Poll) -> MediaInfo {
 
 /// Пустое демо-сообщение.
 fn demo_msg(chat: i64, id: i32) -> Msg {
-    Msg { id, chat_id: chat, outgoing: false, sender: String::new(), text: String::new(), date: 1_790_000_000, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false }
+    Msg { id, chat_id: chat, outgoing: false, sender: String::new(), text: String::new(), date: 1_790_000_000, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false, forwards: 0, about: None }
 }
 
 /// Картинки-файлы крупнее этого сами не скачиваются.
@@ -1154,6 +1163,9 @@ async fn run(
         };
         tokio::spawn(net::watch(client.clone(), tx.clone(), drop_connection, move || stale.notify_one()));
     }
+    // Закроют аккаунт — и следить за «в сети» больше незачем.
+    let mut watchers = tokio::task::JoinSet::new();
+    watchers.spawn(manner::keep_presence(client.clone()));
     let calls = calls::Calls::spawn(client.clone(), tx.clone(), refs.clone());
     if let Some(call) = take_call(&dir) {
         calls.update(call);
@@ -1192,7 +1204,7 @@ async fn run(
                     Cmd::CancelUpload => uploading::cancel(),
                     Cmd::Reload => stale.notify_one(),
                     Cmd::Call(request) => calls.request(request),
-                    cmd @ (Cmd::Find { .. } | Cmd::OpenLink { .. } | Cmd::Join { .. } | Cmd::CheckInvite(_) | Cmd::AcceptInvite(_)) => {
+                    cmd @ (Cmd::Find { .. } | Cmd::Discuss { .. } | Cmd::OpenLink { .. } | Cmd::Join { .. } | Cmd::CheckInvite(_) | Cmd::AcceptInvite(_)) => {
                         let (client, tx, refs, stale) = (client.clone(), tx.clone(), refs.clone(), stale.clone());
                         tokio::spawn(async move {
                             if find::run(client, tx, refs, cmd).await {
@@ -1252,6 +1264,10 @@ async fn run(
                     }
                     Cmd::Me(request) => {
                         tokio::spawn(me::run(client.clone(), tx.clone(), request));
+                    }
+                    Cmd::Alerts(request) => {
+                        let (client, tx, refs) = (client.clone(), tx.clone(), refs.clone());
+                        farewell.spawn(alerts::run(client, tx, refs, request));
                     }
                     Cmd::Poll(request) => {
                         let (client, tx, refs) = (client.clone(), tx.clone(), refs.clone());
@@ -1334,6 +1350,7 @@ async fn run(
                     Ok(Update::Raw(r)) => {
                         if let Some(changed) = live::notify_update(&r.raw) {
                             let _ = tx.send(Event::Muted(changed)).await;
+                            let _ = tx.send(Event::Alerts(crate::alerts::Reply::Changed)).await;
                             live::save_notify();
                         } else if let Some(u) = calls::update(&r.raw) {
                             calls.update(u);
@@ -1342,6 +1359,10 @@ async fn run(
                                 emoji::want_ids(p, &client, &tx, list.iter().filter_map(|r| crate::reactions::custom_id(&r.emoji)).collect());
                             }
                             let _ = tx.send(ev).await;
+                            if let Some((chat, id, who, emoji)) = alerts::reacted(&r.raw) {
+                                let name = NAMES.lock().ok().and_then(|n| n.get(&who).cloned()).unwrap_or_default();
+                                let _ = tx.send(Event::Liked { chat, id, who, name, emoji }).await;
+                            }
                         } else if let Some(room) = live::room_of(&r.raw) {
                             rooms.changed(&client, &tx, &refs, &stale, room);
                         } else {
@@ -1375,9 +1396,10 @@ async fn run(
 async fn send_text(client: &Client, tx: &Tx, peer: PeerRef, chat: i64, text: &str, reply_to: Option<i32>, quote: Option<Quote>, plain: bool) -> anyhow::Result<()> {
     use grammers_client::tl;
     let (words, spans) = if plain { (text.to_string(), Vec::new()) } else { crate::markup::parse(text) };
+    let way = manner::Way::now(client).await?;
     // Упоминанию по имени нужен ключ доступа, его подставляет только сам grammers.
     let sent = if quote.is_none() && spans.iter().any(|s| matches!(s.kind, SpanKind::Mention(_))) {
-        Some(client.send_message(peer, text_message(text).reply_to(reply_to)).await?)
+        Some(client.send_message(peer, way.apply(text_message(text).reply_to(reply_to))).await?)
     } else {
         let marks = entities(&words, &spans).into_iter().filter(|e| !matches!(e, tl::enums::MessageEntity::MentionName(_))).collect();
         let (quote_text, quote_entities, quote_offset) = match quote {
@@ -1390,13 +1412,17 @@ async fn send_text(client: &Client, tx: &Tx, peer: PeerRef, chat: i64, text: &st
         let reply = reply_to.map(|id| {
             tl::types::InputReplyToMessage { reply_to_msg_id: id, top_msg_id: None, reply_to_peer_id: None, quote_text, quote_entities, quote_offset, monoforum_peer_id: None, todo_item_id: None, poll_option: None, quote_rich: None }.into()
         });
-        let request = outbox::request(peer, words, marks, reply);
+        let request = outbox::request(peer, words, marks, reply, way);
         match outbox::deliver(client, tx, chat, &request).await? {
             // Уже ушло: не вышло перечитать — сообщение придёт с обновлением списка.
-            Some(id) => client.get_messages_by_id(peer, &[id]).await.ok().and_then(|mut found| found.pop().flatten()),
-            None => None,
+            Some(id) if way.at.is_none() => client.get_messages_by_id(peer, &[id]).await.ok().and_then(|mut found| found.pop().flatten()),
+            _ => None,
         }
     };
+    if way.at.is_some() {
+        manner::waits(tx, chat).await;
+        return Ok(());
+    }
     let Some(m) = sent else {
         let _ = tx.send(Event::Resync(chat)).await;
         return Ok(());
@@ -1511,13 +1537,16 @@ async fn send_album(
     meter: &mut uploading::Meter,
 ) -> anyhow::Result<Option<i32>> {
     let mut ups = Vec::new();
+    let mut names = Vec::new();
     for (path, kind) in album {
+        names.push(path.clone());
         // Отменить можно, пока файл грузится: отправленное сообщение уже не отзываем.
         tokio::select! {
             up = upload(client, path, kind, meter) => ups.push(up?),
             () = uploading::CANCEL.notified() => anyhow::bail!(tr("отправка отменена", "the upload was cancelled")),
         }
     }
+    let way = manner::Way::now(client).await?;
     let sent = if ups.len() == 1 {
         let Some(u) = ups.pop() else { return Ok(None) };
         let msg = formatted(caption).reply_to(reply_to);
@@ -1526,7 +1555,16 @@ async fn send_album(
             (_, Some((info, cover))) => msg.document(u.file).attribute(info).thumbnail(cover),
             _ => msg.file(u.file),
         };
-        vec![Some(client.send_message(peer, msg).await?)]
+        vec![Some(client.send_message(peer, way.apply(msg)).await?)]
+    } else if !way.plain() {
+        let ups = names.into_iter().zip(ups).collect();
+        schedule::multi(client, peer, ups, caption, reply_to, way.silent, way.at).await?;
+        if way.at.is_some() {
+            manner::waits(tx, chat).await;
+        } else {
+            let _ = tx.send(Event::Resync(chat)).await;
+        }
+        return Ok(None);
     } else {
         let medias = ups
             .into_iter()
@@ -1548,12 +1586,8 @@ async fn send_album(
     // Тема форума, в которую легло отправленное: туда же пойдут следующие части.
     let mut topic = None;
     for m in sent.into_iter().flatten() {
-        if let Some(p) = previews() {
-            p.want(client, tx, chat, &m);
-        }
-        let msg = to_msg(&m);
-        topic = topic.or(Some(msg.topic).filter(|t| *t > 1));
-        let _ = tx.send(Event::New(msg)).await;
+        topic = topic.or(Some(to_msg(&m).topic).filter(|t| *t > 1));
+        manner::finish(client, tx, chat, &m, way).await;
     }
     if lost > 0 {
         let _ = tx.send(Event::Error(tf!("Не отправилось файлов: {lost}", "Files not sent: {lost}"))).await;
@@ -1737,6 +1771,10 @@ async fn send_dialogs(
     let started = std::time::Instant::now();
     // До списка: чат без своей настройки считается по общей.
     live::load_shared(client).await;
+    {
+        let (client, tx) = (client.clone(), tx.clone());
+        tokio::spawn(async move { alerts::start(&client, &tx).await });
+    }
     let mut it = client.iter_dialogs().limit(MAX_DIALOGS);
     let mut chats = Vec::new();
     // Список из прошлого запуска уже на экране: неполным его не заменяем.
@@ -2269,18 +2307,17 @@ async fn handle_cmd(
         }
         Cmd::SendVoice { chat, voice, reply_to } => {
             let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
+            let _telling = manner::Telling::new(client, refs, chat, manner::Doing::Voice);
             let file = upload_path(client, &voice.path).await?;
             let info = grammers_client::media::Attribute::Voice {
                 duration: std::time::Duration::from_secs(voice.seconds.into()),
                 waveform: Some(voice.waveform),
             };
             let msg = grammers_client::message::InputMessage::new().document(file).mime_type("audio/ogg").attribute(info).reply_to(reply_to);
-            let m = client.send_message(peer, msg).await?;
+            let way = manner::Way::now(client).await?;
+            let m = client.send_message(peer, way.apply(msg)).await?;
             let _ = std::fs::remove_file(&voice.path);
-            if let Some(p) = previews() {
-                p.want(client, tx, chat, &m);
-            }
-            let _ = tx.send(Event::New(to_msg(&m))).await;
+            manner::finish(client, tx, chat, &m, way).await;
         }
         Cmd::Edit { chat, id, text } => {
             let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
@@ -2458,6 +2495,7 @@ async fn handle_cmd(
             let mut topic = root;
             let total = sent.iter().map(|p| std::fs::metadata(p).map_or(0, |m| m.len())).sum();
             let mut meter = uploading::Meter::new(tx, chat, total);
+            let _telling = manner::Telling::new(client, refs, chat, manner::Doing::File);
             for (n, album) in outgoing::albums(files).into_iter().enumerate() {
                 // Без ответа на начало темы следующие части ушли бы в общую тему форума.
                 let (caption, reply_to) = if n == 0 { (caption.as_str(), reply_to) } else { ("", topic) };
@@ -2502,6 +2540,14 @@ async fn handle_cmd(
                 }
             }
             let _ = tx.send(Event::SearchResults { chat, query, msgs }).await;
+        }
+        Cmd::SearchFrom { chat, who, at } => {
+            let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
+            let msgs = match forum::author(who) {
+                Some(who) => forum::search_from(client, tx, peer, chat, who, at).await?,
+                None => Vec::new(),
+            };
+            let _ = tx.send(Event::SearchResults { chat, query: String::new(), msgs }).await;
         }
         Cmd::Jump { chat, id } => {
             let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
@@ -2561,6 +2607,7 @@ async fn handle_cmd(
                     if let tl::enums::ChatFull::ChannelFull(c) = f.full_chat {
                         info.about = c.about;
                         info.members = c.participants_count.unwrap_or(0);
+                        info.linked = c.linked_chat_id.map_or(0, |id| grammers_session::types::PeerId::channel_unchecked(id).bot_api_dialog_id_unchecked());
                     }
                     for ch in f.chats {
                         if let tl::enums::Chat::Channel(x) = ch {
@@ -2601,15 +2648,15 @@ async fn handle_cmd(
             let source = *refs.get(&from).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
             let target = *refs.get(&to).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
             let (source, id) = migrated::route(client, from, source, id).await?;
-            for m in client.forward_messages(target, &[id], source).await?.into_iter().flatten() {
-                if let Some(p) = previews() {
-                    p.want(client, tx, to, &m);
-                }
-                let mut msg = to_msg(&m);
-                msg.chat_id = to;
-                let _ = tx.send(Event::New(msg)).await;
-            }
+            manner::forward(client, tx, to, target, source, &[id], None, false).await?;
         }
+        Cmd::Repeat { chat, ids, topic, bare } => {
+            let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
+            anyhow::ensure!(!ids.iter().any(|id| crate::migrated::is_old(*id)), tr("сообщения старой группы повторить нельзя", "messages of the old group cannot be repeated"));
+            manner::forward(client, tx, chat, peer, peer, &ids, topic, bare).await?;
+        }
+        Cmd::ReadNow { chat, topic, max_id } => manner::read(client, tx, refs, chat, topic, max_id).await?,
+        Cmd::Typing { chat, topic } => manner::tell(client, refs, chat, topic, manner::Doing::Typing).await,
         Cmd::PinChat { chat, on } => live::pin_chat(client, tx, refs, chat, on).await?,
         Cmd::PinInFolder { folder, chat, on } => pins::pin_in_folder(client, tx, refs, folder, chat, on).await?,
         Cmd::FolderChat { folder, chat, on } => pins::member(client, tx, refs, folder, chat, on).await?,
@@ -2624,7 +2671,7 @@ async fn handle_cmd(
         }
         Cmd::ReorderPins { folder, archived, order } => pins::reorder(client, tx, refs, folder, archived, order).await?,
         Cmd::ReadMentions { chat } => {
-            if crate::settings::ghost() {
+            if crate::ghost::reads() {
                 return Ok(());
             }
             let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
@@ -2647,26 +2694,12 @@ async fn handle_cmd(
                 })
                 .await?;
         }
-        Cmd::MuteFor { chat, seconds } => live::mute_for(client, tx, refs, chat, seconds).await?,
-        Cmd::Mute { chat, on } => {
-            let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
-            client
-                .invoke(&tl::functions::account::UpdateNotifySettings {
-                    peer: tl::enums::InputNotifyPeer::Peer(tl::types::InputNotifyPeer { peer: peer.into() }),
-                    settings: tl::enums::InputPeerNotifySettings::Settings(tl::types::InputPeerNotifySettings {
-                        show_previews: None,
-                        silent: None,
-                        mute_until: Some(if on { i32::MAX } else { 0 }),
-                        sound: None,
-                        stories_muted: None,
-                        stories_hide_sender: None,
-                        stories_sound: None,
-                    }),
-                })
-                .await?;
-            live::set_mute(chat, if on { i32::MAX } else { 0 });
-            let _ = tx.send(Event::ChatFlags { chat, muted: Some(on), archived: None, unread_mark: None }).await;
+        Cmd::MuteFor { chat, seconds } => {
+            // Telegram вернёт звук сам, а окно узнаёт об этом по своим часам.
+            let until = (crate::days::now() as i32).saturating_add(seconds);
+            alerts::set(client, tx, refs, Whose::Chat(chat), Change::Until(Some(until))).await?;
         }
+        Cmd::Mute { chat, on } => alerts::set(client, tx, refs, Whose::Chat(chat), Change::Until(Some(if on { i32::MAX } else { 0 }))).await?,
         Cmd::Archive { chat, on } => {
             let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
             client
@@ -2689,7 +2722,7 @@ async fn handle_cmd(
                 })
                 .await?;
             // «Прочитанным» значит и сбросить счётчик непрочитанных, а не только точку.
-            if !on && !crate::settings::ghost() {
+            if !on && !crate::ghost::reads() {
                 client.mark_as_read(peer).await?;
                 let _ = tx.send(Event::ReadInbox { chat, unread: 0, max: 0 }).await;
             }
@@ -2697,12 +2730,12 @@ async fn handle_cmd(
         }
         Cmd::ReadUpTo { chat, max_id } => unread::read_up_to(client, refs, chat, max_id).await?,
         Cmd::MarkRead { chat } => {
-            if let Some(peer) = refs.get(&chat).filter(|_| !crate::settings::ghost()) {
+            if let Some(peer) = refs.get(&chat).filter(|_| !crate::ghost::reads()) {
                 client.mark_as_read(*peer).await?;
             }
         }
         Cmd::ReadContents { chat, id } => {
-            if let Some(peer) = refs.get(&chat).copied().filter(|_| !crate::settings::ghost()) {
+            if let Some(peer) = refs.get(&chat).copied().filter(|_| !crate::ghost::reads()) {
                 let (target, real) = migrated::route(client, chat, peer, id).await?;
                 if target.id.kind() == grammers_session::types::PeerKind::Channel {
                     client.invoke(&grammers_client::tl::functions::channels::ReadMessageContents { channel: target.into(), id: vec![real] }).await?;
@@ -2729,7 +2762,11 @@ async fn handle_cmd(
             forum::run(client, tx, refs, cmd).await?
         }
         Cmd::TranslateText { ticket, text, lang } => {
-            let result = translate::text(client, text, lang.into()).await;
+            let who = crate::extras::tweak(|t| t.translator);
+            let result = match who {
+                crate::tweaks::Translator::Telegram => translate::text(client, text, lang.into()).await,
+                _ => translate::outside(who, text, lang).await,
+            };
             let _ = tx.send(Event::TextTranslated { ticket, result }).await;
         }
         Cmd::Seen { chat } => {
@@ -2746,8 +2783,12 @@ async fn handle_cmd(
                 }
             }
         }
-        Cmd::Translate { chat, id, lang } => {
-            let result = translate::run(client, refs, chat, id, lang.into()).await;
+        Cmd::Translate { chat, id, lang, text } => {
+            let who = crate::extras::tweak(|t| t.translator);
+            let result = match (who, text) {
+                (crate::tweaks::Translator::Telegram, _) | (_, None) => translate::run(client, refs, chat, id, lang.into()).await,
+                (_, Some(text)) => translate::outside(who, text, lang).await,
+            };
             let _ = tx.send(Event::Translated { chat, id, result }).await;
         }
         _ => {}
@@ -3130,6 +3171,7 @@ pub fn demo() -> Handle {
                             about: "Это демо-профиль: описание «о себе» из Telegram.".into(),
                             members: if group { 3 } else { 0 },
                             list: if group { vec!["Анна".into(), "Вы".into(), "Борис".into()] } else { Vec::new() },
+                            linked: 0,
                         };
                         let _ = ev_tx.send(Event::Info { chat, info }).await;
                     }
@@ -3146,7 +3188,7 @@ pub fn demo() -> Handle {
                         let seen = if chat == 1 { crate::seen::Seen::At(real - 300) } else { crate::seen::Seen::Recently };
                         let _ = ev_tx.send(Event::Seen { chat, seen }).await;
                     }
-                    Cmd::Translate { chat, id, lang } => {
+                    Cmd::Translate { chat, id, lang, .. } => {
                         // Немецкий в демо изображает отказ.
                         let result = if lang == "de" {
                             Err(crate::translate::explain("PREMIUM_ACCOUNT_REQUIRED"))
@@ -3241,7 +3283,7 @@ pub fn demo() -> Handle {
                         let msgs: Vec<Msg> = (1..=30)
                             .filter(|i| format!("привет сообщение {i}").contains(&q))
                             .take(8)
-                            .map(|i| Msg { id: i, chat_id: chat, outgoing: false, sender: "Анна".into(), text: format!("Привет! Сообщение {i}"), date: now - 60 * (31 - i as i64), reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false })
+                            .map(|i| Msg { id: i, chat_id: chat, outgoing: false, sender: "Анна".into(), text: format!("Привет! Сообщение {i}"), date: now - 60 * (31 - i as i64), reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false, forwards: 0, about: None })
                             .collect();
                         let _ = ev_tx.send(Event::SearchResults { chat, query, msgs }).await;
                     }
@@ -3261,7 +3303,7 @@ pub fn demo() -> Handle {
                         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
                         let msgs: Vec<Msg> = (before_id - 20..before_id)
                             .filter(|i| *i > -60)
-                            .map(|i| Msg { id: i, chat_id: chat, outgoing: false, sender: "Анна".into(), text: format!("Старое сообщение {i}"), date: now - 60 * (31 - i as i64), reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false })
+                            .map(|i| Msg { id: i, chat_id: chat, outgoing: false, sender: "Анна".into(), text: format!("Старое сообщение {i}"), date: now - 60 * (31 - i as i64), reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false, forwards: 0, about: None })
                             .collect();
                         let _ = ev_tx.send(Event::History { chat, msgs, older: true }).await;
                     }
@@ -3310,7 +3352,7 @@ pub fn demo() -> Handle {
                                 topic: 0,
                                 views: 0, signature: String::new(), markup: None,
                                 thread: 0,
-                                replies: None, quote: None, silent: false,
+                                replies: None, quote: None, silent: false, forwards: 0, about: None,
                                 service: if i == 12 { Some("Анна закрепила сообщение".to_string()) } else { None },
                                 reactions: demo_message_reactions(i),
                                 spans: if i % 3 != 0 { vec![Span { range: 0..13, kind: SpanKind::Bold }, Span { range: 14..28, kind: SpanKind::Italic }, Span { range: 24..32, kind: SpanKind::Link("https://example.com".into()) }] } else { Vec::new() },
@@ -3486,7 +3528,7 @@ pub fn demo() -> Handle {
                         for (sticker, path) in crate::sticker::demo().into_iter().filter(|_| !photos && !many) {
                             let _ = ev_tx.send(Event::MediaReady { chat: id, id: sticker, path }).await;
                         }
-                        let pinned = Msg { id: 5, chat_id: id, outgoing: false, sender: String::new(), text: "Закреплённое сообщение: правила чата".into(), date: now, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false };
+                        let pinned = Msg { id: 5, chat_id: id, outgoing: false, sender: String::new(), text: "Закреплённое сообщение: правила чата".into(), date: now, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false, forwards: 0, about: None };
                         let _ = ev_tx.send(Event::Pinned { chat: id, msg: Some(pinned) }).await;
                         if std::env::var_os("CIEL_DEMO_MENU").is_none() {
                             let _ = ev_tx.send(Event::Typing { chat: id, on: true }).await;
@@ -3563,7 +3605,8 @@ pub fn demo() -> Handle {
                         let _ = ev_tx.send(Event::PinnedChat { chat, on }).await;
                     }
                     Cmd::MuteFor { chat, seconds } => {
-                        let _ = ev_tx.send(Event::ChatFlags { chat, muted: Some(true), archived: None, unread_mark: None }).await;
+                        let until = (crate::days::now() as i32).saturating_add(seconds);
+                        alerts::demo::run(&ev_tx, crate::alerts::Request::Set(crate::alerts::Whose::Chat(chat), crate::alerts::Change::Until(Some(until)))).await;
                         let later = ev_tx.clone();
                         tokio::spawn(async move {
                             tokio::time::sleep(std::time::Duration::from_secs(seconds.max(0) as u64)).await;
@@ -3571,7 +3614,22 @@ pub fn demo() -> Handle {
                         });
                     }
                     Cmd::Mute { chat, on } => {
-                        let _ = ev_tx.send(Event::ChatFlags { chat, muted: Some(on), archived: None, unread_mark: None }).await;
+                        let until = if on { i32::MAX } else { 0 };
+                        alerts::demo::run(&ev_tx, crate::alerts::Request::Set(crate::alerts::Whose::Chat(chat), crate::alerts::Change::Until(Some(until)))).await;
+                    }
+                    Cmd::Alerts(request) => alerts::demo::run(&ev_tx, request).await,
+                    Cmd::SearchFrom { chat, who, .. } => {
+                        let msgs = (1..=6).map(|i| Msg { sender_id: who, text: format!("Сообщение автора {i}"), date: now - 3600 * i64::from(i), ..demo_msg(chat, i) }).collect();
+                        let _ = ev_tx.send(Event::SearchResults { chat, query: String::new(), msgs }).await;
+                    }
+                    Cmd::Repeat { chat, ids, .. } => {
+                        for id in ids {
+                            sent += 1;
+                            let _ = ev_tx.send(Event::New(Msg { outgoing: true, text: format!("Повтор сообщения {id}"), date: now, ..demo_msg(chat, 2000 + sent) })).await;
+                        }
+                    }
+                    Cmd::ReadNow { chat, topic: None, .. } => {
+                        let _ = ev_tx.send(Event::ReadInbox { chat, unread: 0, max: i32::MAX }).await;
                     }
                     Cmd::Archive { chat, on } => {
                         let _ = ev_tx.send(Event::ChatFlags { chat, muted: None, archived: Some(on), unread_mark: None }).await;
@@ -3621,7 +3679,7 @@ pub fn demo() -> Handle {
                         // Отправленным становится один из трёх вшитых стикеров: по остатку от номера.
                         let n = (id % 3) as usize;
                         let Some((from, path)) = crate::sticker::demo().into_iter().nth(n) else { continue };
-                        let msg = Msg { id: 1001 + sent, chat_id: chat, outgoing: true, sender: String::new(), text: String::new(), date: now, reply_to, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: demo_media(from), forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false };
+                        let msg = Msg { id: 1001 + sent, chat_id: chat, outgoing: true, sender: String::new(), text: String::new(), date: now, reply_to, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: demo_media(from), forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false, forwards: 0, about: None };
                         sent += 1;
                         let ready = Event::MediaReady { chat, id: msg.id, path };
                         let _ = ev_tx.send(Event::New(msg)).await;
@@ -3632,7 +3690,7 @@ pub fn demo() -> Handle {
                             m.duration = voice.seconds as i32;
                             m
                         });
-                        let msg = Msg { id: 1001 + sent, chat_id: chat, outgoing: true, sender: String::new(), text: String::new(), date: now, reply_to, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false };
+                        let msg = Msg { id: 1001 + sent, chat_id: chat, outgoing: true, sender: String::new(), text: String::new(), date: now, reply_to, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false, forwards: 0, about: None };
                         sent += 1;
                         let ready = Event::MediaReady { chat, id: msg.id, path: voice.path };
                         let _ = ev_tx.send(Event::New(msg)).await;
@@ -3642,7 +3700,7 @@ pub fn demo() -> Handle {
                         let (text, spans) = crate::markup::parse(&text);
                         sent += 1;
                         let _ = ev_tx
-                            .send(Event::New(Msg { id: 2000 + sent, chat_id: chat, outgoing: true, sender: String::new(), text, date: now, reply_to, edited: false, spans, reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, silent: false, quote: quote.map(|q| q.text) }))
+                            .send(Event::New(Msg { id: 2000 + sent, chat_id: chat, outgoing: true, sender: String::new(), text, date: now, reply_to, edited: false, spans, reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, silent: false, forwards: 0, about: None, quote: quote.map(|q| q.text) }))
                             .await;
                     }
                     Cmd::Edit { chat, id, text } => {

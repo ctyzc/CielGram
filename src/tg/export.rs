@@ -478,7 +478,7 @@ fn demo_item(id: i32, title: &str) -> Item {
         topic: 0,
         sender_id: 0, views: 0, signature: String::new(), markup: None,
         thread: 0,
-        replies: None, quote: None, silent: false,
+        replies: None, quote: None, silent: false, forwards: 0, about: None,
     };
     let size = msg.media.as_ref().map_or(0, |m| m.size);
     Item { msg, size, ext, skip }

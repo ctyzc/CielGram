@@ -293,7 +293,7 @@ impl Cielgram {
         if self.chats.iter().any(|c| c.id == chat && c.unread == 0) {
             self.see_mentions(chat, false);
         }
-        crate::tray::badge(crate::badges::total(&self.chats, &self.mentions));
+        self.show_badge();
         // Строки на экране отмечаются разом: одна отправка на всю прокрутку за полсекунды.
         let idle = self.reading.queued.is_empty();
         self.reading.queued.insert(chat, id);

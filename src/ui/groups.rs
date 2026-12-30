@@ -138,6 +138,10 @@ impl Cielgram {
         self.open_form(Mode::New { channel: false }, window, cx);
     }
 
+    pub(super) fn open_new_channel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_form(Mode::New { channel: true }, window, cx);
+    }
+
     fn open_form(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         for input in [&self.groups.name, &self.groups.find] {
             input.update(cx, |s, cx| s.set_value("", window, cx));

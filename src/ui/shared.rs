@@ -98,7 +98,7 @@ impl Cielgram {
     pub(super) fn shared_items(&self) -> Vec<Msg> {
         let filters = self.filters.list.borrow();
         let items = self.shared.list().map(|l| l.items.as_slice()).unwrap_or_default();
-        items.iter().filter(|m| !filters.hides(m.chat_id, m.id, m.outgoing, &m.text)).cloned().collect()
+        items.iter().filter(|m| !filters.hides(m)).cloned().collect()
     }
 
     pub(super) fn shared_more(&mut self, cx: &mut Context<Self>) {

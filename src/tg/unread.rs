@@ -72,7 +72,7 @@ pub(super) async fn run_newer(client: Client, tx: Tx, refs: Refs, chat: i64, aft
 
 /// Прочитано до `max_id`. В режиме призрака ничего не уходит.
 pub(super) async fn read_up_to(client: &Client, refs: &HashMap<i64, PeerRef>, chat: i64, max_id: i32) -> anyhow::Result<()> {
-    if crate::settings::ghost() || crate::migrated::is_old(max_id) {
+    if crate::ghost::reads() || crate::migrated::is_old(max_id) {
         return Ok(());
     }
     let Some(peer) = refs.get(&chat).copied() else { return Ok(()) };

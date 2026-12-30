@@ -126,8 +126,8 @@ pub(super) fn tile(m: &Msg, (w, h): (f32, f32), st: &MediaState, weak: &WeakEnti
         .on_mouse_down(MouseButton::Left, media_press(m.chat_id, id, weak.clone()))
         .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
             cx.stop_propagation();
-            let pos = ev.position;
-            menu.update(cx, |this, cx| this.open_menu(id, pos, cx)).ok();
+            let (pos, held) = (ev.position, ev.modifiers);
+            menu.update(cx, |this, cx| this.open_menu(id, pos, held, cx)).ok();
         });
     let holder = round(holder, corners);
     let still = playing.is_none();

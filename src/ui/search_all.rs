@@ -72,7 +72,7 @@ impl Cielgram {
             // Чат из списка знает своё имя лучше, чем ответ поиска.
             let chat = self.chats.iter().find(|c| c.id == hit.chat.id).unwrap_or(&hit.chat);
             let chat = privacy::chat(hide, chat);
-            let text = if self.filters.list.borrow().hides(m.chat_id, m.id, m.outgoing, &m.text) {
+            let text = if self.filters.list.borrow().hides(m) {
                 tr("Скрыто фильтром", "Hidden by a filter").to_string()
             } else {
                 let line = if m.text.is_empty() { m.line() } else { crate::markup::mask(&m.text, &m.spans) };

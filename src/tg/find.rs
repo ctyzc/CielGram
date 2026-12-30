@@ -133,6 +133,16 @@ async fn run_one(client: &Client, tx: &Tx, refs: &Refs, cmd: Cmd) -> anyhow::Res
             let found = remember(refs, describe(&all.peer, &all.users, &all.chats).ok_or_else(missing)?);
             let _ = tx.send(Event::Open { found: Box::new(found), msg }).await;
         }
+        Cmd::Discuss { chat } => {
+            let peer = refs.lock().ok().and_then(|r| r.get(&chat).copied()).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
+            let tl::enums::messages::ChatFull::Full(full) = client.invoke(&tl::functions::channels::GetFullChannel { channel: peer.into() }).await?;
+            let linked = match &full.full_chat {
+                tl::enums::ChatFull::ChannelFull(c) => c.linked_chat_id,
+                _ => None,
+            };
+            let group = full.chats.into_iter().find(|c| matches!(c, tl::enums::Chat::Channel(c) if Some(c.id) == linked));
+            open_room(tx, refs, group.ok_or_else(|| anyhow::anyhow!(tr("У канала больше нет обсуждения", "The channel has no discussion any more")))?).await?;
+        }
         Cmd::Join { chat } => {
             let peer = refs.lock().ok().and_then(|r| r.get(&chat).copied()).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
             client.invoke(&tl::functions::channels::JoinChannel { channel: peer.into() }).await.map_err(|e| {

@@ -86,9 +86,11 @@ impl Cielgram {
             let done = work.await;
             this.update(cx, |this, cx| {
                 match done {
-                    Ok(voice) => {
-                        let _ = this.dispatch(Cmd::SendVoice { chat, voice, reply_to });
+                    Ok(voice) if crate::extras::tweak(|t| t.ask_voice) => {
+                        let text = tf!("Отправить голосовое? Длина {}", "Send the voice message? Length {}", fmt_duration(voice.seconds as i32));
+                        this.ask_do(text, tr("Отправить", "Send"), move |this, _, _| this.dispatch(Cmd::SendVoice { chat, voice: voice.clone(), reply_to }), cx);
                     }
+                    Ok(voice) => this.dispatch(Cmd::SendVoice { chat, voice, reply_to }),
                     Err(e) => this.error = Some(tf!("Не отправлено: {e}", "Not sent: {e}")),
                 }
                 cx.notify();

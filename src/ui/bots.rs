@@ -223,6 +223,21 @@ impl Cielgram {
         }
     }
 
+    /// Ссылка из текста. Если под ней спрятан другой адрес, сначала показываем его.
+    pub(super) fn open_labelled(&mut self, label: &str, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let inside = crate::find::telegram(url).is_some() || crate::mtproxy::is_link(url) || miniapp::app_link(url).is_some() || bots::bot_link(url).is_some();
+        if inside || !super::tweaks::disguised(label, url) || crate::extras::tweak(|t| t.open_links_at_once) {
+            return self.open_link(url, window, cx);
+        }
+        let to = url.to_string();
+        self.ask_either(
+            tf!("Открыть ссылку? {url}", "Open the link? {url}"),
+            (tr("Открыть", "Open"), move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| this.open_link(&to, window, cx)),
+            (tr("Отмена", "Cancel"), |_: &mut Self, _: &mut Window, _: &mut Context<Self>| {}),
+            cx,
+        );
+    }
+
     /// Ссылка `t.me/<бот>` открывается здесь же. `false` — это что-то другое.
     pub(super) fn open_bot_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some((username, source)) = miniapp::app_link(url) {

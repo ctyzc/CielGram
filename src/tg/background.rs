@@ -28,7 +28,7 @@ const FRESH: i64 = 120;
 pub enum Watch {
     /// Сколько непрочитанных в чатах со звуком.
     Unread(u32),
-    Message { id: i64, chat: String, text: String, silent: bool },
+    Message { id: i64, chat: String, text: String, silent: bool, tone: Option<i64> },
     /// Звонят: сигнала здесь нет, только уведомление. `call` отдают открывающему аккаунт.
     Ringing { user: i64, name: String, call: Call },
     /// Звонок кончился, так и не открытый.
@@ -105,7 +105,9 @@ impl Counter {
     }
 
     fn total(&self) -> u32 {
-        self.0.values().filter(|c| !c.muted && !c.archived).map(|c| c.unread).sum()
+        let now = crate::alerts::get();
+        let one = |n: u32| if now.count_messages { n } else { n.min(1) };
+        self.0.values().filter(|c| (now.count_muted || !c.muted) && !c.archived).map(|c| one(c.unread)).sum()
     }
 }
 
@@ -173,7 +175,7 @@ async fn listen(root: PathBuf, dir: PathBuf, tx: async_channel::Sender<Watch>, m
         });
     }
     let Ok(mut stream) = client.stream_updates(updates, UpdatesConfiguration { catch_up: true }).await else { return };
-    let filters = Filters::load(Some(root.join("filters.json")));
+    let mut filters = Filters::load(Some(root.join("filters.json")));
     let mut save = tokio::time::interval(Duration::from_secs(3));
     save.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let avatars = dir.join("avatars");
@@ -199,9 +201,12 @@ async fn listen(root: PathBuf, dir: PathBuf, tx: async_channel::Sender<Watch>, m
                             Some(grammers_client::peer::Peer::User(_)) => ChatKind::NonContact,
                             _ => ChatKind::Group,
                         };
+                        if kind == ChatKind::Channel {
+                            filters.add_channel(chat);
+                        }
                         // Чата ещё нет в кэше списка: звук берём из настроек.
                         let quiet = rules.newcomer(chat, Scope::of(kind), now_secs());
-                        if !filters.matches(chat, m.text()) {
+                        if !filters.drops(&super::to_msg(&m)) {
                             let topic = match counter.forum_muted(chat) {
                                 Some(muted) => {
                                     let message: &grammers_client::message::Message = &m;
@@ -219,7 +224,7 @@ async fn listen(root: PathBuf, dir: PathBuf, tx: async_channel::Sender<Watch>, m
                                     let manner = rules.manner(chat);
                                     let silent = manner.silent || super::is_silent(&m);
                                     let text = if manner.hidden { tr("Новое сообщение", "New message").to_string() } else if m.text().is_empty() { tr("Вложение", "Attachment").to_string() } else { m.text().chars().take(120).collect() };
-                                    let _ = tx.send(Watch::Message { id: chat, chat: name, text, silent }).await;
+                                    let _ = tx.send(Watch::Message { id: chat, chat: name, text, silent, tone: manner.tone }).await;
                                     let path = avatars.join(format!("{chat}.jpg"));
                                     if let Some(peer) = m.peer().filter(|_| !path.is_file() && asked.insert(chat)) {
                                         let (client, peer, gate) = (client.clone(), peer.clone(), gate.clone());

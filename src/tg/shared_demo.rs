@@ -67,7 +67,7 @@ fn msg(chat: i64, tab: Tab, n: i32) -> Msg {
         signature: String::new(),
         markup: Default::default(),
         thread: 0,
-        replies: None, quote: None, silent: false,
+        replies: None, quote: None, silent: false, forwards: 0, about: None,
     }
 }
 

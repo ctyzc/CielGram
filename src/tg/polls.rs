@@ -7,7 +7,7 @@ use anyhow::Context as _;
 use grammers_client::{Client, message::InputMessage, tl};
 use grammers_session::types::{PeerKind, PeerRef};
 
-use super::{Refs, Tx, to_msg};
+use super::{Refs, Tx};
 use crate::model::Event;
 use crate::poll::{Draft, Poll, PollOption, Reply, Request, Results, Tally};
 
@@ -164,14 +164,13 @@ pub(super) async fn run(client: &Client, tx: &Tx, refs: &Refs, request: Request)
         Request::Create { chat, draft, reply_to } => {
             let sent = async {
                 let message = InputMessage::new().media(input(&draft)).reply_to(reply_to);
-                let m = client.send_message(peer(chat)?, message).await?;
-                anyhow::Ok(to_msg(&m))
+                let way = super::manner::Way::now(client).await?;
+                let m = client.send_message(peer(chat)?, way.apply(message)).await?;
+                super::manner::finish(client, tx, chat, &m, way).await;
+                anyhow::Ok(())
             };
             match sent.await {
-                Ok(m) => {
-                    let _ = tx.send(Event::New(m)).await;
-                    Reply::Created { chat, error: None }
-                }
+                Ok(()) => Reply::Created { chat, error: None },
                 Err(e) => Reply::Created { chat, error: Some(explain(&e.to_string())) },
             }
         }

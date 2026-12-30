@@ -171,7 +171,7 @@ fn allowed() -> bool {
 
 /// Аватар в кольце. Пустое место между кольцом и фото — цвета подложки.
 fn ringed(id: i64, name: &str, picture: Option<PathBuf>, size: f32, unseen: bool, backdrop: u32) -> Div {
-    let radius = crate::extras::avatar_shape().radius(size);
+    let radius = crate::extras::avatar_radius(size);
     let inner = size - 4.;
     div()
         .size(px(size))
@@ -193,7 +193,7 @@ fn ringed(id: i64, name: &str, picture: Option<PathBuf>, size: f32, unseen: bool
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(crate::extras::avatar_shape().radius(inner)))
+                .rounded(px(crate::extras::avatar_radius(inner)))
                 .bg(c(backdrop))
                 .child(mac::avatar(id, name, picture, size - 8.)),
         )
@@ -310,7 +310,24 @@ impl Cielgram {
 
     pub(super) fn open_stories(&mut self, peer: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.stories.person(peer).and_then(Person::start) else { return };
-        self.start_viewer((peer, id), false, window, cx);
+        self.view_story((peer, id), false, window, cx);
+    }
+
+    /// Чужую историю автор увидит просмотренной: если просили, сначала предлагаем призрака.
+    fn view_story(&mut self, at: (i64, i32), posted: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let now = crate::ghost::get();
+        if !now.story_question || now.stories.on || self.schedule.own.contains(&at.0) {
+            return self.start_viewer(at, posted, window, cx);
+        }
+        self.ask_either(
+            tr("Открыть незаметно? Автор увидит вас среди посмотревших, если просмотр историй не скрыт", "Open unseen? The author will see you among the viewers unless story views are hidden").into(),
+            (tr("Незаметно", "Unseen"), move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                crate::ghost::change(|g| g.stories.on = true);
+                this.start_viewer(at, posted, window, cx);
+            }),
+            (tr("Как обычно", "As usual"), move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| this.start_viewer(at, posted, window, cx)),
+            cx,
+        );
     }
 
     fn start_viewer(&mut self, at: (i64, i32), posted: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -460,7 +477,7 @@ impl Cielgram {
             v.reported = true;
             let (peer, id) = v.at;
             if v.posted {
-                if let Some(p) = self.stories.profile.as_ref().filter(|p| stories::may_report(settings::ghost(), p.me)) {
+                if let Some(p) = self.stories.profile.as_ref().filter(|p| stories::may_report(crate::ghost::stories(), p.me)) {
                     // Ещё не истёкшая отмечается и как обычная.
                     if p.stories.iter().any(|s| s.id == id && s.expires > now()) {
                         self.story_send(Request::Seen { peer, id });
@@ -470,7 +487,7 @@ impl Cielgram {
             } else if let Some(p) = self.stories.people.iter_mut().find(|p| p.id == peer) {
                 // Локально кольцо гаснет и в режиме призрака.
                 p.read = p.read.max(id);
-                if stories::may_report(settings::ghost(), p.me) {
+                if stories::may_report(crate::ghost::stories(), p.me) {
                     self.story_send(Request::Seen { peer, id });
                 }
             }
@@ -669,7 +686,7 @@ impl Cielgram {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.audio.stop();
                     this.stop_circle(cx);
-                    this.start_viewer((chat, id), true, window, cx);
+                    this.view_story((chat, id), true, window, cx);
                 }))
                 .children(picture.map(|p| img(crate::photo::file(p)).w(px(96.)).h(px(160.)).object_fit(ObjectFit::Cover)))
                 .children(video.then(|| div().absolute().right(px(6.)).bottom(px(6.)).child(crate::audio::play_mark(12., hsla(0., 0., 1.0, 0.95)))))
@@ -862,7 +879,7 @@ impl Cielgram {
             .child(div().flex_1().min_w_0().rounded_full().px_3().py_1().bg(white(0.1)).child(mac::plain(&self.stories.reply)))
             .child(button("story-send").on_click(cx.listener(|this, _, window, cx| this.story_reply(window, cx))).child(tr("Отправить", "Send")));
         let hint = note.or_else(|| {
-            (settings::ghost() && !me).then(|| tr("Просмотр не отмечается. Ответ и реакция выдадут вас.", "The view is not reported. A reply or reaction gives you away.").to_string())
+            (crate::ghost::stories() && !me).then(|| tr("Просмотр не отмечается. Ответ и реакция выдадут вас.", "The view is not reported. A reply or reaction gives you away.").to_string())
         });
 
         let column = div()

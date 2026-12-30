@@ -337,12 +337,45 @@ pub struct Msg {
     /// Отправлено без звука. Нужно только в миг прихода, поэтому не хранится.
     #[serde(skip)]
     pub silent: bool,
+    /// Сколько раз переслали пост канала.
+    #[serde(default)]
+    pub forwards: i32,
+    /// Чего не видно в пузыре: для «Подробностей» и фильтров.
+    #[serde(default)]
+    pub about: Option<Box<About>>,
+}
+
+/// Служебные события, об уведомлениях которых есть своя настройка.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Happened {
+    Pinned,
+    SignedUp,
+}
+
+/// Сведения о сообщении, которые сам пузырь не показывает.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct About {
+    pub happened: Option<Happened>,
+    /// Когда изменили (Unix); 0 — не меняли.
+    pub edited_at: i64,
+    /// Кто и когда написал пересланное: номер в виде ботов и время.
+    pub origin: i64,
+    pub origin_at: i64,
+    /// Вид файла, его имя, скорость (бит/с) и номер центра данных.
+    pub mime: String,
+    pub file: String,
+    pub bitrate: i64,
+    pub dc: i32,
+    pub size: i64,
+    pub w: i32,
+    pub h: i32,
 }
 
 impl Msg {
     /// Пустое сообщение: основа для демо и проверок.
     pub fn blank(id: i32) -> Msg {
-        Msg { id, chat_id: 1, outgoing: false, sender: String::new(), text: String::new(), date: 0, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false }
+        Msg { id, chat_id: 1, outgoing: false, sender: String::new(), text: String::new(), date: 0, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false, forwards: 0, about: None }
     }
 }
 
@@ -489,6 +522,8 @@ pub enum Cmd {
     Mute { chat: i64, on: bool },
     /// Выключить звук на время.
     MuteFor { chat: i64, seconds: i32 },
+    /// Уведомления: общие настройки, исключения, звуки.
+    Alerts(crate::alerts::Request),
     /// Закрепить чат вверху списка или открепить.
     PinChat { chat: i64, on: bool },
     /// Закрепить или открепить чат внутри папки.
@@ -515,6 +550,12 @@ pub enum Cmd {
     /// Чёткий первый кадр видео вместо мелкой миниатюры.
     VideoFrame { chat: i64, id: i32 },
     Forward { from: i64, to: i64, id: i32 },
+    /// Отправить сообщение ещё раз в тот же чат; `bare` — без «Переслано от».
+    Repeat { chat: i64, ids: Vec<i32>, topic: Option<i32>, bare: bool },
+    /// Отметить прочитанным по просьбе человека, даже в режиме призрака. `max_id` 0 — всё.
+    ReadNow { chat: i64, topic: Option<i32>, max_id: i32 },
+    /// Человек печатает.
+    Typing { chat: i64, topic: Option<i32> },
     Info { chat: i64 },
     /// Спросить последнее сообщение чата для списка.
     Preview { chat: i64 },
@@ -529,6 +570,10 @@ pub enum Cmd {
     CancelUpload,
     /// `topic` — искать только в этой ветке.
     Search { chat: i64, topic: Option<i32>, query: String },
+    /// Сообщения одного человека; `at` — любое его сообщение в этом чате.
+    SearchFrom { chat: i64, who: i64, at: i32 },
+    /// Открыть группу обсуждения канала.
+    Discuss { chat: i64 },
     /// Загрузить историю вокруг сообщения (переход из поиска).
     Jump { chat: i64, id: i32 },
     Pin { chat: i64, topic: Option<i32>, id: i32, pin: bool },
@@ -570,7 +615,8 @@ pub enum Cmd {
     /// Без звука, по расписанию и список запланированных, см. `schedule.rs`.
     Scheduled(crate::schedule::Request),
     Bot(crate::bots::Request),
-    Translate { chat: i64, id: i32, lang: &'static str },
+    /// `text` — для переводчика не из Telegram: Telegram хватает номера сообщения.
+    Translate { chat: i64, id: i32, lang: &'static str, text: Option<String> },
     /// Перевести набранный, ещё не отправленный текст.
     TranslateText { ticket: u64, text: String, lang: &'static str },
     /// Когда собеседник был в сети.
@@ -618,6 +664,8 @@ pub struct ChatInfo {
     /// Число участников группы или канала (0, если неизвестно).
     pub members: i32,
     pub list: Vec<String>,
+    /// Группа обсуждения канала; 0 — нет.
+    pub linked: i64,
 }
 
 /// Что Telegram-часть сообщает окну.
@@ -688,6 +736,9 @@ pub enum Event {
     ReadInbox { chat: i64, unread: i32, max: i32 },
     /// Звук чатов по настройкам Telegram: чат и «без звука».
     Muted(Vec<(i64, bool)>),
+    Alerts(crate::alerts::Reply),
+    /// На моё сообщение поставили реакцию: чат, сообщение, кто и какая.
+    Liked { chat: i64, id: i32, who: i64, name: String, emoji: String },
     /// Поменялись пометки чата; `None` — без изменений.
     ChatFlags { chat: i64, muted: Option<bool>, archived: Option<bool>, unread_mark: Option<bool> },
     /// Сообщение не ушло: возвращаем набранное, чтобы оно не пропало.
@@ -1165,7 +1216,7 @@ mod tests {
 
     #[test]
     fn kept_messages_come_back() {
-        let msg = |id: i32| Msg { id, chat_id: 1, outgoing: false, sender: String::new(), text: format!("{id}"), date: 0, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false };
+        let msg = |id: i32| Msg { id, chat_id: 1, outgoing: false, sender: String::new(), text: format!("{id}"), date: 0, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false, forwards: 0, about: None };
         let mut kept = std::collections::BTreeMap::new();
         kept.insert(2, Msg { deleted: true, ..msg(2) });
         kept.insert(3, Msg { history: vec!["было".into()], ..msg(3) });
@@ -1260,7 +1311,7 @@ mod tests {
             reply_to: Some(3), edited: true,
             spans: vec![Span { range: 0..4, kind: SpanKind::Link("https://x.y".into()) }],
             reactions: vec![Reaction { emoji: "👍".into(), count: 2, mine: true }],
-            service: None, read: true, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false };
+            service: None, read: true, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false, forwards: 0, about: None };
         let json = serde_json::to_string(&vec![m.clone()]).unwrap();
         let back: Vec<Msg> = serde_json::from_str(&json).unwrap();
         assert_eq!(back, vec![m]);

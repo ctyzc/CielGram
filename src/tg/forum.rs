@@ -7,7 +7,7 @@ use crate::lang::tr;
 use std::collections::HashMap;
 
 use grammers_client::{Client, tl};
-use grammers_session::types::PeerRef;
+use grammers_session::types::{PeerId, PeerRef};
 
 use super::{Tx, previews, to_msg};
 use crate::model::{Cmd, Event, Msg, Topic};
@@ -271,15 +271,43 @@ pub(super) async fn search(client: &Client, tx: &Tx, peer: PeerRef, chat: i64, t
     Ok(msgs)
 }
 
+pub(super) fn author(who: i64) -> Option<PeerId> {
+    PeerId::from_bot_api_dialog_id(who)
+}
+
+/// Сообщения одного автора. Участника могли ни разу не видеть отдельно, поэтому адрес ему даёт
+/// его же сообщение `at`.
+pub(super) async fn search_from(client: &Client, tx: &Tx, peer: PeerRef, chat: i64, who: PeerId, at: i32) -> anyhow::Result<Vec<Msg>> {
+    use grammers_session::types::PeerKind;
+    let bare = who.bare_id().unwrap_or_default();
+    let from = match who.kind() {
+        PeerKind::User => tl::types::InputPeerUserFromMessage { peer: peer.into(), msg_id: at, user_id: bare }.into(),
+        PeerKind::Channel if who == peer.id => peer.into(),
+        PeerKind::Channel => tl::types::InputPeerChannelFromMessage { peer: peer.into(), msg_id: at, channel_id: bare }.into(),
+        PeerKind::Chat => peer.into(),
+    };
+    let mut ask = question("", None, tl::enums::MessagesFilter::InputMessagesFilterEmpty, 100, peer);
+    ask.from_id = Some(from);
+    let answer = client.invoke(&ask).await?;
+    let mut msgs = load(client, tx, peer, chat, answer).await?;
+    msgs.reverse();
+    Ok(msgs)
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn find(client: &Client, tx: &Tx, peer: PeerRef, chat: i64, topic: i32, query: &str, filter: tl::enums::MessagesFilter, limit: i32) -> anyhow::Result<Vec<Msg>> {
-    let ask = tl::functions::messages::Search {
+    let answer = client.invoke(&question(query, Some(topic), filter, limit, peer)).await?;
+    load(client, tx, peer, chat, answer).await
+}
+
+fn question(query: &str, topic: Option<i32>, filter: tl::enums::MessagesFilter, limit: i32, peer: PeerRef) -> tl::functions::messages::Search {
+    tl::functions::messages::Search {
         peer: peer.into(),
         q: query.to_string(),
         from_id: None,
         saved_peer_id: None,
         saved_reaction: None,
-        top_msg_id: Some(topic),
+        top_msg_id: topic,
         filter,
         min_date: 0,
         max_date: 0,
@@ -289,9 +317,7 @@ async fn find(client: &Client, tx: &Tx, peer: PeerRef, chat: i64, topic: i32, qu
         max_id: 0,
         min_id: 0,
         hash: 0,
-    };
-    let answer = client.invoke(&ask).await?;
-    load(client, tx, peer, chat, answer).await
+    }
 }
 
 /// Последнее закреплённое сообщение темы.
@@ -303,7 +329,7 @@ pub(super) async fn pinned(client: &Client, tx: &Tx, peer: PeerRef, chat: i64, t
 
 /// Отмечает прочитанными все темы: одной отметкой на чат Telegram этого не делает.
 async fn read_all(client: &Client, peer: PeerRef) -> anyhow::Result<()> {
-    if crate::settings::ghost() {
+    if crate::ghost::reads() {
         return Ok(());
     }
     for t in topics(client, peer).await?.list.iter().filter(|t| t.unread > 0) {
@@ -347,7 +373,7 @@ async fn history(client: &Client, tx: &Tx, peer: PeerRef, chat: i64, topic: i32,
 }
 
 async fn read(client: &Client, peer: PeerRef, topic: i32, max_id: i32) -> anyhow::Result<()> {
-    if !crate::settings::ghost() {
+    if !crate::ghost::reads() {
         client
             .invoke(&tl::functions::messages::ReadDiscussion { peer: peer.into(), msg_id: topic, read_max_id: max_id })
             .await?;
@@ -380,7 +406,7 @@ pub(super) async fn demo(cmd: &Cmd, tx: &Tx, sent: &mut i32) -> bool {
         topic,
         sender_id: 0, views: 0, signature: String::new(), markup: None,
         thread: 0,
-        replies: None, quote: None, silent: false,
+        replies: None, quote: None, silent: false, forwards: 0, about: None,
     };
     match cmd {
         Cmd::Topics { chat } => {

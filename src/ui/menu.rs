@@ -6,8 +6,9 @@ use std::rc::Rc;
 
 use gpui_kit::{assets::IconName, component::input, prelude::FluentBuilder as _, *};
 
-use super::{Cielgram, archive, beside, mac, motion, save_to_downloads, photo_stem};
+use super::{settings_view::Sub, Cielgram, archive, beside, mac, motion, save_to_downloads, photo_stem};
 use crate::{
+    alerts::{Change, Request, Whose},
     lang::tr,
     markup::Style,
     model::{ChatKind, Cmd, MediaKind, Msg},
@@ -52,6 +53,10 @@ pub(super) enum Which {
     Send(i64),
     Attach,
     Input,
+    /// Тема форума: чат и её номер.
+    Topic(i64, i32),
+    /// Общее меню над списком чатов.
+    Quick,
 }
 
 type Action = Rc<dyn Fn(&mut Cielgram, &mut Window, &mut Context<Cielgram>)>;
@@ -63,7 +68,7 @@ pub(super) struct Entry {
     action: Option<Action>,
     sub: Vec<Entry>,
     /// Сочетание клавиш справа.
-    hint: &'static str,
+    pub(super) hint: &'static str,
     /// Черта над пунктом в подменю.
     line: bool,
     /// Вместо значка — аватар чата: номер, имя и картинка.
@@ -73,7 +78,7 @@ pub(super) struct Entry {
 /// Меню — группы пунктов, между группами черта.
 type Groups = Vec<Vec<Entry>>;
 
-fn entry(icon: IconName, label: impl Into<SharedString>, action: impl Fn(&mut Cielgram, &mut Window, &mut Context<Cielgram>) + 'static) -> Entry {
+pub(super) fn entry(icon: IconName, label: impl Into<SharedString>, action: impl Fn(&mut Cielgram, &mut Window, &mut Context<Cielgram>) + 'static) -> Entry {
     Entry { icon, label: label.into(), danger: false, action: Some(Rc::new(action)), sub: Vec::new(), hint: "", line: false, face: None }
 }
 
@@ -88,7 +93,7 @@ fn danger(mut e: Entry) -> Entry {
     e
 }
 
-fn submenu(icon: IconName, label: impl Into<SharedString>, sub: Vec<Entry>) -> Entry {
+pub(super) fn submenu(icon: IconName, label: impl Into<SharedString>, sub: Vec<Entry>) -> Entry {
     Entry { icon, label: label.into(), danger: false, action: None, sub, hint: "", line: false, face: None }
 }
 
@@ -204,6 +209,8 @@ impl Cielgram {
             .or_else(|| self.schedule.menu.map(|(id, at)| (Which::Send(id), at)))
             .or_else(|| self.polls.attach.map(|at| (Which::Attach, at)))
             .or_else(|| self.input_menu.map(|at| (Which::Input, at)))
+            .or_else(|| self.forum.menu.map(|(chat, topic, at)| (Which::Topic(chat, topic), at)))
+            .or_else(|| self.quick_menu.map(|at| (Which::Quick, at)))
     }
 
     pub(super) fn close_popups(&mut self, cx: &mut Context<Self>) {
@@ -215,6 +222,9 @@ impl Cielgram {
         self.schedule.menu = None;
         self.polls.attach = None;
         self.input_menu = None;
+        self.forum.menu = None;
+        self.quick_menu = None;
+        self.attach_hovered = false;
         cx.notify();
     }
 
@@ -234,6 +244,8 @@ impl Cielgram {
                 entry(IconName::ListChecks, tr("Опрос", "Poll"), |this, window, cx| this.open_poll_form(window, cx)),
             ]],
             Which::Input => self.input_entries(cx),
+            Which::Topic(chat, topic) => self.topic_entries(chat, topic),
+            Which::Quick => self.quick_entries(),
         };
         groups.retain(|g| !g.is_empty());
         groups
@@ -369,7 +381,9 @@ impl Cielgram {
             row.action = None;
             row
         });
-        vec![first, content, acts, read.into_iter().collect(), delete.into_iter().collect()]
+        // Полоса с временем прочтения — по выбору в настройках.
+        let read = read.filter(|_| crate::extras::tweak(|t| t.menu.views).visible(self.menu_extended));
+        vec![first, content, acts, self.extra_entries(&m), read.into_iter().collect(), delete.into_iter().collect()]
     }
 
     fn copy_photo_entry(&self, m: &Msg) -> Option<Entry> {
@@ -454,6 +468,49 @@ impl Cielgram {
         }))
     }
 
+    /// «Выключить звук» со сроками или «Включить», и вход в уведомления этого чата или темы.
+    fn mute_entry(&self, whose: Whose, muted: bool) -> Entry {
+        let set = move |until: i32| {
+            move |this: &mut Cielgram, _: &mut Window, _: &mut Context<Cielgram>| this.alerts_request(Request::Set(whose, Change::Until(Some(until))))
+        };
+        let more = lined(entry(IconName::SlidersHorizontal, tr("Настроить…", "Customise…"), move |this, _, cx| this.jump_to_sub(1, Sub::Own(whose), cx)));
+        if muted {
+            let on = set(0);
+            let mut row = submenu(IconName::Bell, tr("Включить звук", "Unmute"), vec![entry(IconName::Bell, tr("Включить", "Turn on"), on), more]);
+            // Щелчок по самой строке сразу включает.
+            row.action = Some(Rc::new(set(0)));
+            return row;
+        }
+        let term = |label: &str, seconds: i32| {
+            entry(IconName::Clock, label.to_string(), move |this: &mut Cielgram, window: &mut Window, cx: &mut Context<Cielgram>| set((crate::days::now() as i32).saturating_add(seconds))(this, window, cx))
+        };
+        let mut sub = vec![
+            term(tr("На 1 час", "For 1 hour"), 3600),
+            term(tr("На 8 часов", "For 8 hours"), 8 * 3600),
+            term(tr("На 1 день", "For 1 day"), 86_400),
+            term(tr("На 3 дня", "For 3 days"), 3 * 86_400),
+        ];
+        if let Whose::Chat(chat) = whose {
+            sub.push(lined(entry(IconName::CalendarClock, tr("До даты…", "Mute until…"), move |this, window, cx| this.mute_until(chat, window, cx))));
+        }
+        sub.push(entry(IconName::BellOff, tr("Навсегда", "Forever"), set(i32::MAX)));
+        sub.push(more);
+        submenu(IconName::BellOff, tr("Выключить звук", "Mute"), sub)
+    }
+
+    fn topic_entries(&self, chat: i64, topic: i32) -> Groups {
+        let Some((t, muted)) = self.topic_of(chat, topic) else { return Vec::new() };
+        let mut main = vec![self.mute_entry(Whose::Topic(chat, topic), muted)];
+        if t.unread > 0 {
+            let max_id = t.top;
+            main.push(entry(IconName::MessageSquare, tr("Отметить прочитанным", "Mark as read"), move |this, _, cx| {
+                this.send_cmd(Cmd::ReadNow { chat, topic: Some(topic), max_id });
+                this.topic_read_elsewhere(chat, topic, max_id, cx);
+            }));
+        }
+        vec![main]
+    }
+
     fn chat_entries(&self, chat: i64) -> Groups {
         let Some(ch) = self.chats.iter().find(|c| c.id == chat) else { return Vec::new() };
         let unread = ch.unread > 0 || ch.unread_mark;
@@ -475,23 +532,9 @@ impl Cielgram {
                 None => this.send_cmd(Cmd::PinChat { chat, on }),
             }
         }));
-        if ch.muted {
-            main.push(entry(IconName::Bell, tr("Включить звук", "Unmute"), move |this, _, _| this.send_cmd(Cmd::Mute { chat, on: false })));
-        } else {
-            let term = |label: &str, seconds: i32| {
-                entry(IconName::Clock, label.to_string(), move |this, _, _| this.send_cmd(Cmd::MuteFor { chat, seconds }))
-            };
-            main.push(submenu(IconName::BellOff, tr("Выключить звук", "Mute"), vec![
-                term(tr("На 1 час", "For 1 hour"), 3600),
-                term(tr("На 8 часов", "For 8 hours"), 8 * 3600),
-                term(tr("На 1 день", "For 1 day"), 86_400),
-                term(tr("На 3 дня", "For 3 days"), 3 * 86_400),
-                lined(entry(IconName::CalendarClock, tr("До даты…", "Mute until…"), move |this, window, cx| this.mute_until(chat, window, cx))),
-                entry(IconName::BellOff, tr("Навсегда", "Forever"), move |this, _, _| this.send_cmd(Cmd::Mute { chat, on: true })),
-            ]));
-        }
+        main.push(self.mute_entry(Whose::Chat(chat), ch.muted));
         // В режиме призрака отметка о прочтении не уходит: не предлагаем действие, которое не сработает.
-        if !(crate::settings::ghost() && ch.unread > 0) {
+        if !(crate::ghost::reads() && ch.unread > 0) {
             let (icon, label) = if unread {
                 (IconName::MessageSquare, tr("Отметить прочитанным", "Mark as read"))
             } else {
@@ -566,7 +609,7 @@ impl Cielgram {
             crate::settings::save();
         })];
         // В режиме призрака отметки о прочтении не уходят.
-        if !crate::settings::ghost() && crate::badges::archive(&self.chats) > 0 {
+        if !crate::ghost::reads() && crate::badges::archive(&self.chats) > 0 {
             rows.push(entry(IconName::CheckCheck, tr("Отметить всё прочитанным", "Mark all as read"), |this, _, _| this.read_archive()));
         }
         vec![rows]
@@ -590,7 +633,7 @@ impl Cielgram {
 
     fn folder_entries(&self, i: usize) -> Groups {
         // В режиме призрака отметки о прочтении не уходят.
-        if crate::settings::ghost() || self.unread_in_folder(i).is_empty() {
+        if crate::ghost::reads() || self.unread_in_folder(i).is_empty() {
             return Vec::new();
         }
         vec![vec![entry(IconName::CheckCheck, tr("Отметить всё прочитанным", "Mark all as read"), move |this, _, _| {
@@ -605,7 +648,7 @@ impl Cielgram {
                     this.send_cmd(Cmd::MarkUnread { chat, on: false });
                 }
             }
-            crate::tray::badge(crate::badges::total(&this.chats, &this.mentions));
+            this.show_badge();
         })]]
     }
 
@@ -685,7 +728,7 @@ impl Cielgram {
         const WIDE: f32 = 40.;
         let chat = self.menu_chat;
         // Ответ про другой чат сюда не попадает: набор берётся по чату самого меню.
-        if self.selected != Some(chat) || m.service.is_some() {
+        if self.selected != Some(chat) || m.service.is_some() || !crate::extras::tweak(|t| t.menu.reactions).visible(self.menu_extended) {
             return None;
         }
         let (quick, all) = crate::reactions::for_message(self.offers.get(&chat)?, &m.reactions);
@@ -957,6 +1000,7 @@ impl Cielgram {
             .opacity(alpha)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_mouse_move(|_, _, cx| cx.stop_propagation())
             .children(reactions)
             .children(list);
         // Растёт из точки внутри меню, немного в стороне от угла у курсора.
@@ -985,6 +1029,13 @@ impl Cielgram {
                 .left_0()
                 .size_full()
                 .occlude()
+                // Открытое наведением закрывается, когда мышь ушла и от кнопки, и от меню.
+                .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _, cx| {
+                    let away = f32::from((ev.position.x - pos.x).abs()).max(f32::from((ev.position.y - pos.y).abs()));
+                    if this.attach_hovered && which == Which::Attach && away > 48. {
+                        this.close_popups(cx);
+                    }
+                }))
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_popups(cx)))
                 .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| this.close_popups(cx)))
                 .child(anchored().anchor(corner).position(at).snap_to_window_with_margin(px(EDGE)).child(card)),

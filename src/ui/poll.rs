@@ -498,6 +498,35 @@ impl Cielgram {
         }
     }
 
+    /// Навели на скрепку: меню открывается, если задержались на ней.
+    pub(super) fn attach_hover(&mut self, over: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.attach_hovered = over;
+        if !over || self.selected.and_then(|c| self.polls.can.get(&c)).is_none_or(|c| !c.0) {
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+            this.update_in(cx, |this, window, cx| {
+                if this.attach_hovered && this.popup().is_none() {
+                    this.polls.attach = Some(window.mouse_position());
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    pub(super) fn emoji_hover(&mut self, over: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !over || self.emoji_open {
+            return;
+        }
+        self.emoji_hovered = true;
+        let _ = window;
+        self.emoji_open = true;
+        cx.notify();
+    }
+
     pub(super) fn open_poll_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.selected else { return };
         let channel = self.polls.can.get(&chat).is_some_and(|c| c.1);

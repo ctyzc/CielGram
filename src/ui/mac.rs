@@ -1,5 +1,7 @@
 //! Детали оформления «как в macOS»: кнопки окна, капсулы, круглые кнопки, аватары.
 
+use std::rc::Rc;
+
 use gpui_kit::{
     assets::IconName,
     component::{
@@ -145,7 +147,7 @@ mod initial_tests {
 pub(super) fn avatar(id: i64, name: &str, picture: Option<std::path::PathBuf>, size: f32) -> Div {
     let (top, bottom) = colors(id);
     let initial = initial(name);
-    let radius = crate::extras::avatar_shape().radius(size);
+    let radius = crate::extras::avatar_radius(size);
     // У «Ответов» вместо фото стрелка.
     let replies = id == crate::replies::CHAT;
     let picture = picture.filter(|_| !replies);
@@ -187,7 +189,7 @@ impl Cielgram {
                 .hover(|s| s.bg(hsla(0., 0., 1., 0.07)))
                 .child(icon(name, 22., if on { theme::FG } else { theme::SUB }))
         };
-        let unread = crate::badges::folder(&self.chats, None, &self.mentions);
+        let unread = crate::badges::folder(&self.chats, None, &self.mentions, true);
         div()
             .absolute()
             .bottom(px(12.))
@@ -212,7 +214,7 @@ impl Cielgram {
                 |this, _, _, cx| {
                     this.contacts_open = false;
                     this.settings_open = false;
-                    this.folder = 0;
+                    this.folder = this.home_folder();
                     cx.notify();
                 },
             )))
@@ -370,6 +372,20 @@ impl RenderOnce for Switch {
             true => theme::SWITCH_ON,
             false => theme::out_bg(),
         };
+        // Как в Material: у выключенного рамка и маленькая ручка, у включённого — большая.
+        if crate::extras::tweak(|t| t.material_switch) {
+            let knob = 10. + 6. * v;
+            let ink = if on && !theme::out_dark() { theme::OUT_FG } else if on { theme::SWITCH_KNOB } else { theme::SUB };
+            return div()
+                .relative()
+                .w(px(40.))
+                .h(px(22.))
+                .flex_none()
+                .rounded_full()
+                .child(div().absolute().top_0().left_0().size_full().rounded_full().border_2().border_color(c(theme::SUB)).opacity(1. - v))
+                .child(div().absolute().top_0().left_0().size_full().rounded_full().bg(c(track)).opacity(v))
+                .child(div().absolute().top(px((22. - knob) / 2.)).left(px(11. + 18. * v - knob / 2.)).size(px(knob)).rounded_full().bg(c(ink)));
+        }
         div()
             .relative()
             .w(px(44.))
@@ -390,6 +406,94 @@ impl RenderOnce for Switch {
                     .bg(c(if on && !theme::out_dark() { theme::OUT_FG } else { theme::SWITCH_KNOB })),
             )
     }
+}
+
+/// Ползунок: доля от 0 до 1. `set` зовётся на каждый сдвиг, `done` — когда ручку отпустили.
+pub(super) fn slider(id: impl Into<ElementId>, at: f32, set: impl Fn(f32, &mut Window, &mut App) + 'static, done: impl Fn(&mut Window, &mut App) + 'static) -> Slider {
+    Slider { id: id.into(), at: at.clamp(0., 1.), set: Rc::new(set), done: Rc::new(done) }
+}
+
+#[derive(IntoElement)]
+pub(super) struct Slider {
+    id: ElementId,
+    at: f32,
+    set: Rc<dyn Fn(f32, &mut Window, &mut App)>,
+    done: Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
+const KNOB: f32 = 16.;
+
+/// Доля под указателем: края ручки не выходят за дорожку.
+fn slid(x: Pixels, track: Bounds<Pixels>) -> f32 {
+    let room = (track.size.width - px(KNOB)).max(px(1.));
+    ((x - track.origin.x - px(KNOB / 2.)) / room).clamp(0., 1.)
+}
+
+impl RenderOnce for Slider {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // Где дорожка и держат ли ручку.
+        let state = window.use_keyed_state(self.id.clone(), cx, |_, _| (Bounds::<Pixels>::default(), false));
+        let at = self.at;
+        let (down, set, moving, done) = (state.clone(), self.set.clone(), self.set, self.done);
+        let line = |color: u32| div().absolute().top(px((KNOB - 4.) / 2.)).left_0().h(px(4.)).rounded_full().bg(c(color));
+        div()
+            .id(self.id)
+            .relative()
+            .w_full()
+            .h(px(KNOB))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, move |ev, window, cx| {
+                cx.stop_propagation();
+                let track = down.update(cx, |s, _| {
+                    s.1 = true;
+                    s.0
+                });
+                set(slid(ev.position.x, track), window, cx);
+            })
+            .child(line(theme::SWITCH_OFF).w_full())
+            .child(line(if theme::out_dark() { theme::SWITCH_ON } else { theme::out_bg() }).w(relative(at)))
+            .child(
+                // Ручка ездит по дорожке, укороченной на свою ширину.
+                div().absolute().top_0().left_0().h_full().w_full().pr(px(KNOB)).child(
+                    div().relative().size_full().child(div().absolute().top_0().left(relative(at)).size(px(KNOB)).rounded_full().bg(c(theme::SWITCH_KNOB))),
+                ),
+            )
+            .child(
+                canvas(
+                    |bounds, _, _| bounds,
+                    move |_, bounds, window, cx| {
+                        if state.read(cx).0 != bounds {
+                            state.update(cx, |s, _| s.0 = bounds);
+                        }
+                        let held = state.clone();
+                        window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Bubble && held.read(cx).1 && ev.pressed_button == Some(MouseButton::Left) {
+                                moving(slid(ev.position.x, bounds), window, cx);
+                            }
+                        });
+                        window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                            if phase == DispatchPhase::Capture && state.read(cx).1 {
+                                state.update(cx, |s, _| s.1 = false);
+                                done(window, cx);
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+    }
+}
+
+/// Строка карточки с ползунком под подписью, справа — нынешнее значение.
+pub(super) fn slider_row(label: &str, value: String, slider: Slider) -> AnyElement {
+    div()
+        .px(px(theme::ROW_INSET))
+        .py_2()
+        .text_size(theme::text(theme::T_SETTING))
+        .child(div().flex().justify_between().gap_4().child(label.to_string()).child(div().text_color(c(theme::SUB)).child(value)))
+        .child(div().pt_2().pb_1().child(slider))
+        .into_any_element()
 }
 
 /// Окно поверх затемнения. `priority` — кто кого перекрывает.

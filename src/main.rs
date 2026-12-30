@@ -25,6 +25,10 @@ mod rates;
 mod reactions;
 mod replies;
 mod seen;
+mod alerts;
+mod chime;
+mod ghost;
+mod web;
 mod groups;
 mod history_cache;
 mod icons;
@@ -55,7 +59,9 @@ mod sticker_lottie;
 mod stories;
 mod stream;
 mod tg;
+mod translators;
 mod tray;
+mod tweaks;
 mod taskbar;
 mod theme;
 mod ui;
@@ -105,6 +111,7 @@ fn main() {
     // Настройки нужны раньше сети: режим призрака должен действовать с первого запроса.
     settings::load(&data_dir());
     extras::load(&data_dir());
+    alerts::load(&data_dir());
     // Кэш картинок и видео зашифрован; всё, что лежит открытым (от прошлых сборок), стирается.
     // Демо берёт случайный ключ и чужое не трогает.
     if std::env::var_os("CIEL_DEMO").is_none() {

@@ -33,7 +33,8 @@ impl Cielgram {
     pub(super) fn translate_click(&mut self, chat: i64, id: i32, text: &str, cx: &mut Context<Self>) {
         if self.translations.borrow_mut().click(chat, id, text) {
             let lang = crate::settings::language();
-            let _ = self.tg.cmds.send(Cmd::Translate { chat, id, lang });
+            let own = crate::extras::tweak(|t| t.translator) == crate::tweaks::Translator::Telegram;
+            self.send_cmd(Cmd::Translate { chat, id, lang, text: (!own).then(|| text.to_string()) });
         }
         self.refresh_list(false, false, cx);
     }

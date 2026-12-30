@@ -1,8 +1,8 @@
 //! Режим стримера: окна программы не попадают в захват экрана (снимки, запись, трансляции).
 //! На самом экране всё остаётся как есть.
 //!
-//! Раньше режим ещё подменял имена, номера, аватарки и превью. Это убрано; функции ниже
-//! возвращают данные без изменений и оставлены, пока их вызовы не вычищены из окна.
+//! Через функции ниже проходят все имена и тексты по пути на экран. Здесь же из них убирается
+//! «зальго»: нагромождение значков над и под буквами, которое лезет на соседние строки.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -13,30 +13,51 @@ pub fn on() -> bool {
     false
 }
 
+/// Текст без «зальго», если оно не нужно.
+pub fn tidy(text: String) -> String {
+    match crate::extras::tweak(|t| t.no_zalgo) {
+        true => crate::tweaks::clean(&text).unwrap_or(text),
+        false => text,
+    }
+}
+
 pub fn chat_name(_hide: bool, chat: &Chat) -> String {
-    chat.name.clone()
+    tidy(chat.name.clone())
 }
 
 pub fn chat(_hide: bool, chat: &Chat) -> Chat {
-    chat.clone()
+    let mut chat = chat.clone();
+    chat.name = tidy(chat.name);
+    chat
 }
 
 pub fn person(_hide: bool, _id: i64, name: &str) -> String {
-    name.to_string()
+    tidy(name.to_string())
 }
 
-pub fn message(_hide: bool, _m: &mut Msg) {}
+/// Очищенный текст той же длины в байтах: участки оформления остаются на местах.
+pub fn message(_hide: bool, m: &mut Msg) {
+    if crate::extras::tweak(|t| t.no_zalgo) {
+        for text in [&mut m.text, &mut m.sender] {
+            if let Some(clean) = crate::tweaks::clean(text) {
+                *text = clean;
+            }
+        }
+    }
+}
 
 pub fn preview(_hide: bool, text: String) -> String {
-    text
+    tidy(text)
 }
 
 pub fn notification(_hide: bool, name: String, body: String) -> (String, String) {
-    (name, body)
+    (tidy(name), tidy(body))
 }
 
 pub fn info(_hide: bool, info: &ChatInfo) -> ChatInfo {
-    info.clone()
+    let mut info = info.clone();
+    info.about = tidy(info.about);
+    info
 }
 
 /// Окна демо-режима можно оставить видимыми для снимков.

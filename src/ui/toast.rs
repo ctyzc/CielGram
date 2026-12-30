@@ -23,8 +23,6 @@ const WIDTH: f32 = 320.;
 const HEIGHT: f32 = 86.;
 const GAP: f32 = 8.;
 const MARGIN: f32 = 12.;
-/// Больше стопка не растёт: самое старое уступает место.
-const LIMIT: usize = 3;
 /// Сколько окошко висит после того, как человек зашевелился.
 const STAY: Duration = Duration::from_secs(5);
 const TICK: Duration = Duration::from_millis(100);
@@ -79,7 +77,7 @@ fn demo(cx: &mut Context<Cielgram>) {
     cx.spawn(async move |_, cx| {
         cx.background_executor().timer(Duration::from_secs(2)).await;
         crate::tray::notify(1, "Анна", "привет! ты где?");
-        crate::tray::notify_from(2, "Рабочий чат", Some("Борис"), "Скинул макет, посмотри, когда будет минутка", false);
+        crate::tray::post(Note { account: crate::tray::account(), chat: 2, title: "Рабочий чат".into(), sender: Some("Борис".into()), text: "Скинул макет, посмотри, когда будет минутка".into(), silent: false, tone: None });
         crate::tray::notify(3, "Очень длинное название канала, которое не помещается", "И очень длинный текст сообщения, который должен переноситься на вторую строку и обрываться многоточием в конце 🙂");
     })
     .detach();
@@ -93,30 +91,30 @@ fn busy() -> bool {
     asked && matches!(state, QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE)
 }
 
-/// Тот же звук, что был у уведомлений Windows.
-fn sound() {
-    use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ALIAS, SND_ASYNC, SND_NODEFAULT};
-    let name: Vec<u16> = "Notification.Default\0".encode_utf16().collect();
-    unsafe { PlaySoundW(name.as_ptr(), std::ptr::null_mut(), SND_ALIAS | SND_ASYNC | SND_NODEFAULT) };
-}
-
 fn show(note: Note, picture: Option<PathBuf>, cx: &mut App) {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     let demo = crate::desktop::demo();
+    let now = crate::alerts::get();
     if !demo {
-        if busy() {
+        if !now.over_fullscreen && busy() {
             return;
         }
-        if !note.silent {
-            sound();
+        if !note.silent && now.sound {
+            crate::chime::play(note.tone.and_then(crate::tg::tone_file), now.volume);
         }
     }
     // Демо не вылезает на главный экран.
     let main = cx.primary_display().map(|d| d.id());
-    let display = cx.displays().into_iter().find(|d| demo && Some(d.id()) != main).or_else(|| cx.primary_display());
+    let mut others = cx.displays().into_iter().filter(|d| Some(d.id()) != main);
+    let chosen = if demo { Some(0) } else { usize::from(now.display).checked_sub(1) };
+    // Экран могли отключить: тогда на основном.
+    let display = chosen.and_then(|i| others.nth(i)).or_else(|| cx.primary_display());
     let Some(display) = display else { return };
     let area = display.visible_bounds();
-    let corner = point(area.origin.x + area.size.width - px(WIDTH + MARGIN), area.origin.y + area.size.height - px(HEIGHT + MARGIN));
+    let corner = point(
+        if now.corner.left() { area.origin.x + px(MARGIN) } else { area.origin.x + area.size.width - px(WIDTH + MARGIN) },
+        if now.corner.top() { area.origin.y + px(MARGIN) } else { area.origin.y + area.size.height - px(HEIGHT + MARGIN) },
+    );
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::new(corner, size(px(WIDTH), px(HEIGHT))))),
         display_id: Some(display.id()),
@@ -171,7 +169,7 @@ fn keep_in_background(hwnd: HWND) {
 fn add(new: Open, cx: &mut App) {
     let extra = OPEN.with_borrow_mut(|open| {
         open.push(new);
-        let over = open.len().saturating_sub(LIMIT);
+        let over = open.len().saturating_sub(usize::from(crate::alerts::get().count.max(1)));
         open.drain(..over).collect::<Vec<_>>()
     });
     extra.iter().for_each(destroy);
@@ -201,7 +199,7 @@ pub(super) fn dismiss(chat: i64, cx: &mut App) {
     close(|o| o.account == account && o.chat == chat, cx);
 }
 
-/// Расставляет окошки стопкой от правого нижнего угла, новое — внизу.
+/// Расставляет окошки стопкой от выбранного угла, новое — у самого края.
 fn restack(cx: &mut App) {
     // Отдельной задачей: перемещение окна сразу зовёт обработчики GPUI, пока приложение занято.
     cx.foreground_executor()
@@ -233,8 +231,10 @@ unsafe fn put(hwnd: HWND, place: i32) {
         let scale = GetDpiForWindow(hwnd) as f32 / 96.;
         let (gap, margin) = ((GAP * scale) as i32, (MARGIN * scale) as i32);
         // Вокруг карточки у окна есть невидимые поля: отступы считаются от самой карточки.
-        let x = monitor.rcWork.right - margin - card.right - (start.x - own.left);
-        let y = monitor.rcWork.bottom - margin - card.bottom - place * (card.bottom + gap) - (start.y - own.top);
+        let corner = crate::alerts::get().corner;
+        let shift = place * (card.bottom + gap);
+        let x = if corner.left() { monitor.rcWork.left + margin } else { monitor.rcWork.right - margin - card.right } - (start.x - own.left);
+        let y = if corner.top() { monitor.rcWork.top + margin + shift } else { monitor.rcWork.bottom - margin - card.bottom - shift } - (start.y - own.top);
         SetWindowPos(hwnd, std::ptr::null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 }
@@ -348,9 +348,10 @@ impl Render for Toast {
                         close(|o| o.id == id, cx);
                     }),
             );
-        // Въезжает справа, гаснет на месте.
-        div().size_full().opacity(shown).child(motion::enter(div().size_full().relative().child(card), "toast-enter", theme::SLIDE, |el, t| {
-            el.left(px((1. - t) * 40.)).opacity(t)
+        // Въезжает от края экрана, гаснет на месте.
+        let from = if crate::alerts::get().corner.left() { -40. } else { 40. };
+        div().size_full().opacity(shown).child(motion::enter(div().size_full().relative().child(card), "toast-enter", theme::SLIDE, move |el, t| {
+            el.left(px((1. - t) * from)).opacity(t)
         }))
     }
 }

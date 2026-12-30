@@ -115,7 +115,7 @@ impl Cielgram {
             .into_iter()
             .flatten()
             .filter(|m| m.media.as_ref().is_some_and(|i| i.kind == MediaKind::Photo))
-            .filter(|m| !filters.hides(m.chat_id, m.id, m.outgoing, &m.text))
+            .filter(|m| !filters.hides(m))
             .map(|m| m.id)
             .collect()
     }

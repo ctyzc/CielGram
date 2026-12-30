@@ -152,8 +152,14 @@ impl Cielgram {
         if self.comments.on(chat) {
             return div().flex_none().px_3().pt_2().pb_3().flex().justify_center().text_sm().text_color(c(theme::SUB)).child(tr("Писать в это обсуждение нельзя", "You cannot write in this discussion"));
         }
+        let linked = self.info.get(&chat).map_or(0, |i| i.linked);
+        let discuss = match crate::extras::tweak(|t| t.channel_button) {
+            crate::tweaks::ChannelButton::Hide => return div().flex_none().h(px(12.)),
+            crate::tweaks::ChannelButton::Mute => false,
+            crate::tweaks::ChannelButton::Discuss => linked != 0,
+        };
         let muted = self.chats.iter().any(|c| c.id == chat && c.muted);
-        let label = if muted { tr("Включить звук", "Unmute") } else { tr("Выключить звук", "Mute") };
+        let label = if discuss { tr("Обсуждение", "Discuss") } else if muted { tr("Включить звук", "Unmute") } else { tr("Выключить звук", "Mute") };
         // Кнопка-«таблетка» по центру, как в канале на macOS.
         div().flex_none().px_3().pt_1().pb_3().flex().justify_center().child(
             mac::capsule()
@@ -169,7 +175,12 @@ impl Cielgram {
                 .hover(|s| s.opacity(0.85))
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let _ = this.tg.cmds.send(Cmd::Mute { chat, on: !muted });
+                    if discuss {
+                        this.asked = Some(this.selected);
+                        this.send_cmd(Cmd::Discuss { chat });
+                    } else {
+                        this.send_cmd(Cmd::Mute { chat, on: !muted });
+                    }
                     cx.notify();
                 })),
         )

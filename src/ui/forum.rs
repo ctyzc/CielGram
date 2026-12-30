@@ -37,6 +37,10 @@ pub(super) struct Forum {
     tabs: ScrollHandle,
     /// Группы, чей список тем скоро перечитаем.
     stale: HashSet<i64>,
+    /// Группы, чьи темы уже спросили ради счётчика.
+    counted: HashSet<i64>,
+    /// Меню темы: чат, тема и место.
+    pub(super) menu: Option<(i64, i32, Point<Pixels>)>,
 }
 
 impl Cielgram {
@@ -334,7 +338,7 @@ impl Cielgram {
         // Номера сообщений старой группы к теме не относятся.
         let last = self.msgs.get(&chat).and_then(|l| l.last()).map(|m| m.id).filter(|id| !crate::migrated::is_old(*id));
         if let Some(max_id) = last {
-            if self.is_forum(chat) && !crate::settings::ghost() {
+            if self.is_forum(chat) && !crate::ghost::reads() {
                 let seen = self.forum.seen.entry((chat, topic)).or_insert(0);
                 *seen = (*seen).max(max_id);
             }
@@ -343,6 +347,13 @@ impl Cielgram {
     }
 
     /// Отмечает прочитанным весь чат, у форума — каждую его тему. Счётчик чата снимает вызвавший.
+    /// Темы форума прочитаны — только в окне.
+    pub(super) fn topics_seen(&mut self, chat: i64) {
+        for t in self.forum.topics.get_mut(&chat).into_iter().flatten() {
+            t.unread = 0;
+        }
+    }
+
     pub(super) fn mark_all_read(&mut self, chat: i64) {
         let _ = self.tg.cmds.send(Cmd::MarkRead { chat });
         if self.is_forum(chat) {
@@ -410,7 +421,7 @@ impl Cielgram {
                 self.topic_draft(chat, topic, text, window, cx);
             }
         }
-        crate::tray::badge(crate::badges::total(&self.chats, &self.mentions));
+        self.show_badge();
     }
 
     /// Мои сообщения в теме прочитаны.
@@ -471,9 +482,36 @@ impl Cielgram {
         }
     }
 
+    /// Без звука ли тема сейчас.
     fn topic_quiet(&self, chat: i64, quiet: Option<i32>) -> bool {
         let muted = self.chats.iter().any(|c| c.id == chat && c.muted);
         topic_muted(quiet, muted, crate::days::now())
+    }
+
+    /// Непрочитанное в темах со звуком. `None` — не форум или его темы ещё не известны.
+    pub(super) fn loud_topics(&self, c: &crate::model::Chat) -> Option<i32> {
+        let list = self.forum.topics.get(&c.id).filter(|_| c.forum)?;
+        Some(list.iter().filter(|t| !topic_muted(t.quiet, c.muted, crate::days::now())).map(|t| t.unread).sum())
+    }
+
+    /// Темы форумов с непрочитанным: без них не узнать, что из него со звуком.
+    pub(super) fn count_forums(&mut self) {
+        const AT_ONCE: usize = 10;
+        let unknown: Vec<i64> = self.chats.iter().filter(|c| c.forum && c.unread > 0 && !c.archived && !self.forum.topics.contains_key(&c.id)).map(|c| c.id).collect();
+        for chat in unknown.into_iter().take(AT_ONCE) {
+            if self.forum.counted.insert(chat) {
+                self.send_cmd(Cmd::Topics { chat });
+            }
+        }
+    }
+
+    pub(super) fn topic_name(&self, chat: i64, topic: i32) -> Option<String> {
+        self.forum.topics.get(&chat)?.iter().find(|t| t.id == topic).map(|t| topic_name(privacy::on(), t))
+    }
+
+    pub(super) fn topic_of(&self, chat: i64, topic: i32) -> Option<(&Topic, bool)> {
+        let t = self.forum.topics.get(&chat)?.iter().find(|t| t.id == topic)?;
+        Some((t, self.topic_quiet(chat, t.quiet)))
     }
 
     /// Уведомление называет и тему, а щелчок по нему её откроет.
@@ -619,6 +657,10 @@ impl Cielgram {
             .cursor_pointer()
             .hover(|s| s.bg(c(theme::DIALOG_OVER)))
             .on_click(cx.listener(move |this, _, window, cx| this.enter_topic(chat, id, window, cx)))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                this.close_popups(cx);
+                this.forum.menu = Some((chat, id, ev.position));
+            }))
             .children((!last_row).then(|| div().absolute().bottom_0().left(px(58.)).right(px(10.)).h(px(1.)).bg(c(theme::SEPARATOR))))
             .child(topic_icon(t, 36.))
             .child(

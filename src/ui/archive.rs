@@ -47,8 +47,13 @@ impl Cielgram {
         if crate::settings::archive_expanded() { row } else { COLLAPSED }
     }
 
+    /// Папка, с которой начинается список: 0 — «Все чаты», если её не убрали.
+    pub(super) fn home_folder(&self) -> usize {
+        usize::from(!self.folders.is_empty() && crate::extras::tweak(|t| t.hide_all_chats))
+    }
+
     pub(super) fn open_archive(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.folder = if on { ARCHIVE } else { 0 };
+        self.folder = if on { ARCHIVE } else { self.home_folder() };
         self.stories.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     }
@@ -65,7 +70,7 @@ impl Cielgram {
     /// Пустой архив (и без скрытых историй) не держим открытым.
     pub(super) fn leave_empty_archive(&mut self) {
         if self.folder == ARCHIVE && !self.chats.iter().any(|ch| ch.archived) && !self.stories.any_hidden() {
-            self.folder = 0;
+            self.folder = self.home_folder();
         }
     }
 
@@ -162,7 +167,7 @@ impl Cielgram {
                 let _ = self.tg.cmds.send(Cmd::MarkUnread { chat: ch.id, on: false });
             }
         }
-        crate::tray::badge(badges::total(&self.chats, &self.mentions));
+        self.show_badge();
     }
 }
 

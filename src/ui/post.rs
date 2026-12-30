@@ -41,7 +41,8 @@ fn square(path: PathBuf, size: f32) -> impl IntoElement {
 
 /// Рамка ответа: полоса слева, бледная подложка, миниатюра, имя и строка сообщения.
 pub(super) fn quote(q: Quoted, outgoing: bool, weak: &WeakEntity<Cielgram>) -> Div {
-    let ink = if outgoing { theme::out_date() } else { mac::colors(q.seed).0 };
+    let plain = crate::extras::tweak(|t| t.plain_replies);
+    let ink = if outgoing { theme::out_date() } else if plain { theme::SUB } else { mac::colors(q.seed).0 };
     let id = q.id;
     let weak = weak.clone();
     div()

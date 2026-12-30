@@ -232,6 +232,17 @@ impl Cielgram {
         cx.notify();
     }
 
+    /// Вход в управление из шапки чата: только там, где есть права.
+    pub(super) fn admin_button(&self, chat: i64, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        if !crate::extras::tweak(|t| t.admin_shortcuts) || !self.manage.allowed(chat) {
+            return None;
+        }
+        Some(mac::icon_button("admin-open", IconName::Shield).on_click(cx.listener(move |this, _, window, cx| {
+            this.info_open = true;
+            this.manage_open(chat, window, cx);
+        })))
+    }
+
     fn manage_info(&self) -> Option<&Info> {
         self.manage.info.get(&self.manage.screen.as_ref()?.chat)
     }

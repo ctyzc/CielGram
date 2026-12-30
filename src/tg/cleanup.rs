@@ -5,7 +5,7 @@ use grammers_session::types::{PeerKind, PeerRef};
 
 use std::collections::HashMap;
 
-use super::{Tx, migrated, previews, to_msg};
+use super::{Tx, migrated};
 use crate::{
     lang::tr,
     migrated::{old_id, split},
@@ -28,14 +28,7 @@ pub(super) async fn run(client: &Client, tx: &Tx, refs: &HashMap<i64, PeerRef>, 
             }
             parts.extend(new.chunks(100).map(|part| (source, part.to_vec())));
             for (source, part) in parts {
-                for m in client.forward_messages(target, &part, source).await?.into_iter().flatten() {
-                    if let Some(p) = previews() {
-                        p.want(client, tx, to, &m);
-                    }
-                    let mut msg = to_msg(&m);
-                    msg.chat_id = to;
-                    let _ = tx.send(Event::New(msg)).await;
-                }
+                super::manner::forward(client, tx, to, target, source, &part, None, false).await?;
             }
         }
         Cmd::DeleteMany { chat, ids, revoke } => {

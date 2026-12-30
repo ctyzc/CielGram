@@ -16,6 +16,8 @@ pub struct How {
     pub silent: bool,
     /// Когда отправить (Unix); `None` — сразу.
     pub at: Option<i64>,
+    /// Время выбрала программа (режим призрака), оно нарочно совсем близко.
+    pub soon: bool,
 }
 
 #[derive(Debug)]

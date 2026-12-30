@@ -492,7 +492,6 @@ pub(super) fn smooth_wheel() -> impl IntoElement {
 pub(super) struct State {
     pub menu: Leaving<(super::menu::Which, Point<Pixels>)>,
     pub forward: Leaving<(i64, i32)>,
-    pub filters: Leaving<()>,
     pub invite: Leaving<crate::find::Preview>,
     pub kept: Leaving<super::kept_view::Sheet>,
     pub story_post: Leaving<super::story_post::Form>,

@@ -4,6 +4,63 @@ use crate::lang::tr;
 use crate::model::{MediaInfo, MediaKind};
 use grammers_client::tl::enums::{MessageAction as A, MessageMedia as M, PhoneCallDiscardReason as R};
 
+/// Сведения для «Подробностей» и фильтров; `None` — рассказать нечего.
+pub(super) fn about(message: &grammers_client::tl::enums::Message) -> Option<Box<crate::model::About>> {
+    use grammers_client::tl::enums as e;
+    if let e::Message::Service(raw) = message {
+        let happened = match raw.action {
+            A::PinMessage => crate::model::Happened::Pinned,
+            A::ContactSignUp => crate::model::Happened::SignedUp,
+            _ => return None,
+        };
+        return Some(Box::new(crate::model::About { happened: Some(happened), ..Default::default() }));
+    }
+    let e::Message::Message(raw) = message else { return None };
+    let mut a = crate::model::About { edited_at: raw.edit_date.filter(|_| !raw.edit_hide).map_or(0, i64::from), ..Default::default() };
+    if let Some(e::MessageFwdHeader::Header(h)) = &raw.fwd_from {
+        a.origin = h.from_id.as_ref().map_or(0, |p| super::faces::peer_id(p).bot_api_dialog_id_unchecked());
+        a.origin_at = i64::from(h.date);
+    }
+    match &raw.media {
+        Some(e::MessageMedia::Photo(m)) => {
+            if let Some(e::Photo::Photo(p)) = &m.photo {
+                a.dc = p.dc_id;
+                a.mime = "image/jpeg".into();
+                for s in &p.sizes {
+                    let (w, h, size) = match s {
+                        e::PhotoSize::Size(x) => (x.w, x.h, x.size),
+                        e::PhotoSize::Progressive(x) => (x.w, x.h, x.sizes.iter().copied().max().unwrap_or(0)),
+                        _ => continue,
+                    };
+                    if i64::from(w) * i64::from(h) > i64::from(a.w) * i64::from(a.h) {
+                        (a.w, a.h, a.size) = (w, h, i64::from(size));
+                    }
+                }
+            }
+        }
+        Some(e::MessageMedia::Document(m)) => {
+            if let Some(e::Document::Document(d)) = &m.document {
+                (a.dc, a.mime, a.size) = (d.dc_id, d.mime_type.clone(), d.size);
+                let mut seconds = 0.;
+                for x in &d.attributes {
+                    match x {
+                        e::DocumentAttribute::Filename(x) => a.file = x.file_name.clone(),
+                        e::DocumentAttribute::Video(x) => (a.w, a.h, seconds) = (x.w, x.h, x.duration),
+                        e::DocumentAttribute::ImageSize(x) => (a.w, a.h) = (x.w, x.h),
+                        e::DocumentAttribute::Audio(x) => seconds = f64::from(x.duration),
+                        _ => {}
+                    }
+                }
+                if seconds > 0. {
+                    a.bitrate = (d.size as f64 * 8. / seconds) as i64;
+                }
+            }
+        }
+        _ => {}
+    }
+    (a != crate::model::About::default()).then(|| Box::new(a))
+}
+
 /// Что написать вместо вложения, которое не умеем показать. `None` — показывать нечего:
 /// это карточка ссылки или пустое место, либо вложение рисуется другим кодом.
 pub(super) fn unsupported(media: &M) -> Option<String> {

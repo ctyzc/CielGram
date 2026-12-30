@@ -8,7 +8,7 @@ use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
 use super::{Cielgram, mac};
 use crate::{
     calc::{self, Found},
-    extras::{self, AvatarShape, Density, DoubleClick, IconSet, Tone, Wallpaper},
+    extras::{self, Density, DoubleClick, IconSet, Tone, Wallpaper},
     lang::tr,
     model::{ChatKind, Cmd, Msg},
     rates,
@@ -96,7 +96,7 @@ pub(super) fn wallpaper() -> Option<Div> {
 }
 
 /// Кнопка выбора одного из вариантов.
-fn pill(id: (&'static str, usize), label: &str, chosen: bool) -> Stateful<Div> {
+pub(super) fn pill(id: (&'static str, usize), label: &str, chosen: bool) -> Stateful<Div> {
     div()
         .id(id)
         .px_2()
@@ -110,14 +110,14 @@ fn pill(id: (&'static str, usize), label: &str, chosen: bool) -> Stateful<Div> {
 }
 
 /// Строка карточки с рядом вариантов под подписью.
-fn choice(label: &str, pills: Vec<Stateful<Div>>) -> AnyElement {
+pub(super) fn choice(label: &str, pills: Vec<Stateful<Div>>) -> AnyElement {
     div().px_3().py_2().text_size(theme::text(theme::T_SETTING)).child(div().child(label.to_string())).child(div().mt_1().flex().flex_wrap().gap_1().children(pills)).into_any_element()
 }
 
 impl Cielgram {
     // ---- настройки ----
 
-    fn extra_toggle(&self, key: &'static str, label: &str, hint: &str, on: bool, set: fn(&mut extras::Extras, bool), cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn extra_toggle(&self, key: &'static str, label: &str, hint: &str, on: bool, set: fn(&mut extras::Extras, bool), cx: &mut Context<Self>) -> AnyElement {
         mac::row()
             .id(key)
             .cursor_pointer()
@@ -130,7 +130,7 @@ impl Cielgram {
             .into_any_element()
     }
 
-    fn extras_changed(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn extras_changed(&mut self, cx: &mut Context<Self>) {
         if !extras::get().translate_button {
             self.extra.draft = None;
         }
@@ -143,6 +143,12 @@ impl Cielgram {
     }
 
     pub(super) fn extras_cards(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = self.own_cards(cx);
+        out.extend(self.tweak_cards(cx));
+        out
+    }
+
+    fn own_cards(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let now = extras::get();
 
         let mut input = vec![self.extra_toggle(
@@ -222,9 +228,10 @@ impl Cielgram {
             .into_any_element(),
             mac::section_title(tr("Перевод", "Translation")).into_any_element(),
             mac::card(translation).into_any_element(),
+            mac::card(vec![self.translator_row(cx)]).into_any_element(),
             mac::note(tr(
-                "Переводит сам Telegram: набранный текст уходит ему, когда вы нажимаете кнопку.",
-                "Telegram does the translating: the typed text goes to Telegram when you press the button.",
+                "Текст уходит выбранному переводчику, только когда вы нажимаете «Перевести». Telegram без Premium переводит не всё; Google и Яндекс увидят текст сообщения.",
+                "The text goes to the chosen translator only when you press “Translate”. Telegram without Premium does not translate everything; Google and Yandex will see the text of the message.",
             ))
             .into_any_element(),
             mac::section_title(tr("Двойной щелчок по сообщению", "Double click on a message")).into_any_element(),
@@ -232,7 +239,6 @@ impl Cielgram {
             mac::section_title(tr("Сообщения и профиль", "Messages and profile")).into_any_element(),
             mac::card(vec![
                 self.extra_toggle("x-seconds", tr("Время с секундами", "Time with seconds"), "", now.seconds, |e, v| e.seconds = v, cx),
-                self.extra_toggle("x-id", tr("ID в профиле", "ID in the profile"), tr("Щелчок по нему копирует", "Click it to copy"), now.show_id, |e, v| e.show_id = v, cx),
                 self.extra_toggle(
                     "x-seen",
                     tr("Когда был(а) в сети", "Last seen"),
@@ -247,7 +253,7 @@ impl Cielgram {
     }
 
     /// Одна настройка из нескольких вариантов: выбор сразу виден и записан.
-    fn options<T: Copy + PartialEq + 'static>(&self, key: &'static str, chosen: T, list: &[(T, &str)], set: fn(&mut extras::Extras, T), cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+    pub(super) fn options<T: Copy + PartialEq + 'static>(&self, key: &'static str, chosen: T, list: &[(T, &str)], set: fn(&mut extras::Extras, T), cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         list.iter()
             .enumerate()
             .map(|(i, (value, name))| {
@@ -259,6 +265,26 @@ impl Cielgram {
                 }))
             })
             .collect()
+    }
+
+    /// Ползунок целых чисел. Вид меняется сразу, пока его тянут.
+    pub(super) fn points(&self, key: &'static str, label: &str, now: u8, range: std::ops::RangeInclusive<u8>, set: fn(&mut extras::Extras, u8), cx: &mut Context<Self>) -> AnyElement {
+        let (low, high) = (f32::from(*range.start()), f32::from(*range.end()));
+        let weak = cx.entity().downgrade();
+        let slider = mac::slider(
+            key,
+            (f32::from(now) - low) / (high - low),
+            move |at, window, cx| {
+                let v = (low + at * (high - low)).round() as u8;
+                let _ = weak.update(cx, |this, cx| {
+                    extras::change(|e| set(e, v));
+                    this.extras_changed(cx);
+                });
+                window.refresh();
+            },
+            |_, _| {},
+        );
+        mac::slider_row(label, now.to_string(), slider)
     }
 
     fn pick_wallpaper(&mut self, cx: &mut Context<Self>) {
@@ -278,11 +304,13 @@ impl Cielgram {
     }
 
     pub(super) fn custom_cards(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = self.shape_cards(cx);
+        out.extend(self.look_cards(cx));
+        out
+    }
+
+    fn shape_cards(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let now = extras::get();
-        let shapes = self.options("x-shape", now.avatar_shape, &[(AvatarShape::Circle, tr("Круг", "Circle")), (AvatarShape::Rounded, tr("Скруглённые", "Rounded")), (AvatarShape::Square, tr("Квадрат", "Square"))], |e, v| e.avatar_shape = v, cx);
-        let labels = extras::BUBBLE_RADII.map(|r| r.to_string());
-        let radii: Vec<(u8, &str)> = extras::BUBBLE_RADII.into_iter().zip(labels.iter().map(String::as_str)).collect();
-        let radii = self.options("x-radius", now.bubble_radius, &radii, |e, v| e.bubble_radius = v, cx);
         let sets = self.options("x-icons", now.icons, &[(IconSet::Thin, tr("Тонкие", "Thin")), (IconSet::Regular, tr("Обычные", "Regular")), (IconSet::Bold, tr("Жирные", "Bold"))], |e, v| e.icons = v, cx);
         let tones = self.options("x-tone", now.tone, &[(Tone::Graphite, tr("Графит", "Graphite")), (Tone::Black, tr("Чёрный", "Black")), (Tone::Navy, tr("Тёмно-синий", "Navy"))], |e, v| e.tone = v, cx);
         let mut papers = self.options(
@@ -317,8 +345,8 @@ impl Cielgram {
             mac::card(vec![choice(tr("Плотность", "Density"), densities)]).into_any_element(),
             mac::section_title(tr("Форма", "Shape")).into_any_element(),
             mac::card(vec![
-                choice(tr("Аватарки", "Avatars"), shapes),
-                choice(tr("Скругление сообщений", "Message corners"), radii),
+                self.points("x-avatar", tr("Скругление аватарок", "Avatar corners"), extras::avatar_points(), 0..=crate::tweaks::MAX_AVATAR, |e, v| e.tweaks.avatar_radius = Some(v), cx),
+                self.points("x-bubble", tr("Скругление сообщений", "Message corners"), extras::bubble_radius() as u8, 0..=crate::tweaks::MAX_BUBBLE, |e, v| e.bubble_radius = v, cx),
                 self.extra_toggle("x-tail", tr("Хвостик у сообщений", "Message tail"), tr("Острый угол со стороны отправителя", "A sharper corner on the sender's side"), now.tail, |e, v| e.tail = v, cx),
             ])
             .into_any_element(),
@@ -567,7 +595,7 @@ impl Cielgram {
             }
             DoubleClick::Like => {
                 let mine = m.reactions.iter().any(|r| r.emoji == "👍" && r.mine);
-                let _ = self.tg.cmds.send(Cmd::React { chat, id, emoji: "👍".into(), remove: mine, recent: false });
+                self.react(chat, id, "👍".into(), mine, false);
             }
             DoubleClick::Translate => self.translate_click(chat, id, &m.text, cx),
             DoubleClick::Copy => cx.write_to_clipboard(ClipboardItem::new_string(m.text.clone())),

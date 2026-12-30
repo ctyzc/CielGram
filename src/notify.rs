@@ -10,7 +10,7 @@ use grammers_session::types::PeerId;
 use crate::model::ChatKind;
 
 /// К какой из трёх общих настроек относится чат.
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Scope {
     Users,
     Groups,
@@ -18,6 +18,8 @@ pub enum Scope {
 }
 
 impl Scope {
+    pub const ALL: [Scope; 3] = [Scope::Users, Scope::Groups, Scope::Channels];
+
     pub fn of(kind: ChatKind) -> Self {
         match kind {
             ChatKind::Contact | ChatKind::NonContact | ChatKind::Bot => Self::Users,
@@ -44,20 +46,79 @@ pub struct Manner {
     pub silent: bool,
     /// Текст сообщения в уведомлении не показывать.
     pub hidden: bool,
+    /// Свой звук; `None` — обычный.
+    pub tone: Option<i64>,
+}
+
+/// Каким звуком сообщать.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Tone {
+    #[default]
+    Default,
+    None,
+    /// Звук, который есть только на телефоне: здесь вместо него обычный.
+    Local(String, String),
+    /// Загруженный в Telegram, по его номеру.
+    Ringtone(i64),
+}
+
+impl Tone {
+    pub fn read(sound: &tl::enums::NotificationSound) -> Self {
+        use tl::enums::NotificationSound as S;
+        match sound {
+            S::Default => Self::Default,
+            S::None => Self::None,
+            S::Local(x) => Self::Local(x.title.clone(), x.data.clone()),
+            S::Ringtone(x) => Self::Ringtone(x.id),
+        }
+    }
+
+    pub fn raw(&self) -> tl::enums::NotificationSound {
+        use tl::enums::NotificationSound as S;
+        match self {
+            Self::Default => S::Default,
+            Self::None => S::None,
+            Self::Local(title, data) => tl::types::NotificationSoundLocal { title: title.clone(), data: data.clone() }.into(),
+            Self::Ringtone(id) => tl::types::NotificationSoundRingtone { id: *id }.into(),
+        }
+    }
 }
 
 /// То же, как это хранит Telegram; `None` — не задано, действует общая настройка.
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 struct Wish {
     silent: Option<bool>,
     hidden: Option<bool>,
+    tone: Option<Tone>,
 }
 
 impl Wish {
     fn of(s: &tl::types::PeerNotifySettings) -> Self {
-        // Приложения для компьютера смотрят на «прочий» звук; «нет звука» — то же, что «тихо».
-        let mute = matches!(s.other_sound, Some(tl::enums::NotificationSound::None)).then_some(true);
-        Self { silent: mute.or(s.silent), hidden: s.show_previews.map(|show| !show) }
+        // Приложения для компьютера смотрят на «прочий» звук.
+        Self { silent: s.silent, hidden: s.show_previews.map(|show| !show), tone: s.other_sound.as_ref().map(Tone::read) }
+    }
+}
+
+/// Общая настройка личных чатов, групп или каналов, как её показывает окно.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shared {
+    pub until: i32,
+    pub previews: bool,
+    pub tone: Tone,
+}
+
+/// Всё, что задано у чата или общей настройки, для отправки обратно: что не прислать,
+/// то Telegram сбросит.
+pub fn whole(s: tl::types::PeerNotifySettings) -> tl::types::InputPeerNotifySettings {
+    tl::types::InputPeerNotifySettings {
+        show_previews: s.show_previews,
+        silent: s.silent,
+        mute_until: s.mute_until,
+        sound: s.other_sound,
+        stories_muted: s.stories_muted,
+        stories_hide_sender: s.stories_hide_sender,
+        stories_sound: s.stories_other_sound,
     }
 }
 
@@ -99,9 +160,29 @@ impl Rules {
     }
 
     pub fn manner(&self, chat: i64) -> Manner {
-        let own = self.wishes.get(&chat).copied().unwrap_or_default();
-        let shared = self.chats.get(&chat).and_then(|one| one.scope).map(|s| self.shared_wishes[s as usize]).unwrap_or_default();
-        Manner { silent: own.silent.or(shared.silent).unwrap_or(false), hidden: own.hidden.or(shared.hidden).unwrap_or(false) }
+        let own = self.wishes.get(&chat).cloned().unwrap_or_default();
+        let shared = self.chats.get(&chat).and_then(|one| one.scope).map(|s| self.shared_wishes[s as usize].clone()).unwrap_or_default();
+        let tone = own.tone.or(shared.tone).unwrap_or_default();
+        Manner {
+            silent: own.silent.or(shared.silent).unwrap_or(false) || tone == Tone::None,
+            hidden: own.hidden.or(shared.hidden).unwrap_or(false),
+            tone: if let Tone::Ringtone(id) = tone { Some(id) } else { None },
+        }
+    }
+
+    pub fn forget_own(&mut self) {
+        self.wishes.clear();
+        self.chats.values_mut().for_each(|one| one.own = None);
+    }
+
+    pub fn shown(&self, scope: Scope) -> Shared {
+        let wish = &self.shared_wishes[scope as usize];
+        let until = match scope {
+            Scope::Users => self.users,
+            Scope::Groups => self.groups,
+            Scope::Channels => self.channels,
+        };
+        Shared { until, previews: !wish.hidden.unwrap_or(false), tone: if wish.silent == Some(true) { Tone::None } else { wish.tone.clone().unwrap_or_default() } }
     }
 
     fn put(&mut self, chat: i64, mut one: One, now: i64) -> bool {
@@ -258,13 +339,19 @@ mod tests {
         r.listed(-2, Scope::Groups, None, NOW);
         assert_eq!(r.manner(1), Manner::default());
         r.shared(Scope::Users, &settings(Some(false), None, None));
-        assert_eq!(r.manner(1), Manner { silent: false, hidden: true });
+        assert_eq!(r.manner(1), Manner { hidden: true, ..Default::default() });
         assert_eq!(r.manner(-2), Manner::default(), "группы настроены отдельно");
         // Своя настройка чата важнее общей.
         r.wish(1, &settings(Some(true), Some(true), None));
-        assert_eq!(r.manner(1), Manner { silent: true, hidden: false });
+        assert_eq!(r.manner(1), Manner { silent: true, ..Default::default() });
         r.wish(1, &settings(None, None, Some(tl::enums::NotificationSound::None)));
-        assert_eq!(r.manner(1), Manner { silent: true, hidden: true });
+        assert_eq!(r.manner(1), Manner { silent: true, hidden: true, tone: None });
+        // Свой звук — номер загруженного в Telegram; звук чата важнее тишины у всех.
+        let ring = |id| Some(tl::enums::NotificationSound::Ringtone(tl::types::NotificationSoundRingtone { id }));
+        r.shared(Scope::Groups, &settings(None, None, Some(tl::enums::NotificationSound::None)));
+        assert!(r.manner(-2).silent && r.shown(Scope::Groups).tone == super::Tone::None);
+        r.wish(-2, &settings(None, None, ring(9)));
+        assert_eq!(r.manner(-2), Manner { tone: Some(9), ..Default::default() });
         let kept: Rules = serde_json::from_slice(&serde_json::to_vec(&r).unwrap()).unwrap();
         assert_eq!(kept.manner(1), r.manner(1));
     }

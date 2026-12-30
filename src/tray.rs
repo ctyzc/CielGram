@@ -64,6 +64,11 @@ pub fn set_capture_hidden(hide: bool) -> bool {
     own_window().is_some_and(|w| hide_from_capture(w, hide))
 }
 
+/// Смотрят ли сейчас в окно программы.
+pub fn focused() -> bool {
+    own_window().is_some_and(|w| unsafe { GetForegroundWindow() == w })
+}
+
 /// Окно убрано в трей.
 pub fn hidden() -> bool {
     let w = main_window();
@@ -121,6 +126,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     WM_RBUTTONUP => {
                         let menu = CreatePopupMenu();
                         AppendMenuW(menu, MF_STRING, 1, wide(tr("Открыть", "Open")).as_ptr());
+                        let (ghost, streamer) = crate::extras::tweak(|t| (t.tray_ghost, t.tray_streamer));
+                        let flag = |on: bool| MF_STRING | if on { MF_CHECKED } else { MF_UNCHECKED };
+                        if ghost {
+                            AppendMenuW(menu, flag(crate::ghost::active()), 3, wide(tr("Режим призрака", "Ghost mode")).as_ptr());
+                        }
+                        if streamer {
+                            AppendMenuW(menu, flag(crate::settings::streamer()), 4, wide(tr("Режим стримера", "Streamer mode")).as_ptr());
+                        }
                         AppendMenuW(menu, MF_STRING, 2, wide(tr("Выход", "Quit")).as_ptr());
                         let mut pt = std::mem::zeroed();
                         GetCursorPos(&mut pt);
@@ -140,6 +153,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                                 crate::tg::end_calls();
                                 crate::vault::clear_opened();
                                 std::process::exit(0);
+                            }
+                            3 | 4 => {
+                                if cmd == 3 {
+                                    crate::ghost::toggle();
+                                } else {
+                                    crate::settings::set_streamer(!crate::settings::streamer());
+                                    crate::settings::save();
+                                    crate::privacy::apply_capture();
+                                }
+                                let _ = CLICKS.0.try_send((ACCOUNT.load(Ordering::SeqCst), MODES_CHANGED));
                             }
                             _ => {}
                         }
@@ -319,6 +342,7 @@ static SHOWN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::n
 
 /// Непрочитанные сообщения: кружок в трее и число на панели задач.
 pub fn badge(count: usize) {
+    let count = if crate::extras::tweak(|t| t.hide_badge) { 0 } else { count };
     let hwnd = HIDDEN.load(Ordering::SeqCst);
     if hwnd != 0 && SHOWN.swap(count, Ordering::SeqCst) != count {
         unsafe {
@@ -333,6 +357,8 @@ static CLICKS: std::sync::LazyLock<(async_channel::Sender<(u32, i64)>, async_cha
 
 /// Приходит вместо номера чата: «Выход» из меню, пока не всё отправлено.
 pub const QUIT_ASKED: i64 = i64::MIN;
+/// Из меню переключили призрака или стримера: окну пора перерисоваться.
+pub const MODES_CHANGED: i64 = i64::MIN + 1;
 
 pub fn set_account(id: u32) {
     ACCOUNT.store(id, Ordering::SeqCst);
@@ -360,6 +386,8 @@ pub struct Note {
     pub text: String,
     /// Без звука: так отправили или так настроен чат.
     pub silent: bool,
+    /// Свой звук чата; `None` — обычный.
+    pub tone: Option<i64>,
 }
 
 static NOTES: std::sync::LazyLock<(async_channel::Sender<Note>, async_channel::Receiver<Note>)> = std::sync::LazyLock::new(async_channel::unbounded);
@@ -371,17 +399,12 @@ pub fn notes() -> async_channel::Receiver<Note> {
 
 /// Просит показать окошко уведомления.
 pub fn notify(chat: i64, title: &str, text: &str) {
-    notify_for(ACCOUNT.load(Ordering::SeqCst), chat, title, text, false);
+    post(Note { account: account(), chat, title: title.into(), sender: None, text: text.into(), silent: false, tone: None });
 }
 
-/// То же для неоткрытого аккаунта.
-pub fn notify_for(account: u32, chat: i64, title: &str, text: &str, silent: bool) {
-    let _ = NOTES.0.try_send(Note { account, chat, title: title.to_string(), sender: None, text: text.to_string(), silent });
-}
-
-/// То же с автором сообщения в группе.
-pub fn notify_from(chat: i64, title: &str, sender: Option<&str>, text: &str, silent: bool) {
-    let _ = NOTES.0.try_send(Note { account: account(), chat, title: title.to_string(), sender: sender.map(str::to_string), text: text.to_string(), silent });
+pub fn post(note: Note) {
+    let (title, sender, text) = crate::alerts::get().words(note.title, note.sender, note.text);
+    let _ = NOTES.0.try_send(Note { title, sender, text, ..note });
 }
 
 /// Щёлкнули по уведомлению: показываем окно и чат, о котором оно было.
