@@ -70,6 +70,8 @@ pub(super) enum Sub {
 impl Cielgram {
     pub(super) fn open_sub(&mut self, sub: Sub, cx: &mut Context<Self>) {
         self.settings_sub.push(sub);
+        // Прокрутка у подстраниц общая: новая открывается сверху.
+        self.settings_scroll[1].set_offset(Point::default());
         self.sub_opened(sub);
         cx.notify();
     }
@@ -90,6 +92,7 @@ impl Cielgram {
         if self.settings_sub.pop().is_none() {
             return false;
         }
+        self.settings_scroll[1].set_offset(Point::default());
         if self.settings_sub.is_empty() && std::mem::take(&mut self.settings_jumped) {
             self.settings_open = false;
         }
@@ -184,6 +187,7 @@ impl Cielgram {
                     this.account.page = None;
                     this.me.open = false;
                     this.spot = None;
+                    this.settings_scroll[0].set_offset(Point::default());
                     cx.notify();
                 }))
                 .child(

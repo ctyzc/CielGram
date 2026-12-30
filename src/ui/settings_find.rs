@@ -337,6 +337,7 @@ impl Cielgram {
     pub(super) fn open_found(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(item) = ITEMS.get(index) else { return };
         self.settings_section = item.section;
+        self.settings_scroll[0].set_offset(Point::default());
         self.settings_sub.clear();
         self.settings_jumped = false;
         self.me.open = false;
@@ -434,6 +435,10 @@ mod tests {
         assert!(names("автозапуск").contains(&"Запускать вместе с Windows"));
         // «ё» и «е» — одна буква, порядок слов не важен.
         assert!(names("счетчик папок").contains(&"Чаты без звука в счётчиках папок"));
+        // Запрос заглавными и по названию раздела.
+        assert_eq!(names("ЯЗЫК ИНТЕРФЕЙСА"), ["Язык интерфейса"]);
+        assert!(names("папка загрузок").contains(&"Куда сохранять"));
+        assert!(names("облачный пароль").contains(&"Облачный пароль"));
         assert!(names("   ").is_empty());
         assert!(names("такой настройки нет").is_empty());
     }

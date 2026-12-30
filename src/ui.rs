@@ -4274,6 +4274,7 @@ impl Cielgram {
             self.book.settings_closed();
             self.system_note = None;
             self.spot = None;
+            self.settings_scroll.iter().for_each(|s| s.set_offset(Point::default()));
             if !self.finder.input.read(cx).value().is_empty() {
                 self.finder.input.update(cx, |s, cx| s.set_value("", window, cx));
             }
