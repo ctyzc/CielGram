@@ -3758,7 +3758,7 @@ impl Cielgram {
             }
             actions.push(mac::icon_button("open-new-chat", IconName::SquarePen).on_click(cx.listener(|this, _, window, cx| this.open_new_chat(window, cx))).into_any_element());
         }
-        let header = self.column_header(title, chats_shown && !archived, story_stack, actions, cx);
+        let header = self.column_header(title, story_stack, actions);
         // Ширина поля: колонка без рамки, отступов и стрелки «назад» в архиве.
         let room = column - 22. - if archived { 34. } else { 0. };
         let search = (chats_shown).then(|| {
