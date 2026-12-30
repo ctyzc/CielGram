@@ -2,6 +2,11 @@
 
 ## Не выпущено / Unreleased
 
+- **Уведомления настраиваются как в Telegram:** отдельно для личных чатов, групп и каналов, с исключениями, звуками, текстом и реакциями; эти настройки общие с телефоном. Можно выключить звук одной темы, выбрать место, число и громкость окошек, а также что считать на значке.
+- **Режим призрака по частям:** прочтение, истории, «в сети», «печатает…» и выход из сети включаются отдельно, любую часть можно запереть замком; настройки общие или свои у каждого аккаунта.
+- **Фильтры сообщений** по словам и шаблонам, скрытие отдельных людей, перенос фильтров из AyuGram.
+- Меню сообщения, кнопки поля ввода, общее меню и меню трея настраиваются. Новое: повторить сообщение, скрыть у себя, сообщения автора, подробности.
+- Переводчик на выбор (Telegram, Google, Яндекс), вопрос перед отправкой стикера, GIF или голосового, предупреждение о ссылке, спрятанной под чужой подписью, и новые настройки вида.
 - **Вид ближе к Telegram для macOS:** переписка проходит под плавающей шапкой и мягко гаснет у краёв, а не обрывается.
 - **Группы с темами:** новый список тем со значками, временем и счётчиками; в открытой теме под шапкой есть вкладки, чтобы сразу перейти в другую.
 - Стикеры в панели загружаются быстрее: они не ждут фото из чатов, первыми идут видимые, а после сбоя загрузка повторяется.
@@ -21,6 +26,11 @@
 - Скачанные программы и скрипты не запускаются щелчком, а показываются в папке.
 - Слишком большие и вытянутые картинки отправляются файлом.
 - Значок в трее возвращается после перезапуска Проводника, развёрнутое окно остаётся развёрнутым.
+- **Notifications are set up as in Telegram:** separately for private chats, groups and channels, with exceptions, sounds, previews and reactions, shared with the phone. A single topic can be muted; the place, number and volume of the popups and what the badge counts can be chosen.
+- **Ghost mode in parts:** reading, stories, online, typing and going offline have their own switches, any of them can be locked, and accounts can share the settings or have their own.
+- **Message filters** by words and patterns, hiding single people, import of AyuGram filters.
+- The message menu, input buttons, main menu and tray menu can be set up. New: repeat a message, hide it here, messages of the author, details.
+- A choice of translator (Telegram, Google, Yandex), a question before sending a sticker, GIF or voice message, a warning about a link hidden under another address, and new look options.
 - **Closer to Telegram for macOS:** the chat scrolls under the floating header and fades at the edges instead of being cut off.
 - **Groups with topics:** a new topic list with icons, times and counters; an open topic has tabs under the header to jump to another one.
 - Stickers in the panel load faster: they no longer wait for photos from chats, visible ones go first, and a failed download is repeated.
