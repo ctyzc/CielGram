@@ -99,6 +99,9 @@ use crate::{
 };
 
 /// Состояние вложений, общее с ячейками ленты.
+/// Отступ над и под текстом в капсуле поля сообщения.
+const COMPOSE_PAD: f32 = 4.;
+
 #[derive(Default)]
 struct MediaState {
     previews: HashMap<(i64, i32), PathBuf>,
@@ -562,7 +565,8 @@ impl Cielgram {
         cx.subscribe_in(&password, window, on_enter(2)).detach();
         // Enter при открытых подсказках подставляет выбранную, а не отправляет.
         cx.subscribe_in(&compose, window, |this, _, ev: &InputEvent, window, cx| {
-            let under = this.covered || this.photo_viewer.is_some() || this.stories.open();
+            // Окно отправки файлов тоже «поверх», но подпись пишут в этом же поле.
+            let under = (this.covered && this.staged.is_empty()) || this.photo_viewer.is_some() || this.stories.open();
             // Перенос строки поле тоже называет Enter: отправляет только та клавиша, что выбрана.
             if let InputEvent::PressEnter { secondary, shift, .. } = ev {
                 let send = *secondary || (!*shift && !crate::extras::option(|o| o.ctrl_enter));
@@ -3001,7 +3005,7 @@ impl Cielgram {
     }
 
     /// Окно отправки по центру: что уходит, под ним подпись и кнопка.
-    fn staged_window(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn staged_window(&self, hints: Option<AnyElement>, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.staged.is_empty() || self.selected.is_none() || self.settings_open {
             return None;
         }
@@ -3075,6 +3079,7 @@ impl Cielgram {
                     .child(mac::icon_button("send-window-more", IconName::Ellipsis).on_click(cx.listener(|this, ev: &ClickEvent, _, cx| this.open_send_menu(ev.position(), cx)))),
             )
             .child(div().id("staged").max_h(px(360.)).overflow_y_scroll().flex().flex_col().children(items))
+            .children(hints)
             .child(
                 div().p_2().child(
                     mac::capsule()
@@ -3084,10 +3089,12 @@ impl Cielgram {
                         .flex()
                         .items_center()
                         .gap_1()
-                        .child(div().flex_1().min_w_0().child(Textarea::new(&self.compose).appearance(false).bordered(false).on_paste(move |item, _, cx| {
+                        .py(px(COMPOSE_PAD))
+                        // Подпись пишут так же, как сообщение: оформление, подсказки, меню.
+                        .child(self.compose_field(Textarea::new(&self.compose).appearance(false).bordered(false).on_paste(move |item, _, cx| {
                             let Some(path) = save_pasted(item) else { return false };
                             weak.update(cx, |this, cx| this.stage(vec![path], cx)).is_ok()
-                        })))
+                        }), cx))
                         .child(
                             div()
                                 .id("paste-send")
@@ -3969,7 +3976,7 @@ impl Cielgram {
                     })))
                     .child(motion::Glide::new("slot-hint", self.hint_strip(cx)))
                     .child(motion::Glide::new("slot-commands", self.command_list(id, cx)))
-                    .child(motion::Glide::new("slot-suggest", self.suggestion_list(id, cx)))
+                    .child(motion::Glide::new("slot-suggest", self.staged.is_empty().then(|| self.suggestion_list(id, cx)).flatten()))
                     .child(motion::Glide::new("slot-translate", self.translate_panel(cx)))
                     .child(motion::Glide::new("slot-voice", self.unsent_voice_strip(id, cx)))
                     // При запуске без сети очередь ещё не разбирается, а отправленное уже ждёт.
@@ -4077,7 +4084,9 @@ impl Cielgram {
             let view = self.forward_view(from, id, shown, window, cx);
             motion::layer(view, open)
         });
-        let send_window = self.staged_window(window, cx);
+        // Подсказки @ и : для подписи показывает окно отправки, а не строка под ним.
+        let hints = self.selected.filter(|_| !self.staged.is_empty()).and_then(|chat| self.suggestion_list(chat, cx));
+        let send_window = self.staged_window(hints, window, cx);
         // Меню и свёрнутый экспорт переписку не закрывают.
         self.covered = forward.is_some()
             || send_window.is_some()
@@ -4309,6 +4318,8 @@ impl Cielgram {
                     .child(
                         div()
                             .min_h(px(theme::CAPSULE - 2.))
+                            // Выросшее поле не упирается первой и последней строкой в края.
+                            .py(px(COMPOSE_PAD))
                             .pl_2()
                             .pr_1()
                             .flex()

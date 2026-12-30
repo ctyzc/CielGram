@@ -229,6 +229,9 @@ impl Cielgram {
         let d = on!(d, Spoiler, Style::Spoiler);
         let d = on!(d, Quote, Style::Quote);
         d.on_action(cx.listener(|this, _: &AddLink, window, cx| this.ask_link(window, cx)))
+            .capture_action(cx.listener(|this, _: &input::Paste, window, cx| {
+                this.compose.update(cx, |_, cx| reveal_cursor(window, cx));
+            }))
             // Своё меню вместо системного: перехватываем правую кнопку раньше поля.
             .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                 if ev.button == MouseButton::Right {
@@ -363,6 +366,24 @@ pub(super) fn put(s: &mut TextareaState, text: impl Into<String>, window: &mut W
     s.set_value(text.into(), window, cx);
     let end = s.value().len();
     s.set_selected_range(end..end, cx);
+    reveal_cursor(window, cx);
+}
+
+/// Прокручивает поле к курсору после вставки большого куска. Библиотека считает прокрутку по
+/// прежней раскладке, где новых строк ещё нет, и поле остаётся на первой: повторяем, когда
+/// раскладка обновилась (на второй кадр).
+fn reveal_cursor(window: &mut Window, cx: &mut Context<TextareaState>) {
+    let field = cx.weak_entity();
+    window.on_next_frame(move |window, _| {
+        window.on_next_frame(move |_, cx| {
+            let _ = field.update(cx, |s, cx| {
+                let at = s.selected_range();
+                if at.is_empty() {
+                    s.set_selected_range(at, cx);
+                }
+            });
+        });
+    });
 }
 
 /// Заменяет весь текст поля (с отменой по Ctrl+Z) и возвращает выделение на место.
