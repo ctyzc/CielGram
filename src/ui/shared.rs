@@ -1,5 +1,6 @@
 //! Общие медиа в профиле: вкладки, сетка фото и видео, списки файлов, ссылок, музыки и голосовых.
 
+use super::touch::Touch as _;
 use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
 
 use super::{Cielgram, mac};
@@ -249,7 +250,6 @@ impl Cielgram {
                     .justify_center()
                     .bg(hsla(0., 0., 0.5, 0.15))
                     .cursor_pointer()
-                    .hover(|s| s.opacity(0.85))
                     .on_click(cx.listener(move |this, _, window, cx| this.shared_click(chat, id, window, cx)))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                         this.shared_menu = Some((id, ev.position));
@@ -266,6 +266,8 @@ impl Cielgram {
                     .children(note.map(|n| {
                         div().absolute().left(px(5.)).top(px(5.)).px_2().rounded_full().bg(hsla(0., 0., 0.0, 0.6)).text_xs().text_color(hsla(0., 0., 1.0, 0.95)).child(n)
                     }))
+                    // Поверх снимка: под ним подсветки не видно.
+                    .ink(0xffffff)
                     .into_any_element()
             });
             let mut tiles: Vec<AnyElement> = tiles.collect();
@@ -369,7 +371,7 @@ impl Cielgram {
                     .flex()
                     .gap_3()
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+                    .wash(c(theme::DIALOG_OVER))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if let Some(u) = &first {
                             this.open_link(u, window, cx);
@@ -402,7 +404,7 @@ impl Cielgram {
                     .items_center()
                     .gap_3()
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+                    .wash(c(theme::DIALOG_OVER))
                     .on_click(cx.listener(move |this, _, window, cx| this.shared_click(chat, id, window, cx)))
                     .child(
                         div()

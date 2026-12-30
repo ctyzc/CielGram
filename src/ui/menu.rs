@@ -2,6 +2,7 @@
 //! и поля ввода.
 //! Один вид, одно появление и закрытие, положение у края окна и управление с клавиатуры.
 
+use super::touch::Touch as _;
 use std::rc::Rc;
 
 use gpui_kit::{assets::IconName, component::input, prelude::FluentBuilder as _, *};
@@ -768,7 +769,7 @@ impl Cielgram {
                     .text_size(r(19.))
                     .opacity(seen)
                     .when(mine, |d| d.bg(c(theme::MENU_OVER)))
-                    .hover(|s| s.bg(c(theme::MENU_OVER)))
+                    .wash(c(theme::MENU_OVER))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.react(chat, id, emoji.clone(), mine, expanded);
                         this.close_menu(cx);
@@ -832,7 +833,7 @@ impl Cielgram {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .bg(c(theme::MENU_OVER))
+                                .plate(c(theme::MENU_OVER), None, theme::MENU_TEXT)
                                 .opacity(((ms - 280.) / 60.).clamp(0., 1.))
                                 .child(mac::icon(IconName::ChevronDown, 14., theme::MENU_TEXT).size(r(14.)))
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -864,7 +865,7 @@ impl Cielgram {
             .font_weight(FontWeight::MEDIUM)
             .whitespace_nowrap()
             .text_color(c(color))
-            .when_lit(lit)
+            .lit(lit, c(theme::MENU_OVER))
             .child(div().flex_none().size(r(14.)).child(match &e.face {
                 Some((id, name, picture)) => mac::avatar(*id, name, picture.clone(), 14.).into_any_element(),
                 None => mac::icon(e.icon.clone(), 14., color).size(r(14.)).into_any_element(),
@@ -1042,16 +1043,6 @@ impl Cielgram {
         )
         .with_priority(30)
         .into_any_element()
-    }
-}
-
-trait Lit {
-    fn when_lit(self, lit: bool) -> Self;
-}
-
-impl Lit for Stateful<Div> {
-    fn when_lit(self, lit: bool) -> Self {
-        if lit { self.bg(c(theme::MENU_OVER)) } else { self }
     }
 }
 

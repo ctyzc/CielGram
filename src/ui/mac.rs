@@ -12,7 +12,10 @@ use gpui_kit::{
     *,
 };
 
-use super::{Cielgram, motion};
+use super::{
+    Cielgram, motion,
+    touch::{self, Touch as _},
+};
 use crate::theme::{self, c};
 
 /// Значок из набора Lucide.
@@ -33,7 +36,7 @@ pub(super) fn traffic_lights() -> Div {
             .size(px(14.))
             .rounded_full()
             .bg(c(color))
-            .hover(|s| s.opacity(0.75))
+            .ink(0x000000)
             .occlude()
             .window_control_area(area)
     };
@@ -85,8 +88,8 @@ pub(super) fn icon_button_id(id: impl Into<ElementId>, name: IconName) -> Statef
         .cursor_pointer()
         // Иначе область перетаскивания окна забирает щелчок себе.
         .occlude()
-        .hover(|s| s.bg(c(theme::DIALOG_OVER)))
-        .child(icon(name, 19., theme::FG))
+        .wash(c(theme::DIALOG_OVER))
+        .child(touch::icon(name, 19., theme::FG))
 }
 
 /// Отдельная круглая кнопка у поля ввода. `lit` — подсвечена (есть что отправить).
@@ -100,12 +103,9 @@ pub(super) fn round_button(id: &'static str, name: IconName, lit: bool) -> State
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(c(bg))
-        .border_1()
-        .border_color(c(theme::BORDER))
         .cursor_pointer()
-        .hover(|s| s.opacity(0.85))
-        .child(icon(name, 20., ink))
+        .plate(c(bg), Some(c(theme::BORDER)), ink)
+        .child(touch::icon(name, 20., ink))
 }
 
 /// Пара цветов по номеру: кружок без фото и имя автора в группе.
@@ -186,8 +186,8 @@ impl Cielgram {
                 .justify_center()
                 .rounded_full()
                 .cursor_pointer()
-                .hover(|s| s.bg(hsla(0., 0., 1., 0.07)))
-                .child(icon(name, 22., if on { theme::FG } else { theme::SUB }))
+                .wash(hsla(0., 0., 1., 0.07))
+                .child(touch::icon(name, 22., if on { theme::FG } else { theme::SUB }))
         };
         let unread = crate::badges::folder(&self.chats, None, &self.mentions, true);
         div()
@@ -309,7 +309,7 @@ pub(super) fn row() -> Div {
         .justify_between()
         .gap_4()
         .text_size(theme::text(theme::T_SETTING))
-        .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+        .wash(c(theme::DIALOG_OVER))
 }
 
 pub(super) fn label(text: &str, hint: &str) -> Div {
@@ -395,16 +395,19 @@ impl RenderOnce for Switch {
             .bg(c(theme::SWITCH_OFF))
             .child(div().absolute().top_0().left_0().size_full().rounded_full().bg(c(track)).opacity(v))
             // Светлый акцент: белая ручка на нём не видна, берём тёмную.
-            .child(
+            // Под нажатием ручка вытягивается к середине дорожки, как в macOS.
+            .child(touch::live(move |look| {
+                let long = 4. * look.press.clamp(0., 1.);
                 div()
                     .absolute()
                     .top(px(2.))
-                    .left(px(2. + 14. * v))
-                    .w(px(26.))
+                    .left(px(2. + (14. - long) * v))
+                    .w(px(26. + long))
                     .h(px(16.))
                     .rounded_full()
-                    .bg(c(if on && !theme::out_dark() { theme::OUT_FG } else { theme::SWITCH_KNOB })),
-            )
+                    .bg(c(if on && !theme::out_dark() { theme::OUT_FG } else { theme::SWITCH_KNOB }))
+                    .into_any_element()
+            }))
     }
 }
 
@@ -602,6 +605,11 @@ pub(super) fn plain(input: &Entity<InputState>) -> Div {
 /// Главная кнопка окна во всю ширину.
 pub(super) fn primary(id: &'static str, text: &str) -> Stateful<Div> {
     let (bg, ink) = theme::on_colors();
+    wide(id, text, bg, ink)
+}
+
+/// Кнопка во всю ширину своего цвета.
+fn wide(id: &'static str, text: &str, bg: u32, ink: u32) -> Stateful<Div> {
     div()
         .id(id)
         .h(px(40.))
@@ -610,28 +618,26 @@ pub(super) fn primary(id: &'static str, text: &str) -> Stateful<Div> {
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(c(bg))
         .text_color(c(ink))
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
-        .hover(|s| s.opacity(0.85))
+        .plate(c(bg), None, ink)
         .child(text.to_string())
 }
 
 /// Главная кнопка необратимого действия: красная.
 pub(super) fn danger(id: &'static str, text: &str) -> Stateful<Div> {
-    primary(id, text).bg(c(theme::DIALOG_DANGER)).text_color(c(0xffffff))
+    wide(id, text, theme::DIALOG_DANGER, 0xffffff)
 }
 
 /// Кнопка действия в вопросе: красная, если что-то удаляет или отбирает, иначе серая.
 pub(super) fn answer(id: &'static str, text: &str, destructive: bool) -> Stateful<Div> {
-    let button = danger(id, text);
-    if destructive { button } else { button.bg(c(theme::DIALOG_NEUTRAL)) }
+    if destructive { danger(id, text) } else { wide(id, text, theme::DIALOG_NEUTRAL, 0xffffff) }
 }
 
 /// «Отмена» рядом с действием.
 pub(super) fn cancel(id: &'static str, text: &str) -> Stateful<Div> {
-    primary(id, text).bg(c(theme::DIALOG_CANCEL)).text_color(c(theme::FG))
+    wide(id, text, theme::DIALOG_CANCEL, theme::FG)
 }
 
 /// Короткий вопрос: текст по центру, под ним две кнопки в ряд, отмена слева.
@@ -684,8 +690,11 @@ pub(super) fn link(id: &'static str, text: &str) -> Stateful<Div> {
         .text_sm()
         .text_color(c(0x7ab3ff))
         .cursor_pointer()
-        .hover(|s| s.opacity(0.8))
-        .child(text.to_string())
+        .sense()
+        .child({
+            let text = text.to_string();
+            touch::live(move |look| div().opacity(1. - 0.15 * look.hover - 0.25 * look.press.clamp(0., 1.)).child(text).into_any_element())
+        })
 }
 
 /// Дорожка для переключателя вариантов.
@@ -705,6 +714,7 @@ pub(super) fn segment(id: &'static str, text: &str, on: bool) -> Stateful<Div> {
         .cursor_pointer()
         .relative()
         .child(motion::Highlight { on, color: theme::DIALOG_ACTIVE })
+        .wash(hsla(0., 0., 1., 0.05))
         .child(div().relative().child(text.to_string()))
 }
 

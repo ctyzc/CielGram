@@ -2,6 +2,7 @@
 //! щелчок открывает чат, крестик закрывает, правая кнопка закрывает все, фокус не забирается.
 //! Пока за компьютером никого нет, окошко ждёт; после первого движения гаснет само.
 
+use super::touch::Touch as _;
 use std::{
     cell::RefCell,
     path::PathBuf,
@@ -341,7 +342,7 @@ impl Render for Toast {
                     .items_center()
                     .justify_center()
                     .rounded(px(11.))
-                    .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+                    .wash(c(theme::DIALOG_OVER))
                     .child(mac::icon(IconName::Close, 14., theme::SUB))
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();

@@ -1,5 +1,6 @@
 //! Опросы в окне: карточка в пузыре, голосование, окно создания, список проголосовавших.
 
+use super::touch::Touch as _;
 use crate::lang::tr;
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -235,7 +236,7 @@ pub(super) fn card(m: &Msg, p: &Poll, st: &MediaState, weak: &WeakEntity<Cielgra
                 .id(SharedString::from(format!("poll-option-{id}-{i}")))
                 .rounded(px(theme::R_ROW))
                 .when(open, |d| {
-                    d.cursor_pointer().hover(|s| s.bg(hsla(0., 0., 0.5, 0.15))).on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    d.cursor_pointer().wash(hsla(0., 0., 0.5, 0.15)).on_mouse_down(MouseButton::Left, move |_, _, cx| {
                         cx.stop_propagation();
                         w.update(cx, |this, cx| this.poll_pick(chat, id, i, cx)).ok();
                     })
@@ -267,7 +268,7 @@ pub(super) fn card(m: &Msg, p: &Poll, st: &MediaState, weak: &WeakEntity<Cielgra
             .bg(hsla(0., 0., 0.5, 0.18))
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
-            .when(on, |d| d.cursor_pointer().hover(|s| s.opacity(0.8)))
+            .when(on, |d| d.cursor_pointer().ink(0x808080))
             .when(!on, |d| d.opacity(0.5))
             .child(text.to_string())
     };

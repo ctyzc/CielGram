@@ -3,6 +3,7 @@
 //! Пока открыто обсуждение, выбранный чат — группа обсуждения, а не канал: всё набранное и
 //! отправленное получает её номер и начало ветки (`topic_root`).
 
+use super::touch::Touch as _;
 use std::path::PathBuf;
 
 use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
@@ -58,7 +59,7 @@ pub(super) fn bar(channel: i64, post: i32, replies: Replies, faces: Vec<(i64, St
         .text_sm()
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
-        .hover(|s| s.opacity(0.75))
+        .ink(0x808080)
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             cx.stop_propagation();
             weak.update(cx, |this, cx| this.open_comments(channel, post, window, cx)).ok();

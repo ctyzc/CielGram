@@ -1,6 +1,7 @@
 //! Окно своих возможностей: раздел настроек «cielgram», подсказка над полем ввода, перевод
 //! перед отправкой, двойной щелчок и «был(а) в сети».
 
+use super::touch::Touch as _;
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
@@ -106,6 +107,7 @@ pub(super) fn pill(id: (&'static str, usize), label: &str, chosen: bool) -> Stat
         .cursor_pointer()
         .text_color(c(theme::FG))
         .when(chosen, |d| d.bg(c(theme::DIALOG_ACTIVE)))
+        .wash(hsla(0., 0., 1., 0.06))
         .child(label.to_string())
 }
 

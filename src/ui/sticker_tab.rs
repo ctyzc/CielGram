@@ -1,6 +1,7 @@
 //! Вкладки стикеров и GIF в панели эмодзи: избранное, недавние, установленные наборы, сохранённые GIF.
 //! Наборы и картинки запрашиваются, только когда их показывают.
 
+use super::touch::Touch as _;
 use crate::lang::tr;
 use std::{cell::RefCell, collections::{HashMap, HashSet}, path::PathBuf, rc::Rc};
 
@@ -119,7 +120,7 @@ pub(super) fn view(
             .rounded(px(8.))
             .text_sm()
             .cursor_pointer()
-            .hover(|s| s.bg(c(theme::DIALOG_ACTIVE)))
+            .wash(c(theme::DIALOG_ACTIVE))
             .when(tab == chosen, |d| d.bg(c(theme::DIALOG_ACTIVE)))
             .child(title)
             .on_click(move |_, _, cx| {
@@ -210,7 +211,7 @@ pub(super) fn view(
                             .justify_center()
                             .rounded(px(8.))
                             .cursor_pointer()
-                            .hover(|s| s.bg(c(theme::DIALOG_ACTIVE)))
+                            .wash(c(theme::DIALOG_ACTIVE))
                             .child(picture)
                             .children(remove)
                             .on_click(move |_, _, cx| on_send(id, cx))

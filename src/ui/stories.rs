@@ -1,5 +1,6 @@
 //! Истории в окне: ряд над списком чатов, кольца вокруг аватаров и просмотр.
 
+use super::touch::{self, Touch as _};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -618,7 +619,7 @@ impl Cielgram {
                         cx.notify();
                     }
                 }))
-                .child(ringed(id, &p.name, picture, 50., p.unseen(), theme::PANEL))
+                .child(ringed(id, &p.name, picture, 50., p.unseen(), theme::PANEL).ink(0xffffff))
                 .child(
                     div()
                         .w_full()
@@ -690,6 +691,7 @@ impl Cielgram {
                 }))
                 .children(picture.map(|p| img(crate::photo::file(p)).w(px(96.)).h(px(160.)).object_fit(ObjectFit::Cover)))
                 .children(video.then(|| div().absolute().right(px(6.)).bottom(px(6.)).child(crate::audio::play_mark(12., hsla(0., 0., 1.0, 0.95)))))
+                .ink(0xffffff)
         });
         let more = (person.stories.len() as i32) < self.stories.total;
         let before = person.stories.last().map_or(0, |s| s.id);
@@ -770,7 +772,7 @@ impl Cielgram {
         }));
         let picture = person.avatar.clone().or_else(|| self.avatars.get(&at.0).cloned());
         let button = |id: &'static str| {
-            div().id(id).px_3().py_1().rounded_full().bg(white(0.12)).hover(|s| s.bg(white(0.24))).cursor_pointer().text_sm()
+            div().id(id).px_3().py_1().rounded_full().bg(white(0.12)).wash(white(0.12)).cursor_pointer().text_sm()
         };
         let (peer, me, hidden) = (person.id, person.me, person.hidden);
         let header = div()
@@ -868,7 +870,7 @@ impl Cielgram {
                 .rounded_full()
                 .cursor_pointer()
                 .when(on, |d| d.bg(white(0.25)))
-                .hover(|s| s.bg(white(0.15)))
+                .wash(white(0.15))
                 .on_click(cx.listener(move |this, _, _, cx| this.story_react(emoji, cx)))
                 .child(emoji)
         }));
@@ -906,9 +908,9 @@ impl Cielgram {
                 .justify_center()
                 .rounded_full()
                 .bg(white(0.12))
-                .hover(|s| s.bg(white(0.24)))
+                .wash(white(0.12))
                 .cursor_pointer()
-                .child(mac::icon(glyph, 20., 0xffffff))
+                .child(touch::icon(glyph, 20., 0xffffff))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.story_step(by, whole, window, cx);

@@ -11,6 +11,7 @@ use gpui_kit::{
 
 use crate::lang::tr;
 use crate::theme::{self, c};
+use crate::ui::touch::Touch as _;
 
 /// Эмодзи вкладки через пробел. Флагов нет: шрифт Windows их не рисует.
 const TABS: [&str; 6] = [
@@ -58,7 +59,7 @@ pub fn panel(tab: usize, on_tab: OnTab, on_pick: OnPick, stickers: impl FnOnce(b
                     .justify_center()
                     .rounded_full()
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+                    .wash(c(theme::DIALOG_OVER))
                     .child(drawing(icon).size(px(19.)).text_color(c(color)))
                     .when(i == tab, |d| d.bg(c(theme::DIALOG_ACTIVE)))
                     .on_click(move |_, _, cx| on_tab(i, cx))
@@ -76,7 +77,7 @@ pub fn panel(tab: usize, on_tab: OnTab, on_pick: OnPick, stickers: impl FnOnce(b
                     .rounded(px(8.))
                     .text_size(px(22.))
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(theme::DIALOG_ACTIVE)))
+                    .wash(c(theme::DIALOG_ACTIVE))
                     .child(emoji)
                     .on_click(move |_, window, cx| on_pick(emoji, window, cx))
             });
@@ -103,6 +104,7 @@ pub fn panel(tab: usize, on_tab: OnTab, on_pick: OnPick, stickers: impl FnOnce(b
             .text_sm()
             .cursor_pointer()
             .when(on, |d| d.bg(c(theme::DIALOG_ACTIVE)))
+            .wash(hsla(0., 0., 1., 0.05))
             .child(label)
             .on_click(move |_, _, cx| on_tab(to, cx))
     };

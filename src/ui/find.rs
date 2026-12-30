@@ -1,5 +1,6 @@
 //! Поиск по всему Telegram, переход по ссылке `t.me` и кнопка «Вступить».
 
+use super::touch::Touch as _;
 use super::*;
 
 /// Открывать ли пришедший в ответ чат. `asked` — что было открыто, когда просили.
@@ -172,7 +173,7 @@ impl Cielgram {
                 .justify_center()
                 .text_sm()
                 .cursor_pointer()
-                .hover(|s| s.opacity(0.85))
+                .ink(theme::FG)
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if discuss {

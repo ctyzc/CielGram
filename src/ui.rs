@@ -57,6 +57,7 @@ mod stories;
 mod story_post;
 mod ticks;
 mod toast;
+pub(crate) mod touch;
 mod tweaks;
 mod translate;
 mod voice;
@@ -66,6 +67,7 @@ mod circle;
 
 pub use compose::bind_keys;
 
+use touch::Touch as _;
 use crate::lang::tr;
 use crate::outgoing;
 use crate::privacy;
@@ -2256,7 +2258,7 @@ impl Cielgram {
                     .py_2()
                     .rounded(px(theme::R_BUTTON))
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+                    .wash(c(theme::DIALOG_OVER))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         let _ = this.tg.cmds.send(Cmd::Jump { chat, id });
                         cx.notify();
@@ -2317,8 +2319,8 @@ impl Cielgram {
                     .gap_1()
                     .text_size(theme::text(theme::T_BODY))
                     .cursor_pointer()
-                    .text_color(c(if tab == i { theme::FG } else { theme::SUB }))
-                    .child(name)
+                    .sense()
+                    .child(touch::tinted(if tab == i { theme::FG } else { theme::SUB }, theme::FG, name))
                     .child(div().h(px(2.)).rounded_full().when(tab == i, |d| d.bg(c(theme::FG))))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.forward_tab = i;
@@ -2964,9 +2966,9 @@ impl Cielgram {
                         .items_center()
                         .justify_center()
                         .rounded_full()
-                        .bg(hsla(0., 0., 0., 0.55))
                         .cursor_pointer()
-                        .child(mac::icon(IconName::Close, 13., 0xffffff))
+                        .plate(hsla(0., 0., 0., 0.55), None, 0xffffff)
+                        .child(touch::icon(IconName::Close, 13., 0xffffff))
                         .on_click(cx.listener(move |this, _, _, cx| this.unstage(i, cx)))
                 }))
             })
@@ -3015,10 +3017,9 @@ impl Cielgram {
                                 .items_center()
                                 .justify_center()
                                 .rounded_full()
-                                .bg(c(bg))
                                 .cursor_pointer()
-                                .hover(|s| s.opacity(0.85))
-                                .child(mac::icon(IconName::ArrowUp, 18., ink))
+                                .plate(c(bg), None, ink)
+                                .child(touch::icon(IconName::ArrowUp, 18., ink))
                                 .on_click(cx.listener(|this, _, window, cx| this.send_staged(window, cx))),
                         ),
                 ),
@@ -3178,8 +3179,8 @@ impl Cielgram {
                     .gap(px(10.))
                     .px(px(6.5))
                     .rounded(px(theme::R_SELECTED))
-                    .when(active, |d| d.bg(c(theme::DIALOG_ACTIVE)))
-                    .when(!active, |d| d.group_hover(group, |s| s.bg(c(theme::DIALOG_OVER))))
+                    .lit(active, c(theme::DIALOG_ACTIVE))
+                    .wash(c(if active { theme::DIALOG_ACTIVE } else { theme::DIALOG_OVER }))
                     .child(self.chat_avatar(id, &chat.name, avatar, if active { theme::DIALOG_ACTIVE } else { theme::PANEL }, cx))
                     .child(
                         div()
@@ -3257,7 +3258,7 @@ impl Cielgram {
             .text_sm()
             .text_color(c(theme::FG))
             .cursor_pointer()
-            .hover(|s| s.bg(c(theme::MENU_OVER)))
+            .wash(c(theme::MENU_OVER))
             .on_click(cx.listener(move |this, _, window, cx| on(this, window, cx)))
             .child(label.to_string())
     }
@@ -4053,6 +4054,7 @@ impl Cielgram {
                     .gap_2()
                     .cursor_pointer()
                     .occlude()
+                    .wash(c(theme::DIALOG_OVER))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.comments.on(id) {
                             return;
@@ -4120,7 +4122,7 @@ impl Cielgram {
                 .id("pinned-banner")
                 .cursor_pointer()
                 .occlude()
-                .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+                .wash(c(theme::DIALOG_OVER))
                 .on_click(cx.listener(move |this, _, _, cx| this.jump_to(pin, cx)))
                 .h(px(theme::CAPSULE))
                 // В узком окне текст обрезается, а не переносится столбиком.
@@ -4188,10 +4190,9 @@ impl Cielgram {
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .bg(c(bg))
                 .cursor_pointer()
-                .hover(|s| s.opacity(0.85))
-                .child(mac::icon(IconName::ArrowUp, 20., ink))
+                .plate(c(bg), None, ink)
+                .child(touch::icon(IconName::ArrowUp, 20., ink))
         };
         div()
             .flex_none()
@@ -4448,6 +4449,7 @@ fn link_card(m: &Msg, st: &MediaState, weak: &WeakEntity<Cielgram>) -> Option<An
             .flex()
             .gap_3()
             .cursor_pointer()
+            .ink(0x808080)
             .on_click(move |_, window, cx| {
                 weak.update(cx, |this, cx| this.open_link(&url, window, cx)).ok();
             })
@@ -4638,7 +4640,7 @@ fn media_block(m: &Msg, st: &MediaState, weak: &WeakEntity<Cielgram>) -> Option<
                 .gap_3()
                 .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, click)
-                .child(div().size(px(40.)).flex_none().flex().items_center().justify_center().rounded_full().bg(c(ink)).child(icon))
+                .child(div().size(px(40.)).flex_none().flex().items_center().justify_center().rounded_full().bg(c(ink)).ink(0x808080).child(icon))
                 .child(
                     div()
                         .flex()
@@ -4863,6 +4865,7 @@ fn bubble(
                 .rounded_full()
                 .text_sm()
                 .bg(if r.mine { c(0x8e8f92) } else { hsla(0., 0., 0.5, 0.25) })
+                .ink(0xffffff)
                 .flex()
                 .items_center()
                 .gap_1()
@@ -5093,6 +5096,7 @@ fn call_bubble(m: &Msg, mi: &crate::model::MediaInfo, picked: bool, weak: &WeakE
                 move |bounds, _, _| beside::record(id, bounds)
             })
             .cursor_pointer()
+            .ink(0x808080)
             .on_click(move |_, _, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     if !this.selecting() {

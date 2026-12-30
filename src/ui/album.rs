@@ -1,5 +1,6 @@
 //! Альбом: фото и видео, отправленные группой, в одном пузыре сеткой.
 
+use super::touch::Touch as _;
 use crate::lang::tr;
 use gpui_kit::*;
 
@@ -163,6 +164,8 @@ pub(super) fn tile(m: &Msg, (w, h): (f32, f32), st: &MediaState, weak: &WeakEnti
         .children(note.map(|n| {
             div().absolute().left(px(6.)).top(px(6.)).max_w(px(w - 12.)).truncate().px_2().rounded_full().bg(hsla(0., 0., 0.0, 0.55)).text_xs().text_color(hsla(0., 0., 1.0, 0.95)).child(n)
         }))
+        // Поверх снимка: под ним подсветки не видно.
+        .ink(0xffffff)
         .into_any_element()
 }
 

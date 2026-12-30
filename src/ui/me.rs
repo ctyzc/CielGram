@@ -1,5 +1,6 @@
 //! «Мой профиль» в настройках: фото, имя, «о себе» и @username.
 
+use super::touch::Touch as _;
 use gpui_kit::{
     assets::IconName,
     component::input::InputState,
@@ -156,7 +157,7 @@ impl Cielgram {
                 .cursor_pointer()
                 .text_color(c(if on { theme::OUT_FG } else { theme::FG }))
                 .when(on, |d| d.bg(c(theme::ACCENT_CELL)))
-                .when(!on, |d| d.hover(|s| s.bg(c(theme::DIALOG_OVER))))
+                .when(!on, |d| d.wash(c(theme::DIALOG_OVER)))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.me.open = true;
                     // Открыли заново: в полях то, что на сервере.
@@ -247,8 +248,8 @@ impl Cielgram {
             .flex_none()
             .pl(px(theme::ROW_INSET))
             .py_2()
-            .child(mac::avatar(p.id, &p.name(), p.photo.clone(), 60.))
-            .when(!busy, |d| d.cursor_pointer().hover(|s| s.opacity(0.8)).on_click(cx.listener(|this, _, _, cx| this.pick_my_photo(cx))));
+            .child(mac::avatar(p.id, &p.name(), p.photo.clone(), 60.).when(!busy, |d| d.ink(0xffffff)))
+            .when(!busy, |d| d.cursor_pointer().on_click(cx.listener(|this, _, _, cx| this.pick_my_photo(cx))));
         let names = div()
             .flex_1()
             .min_w_0()
