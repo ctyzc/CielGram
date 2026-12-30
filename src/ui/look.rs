@@ -67,7 +67,7 @@ impl Cielgram {
                     }))
             })
             .collect();
-        let row = |title: &str, line: Div| div().px_3().py_2().text_size(theme::text(theme::T_SETTING)).child(div().child(title.to_string())).child(line.mt_1()).into_any_element();
+        let row = |title: &str, line: Div| div().px_3().py_2().text_size(theme::text(theme::T_SETTING)).child(mac::spotted(title, div().child(title.to_string()))).child(line.mt_1()).into_any_element();
         [
             row(tr("Размер шрифта", "Font size"), div().flex().flex_wrap().gap_1().children(sizes)),
             row(tr("Цвет акцента", "Accent colour"), div().flex().flex_wrap().gap_2().pt_1().children(accents)),

@@ -1,6 +1,10 @@
 //! Детали оформления «как в macOS»: кнопки окна, капсулы, круглые кнопки, аватары.
 
-use std::rc::Rc;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use gpui_kit::{
     assets::IconName,
@@ -270,8 +274,18 @@ pub(super) fn page(id: &'static str, content: Vec<AnyElement>) -> Div {
 /// То же с колонкой своей ширины.
 /// Размытия под шапкой у GPUI нет: уходящее под неё гаснет в цвет фона.
 pub(super) fn page_of(id: &'static str, width: f32, content: Vec<AnyElement>) -> Div {
+    scrolled(id, width, content, None)
+}
+
+/// Страница настроек: её прокруткой управляет и поиск.
+pub(super) fn settings_page(id: &'static str, content: Vec<AnyElement>, handle: &ScrollHandle) -> Div {
+    scrolled(id, theme::COLUMN, content, Some(handle))
+}
+
+fn scrolled(id: &'static str, width: f32, content: Vec<AnyElement>, handle: Option<&ScrollHandle>) -> Div {
     let scroll = div()
         .id(id)
+        .when_some(handle, |d, handle| d.track_scroll(handle))
         .size_full()
         .overflow_y_scroll()
         .flex()
@@ -314,11 +328,78 @@ pub(super) fn row() -> Div {
 }
 
 pub(super) fn label(text: &str, hint: &str) -> Div {
-    div()
+    let label = div()
         .flex_1()
         .min_w_0()
         .child(div().child(text.to_string()))
-        .children((!hint.is_empty()).then(|| div().text_size(theme::text(12.)).text_color(c(theme::SUB)).child(hint.to_string())))
+        .children((!hint.is_empty()).then(|| div().text_size(theme::text(12.)).text_color(c(theme::SUB)).child(hint.to_string())));
+    spotted(text, label)
+}
+
+/// Строка настроек, найденная поиском: её показывают и ненадолго подсвечивают.
+#[derive(Clone)]
+pub(super) struct Spot {
+    id: u64,
+    text: String,
+    /// Ещё не прокрутили к ней.
+    scroll: Rc<Cell<bool>>,
+}
+
+impl Spot {
+    pub(super) fn new(text: &str) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self { id: NEXT.fetch_add(1, Ordering::Relaxed), text: text.into(), scroll: Rc::new(Cell::new(true)) }
+    }
+
+    pub(super) fn id(&self) -> u64 {
+        self.id
+    }
+}
+
+/// Что подсветить в строящейся сейчас странице и где её прокрутка.
+struct Looking {
+    spot: Spot,
+    page: ScrollHandle,
+    /// Подсвечивается только первая такая подпись.
+    taken: bool,
+}
+
+thread_local! {
+    static LOOKING: RefCell<Option<Looking>> = const { RefCell::new(None) };
+}
+
+/// Строит страницу настроек, подсвечивая в ней `spot`.
+pub(super) fn looking<T>(spot: Option<Spot>, page: &ScrollHandle, build: impl FnOnce() -> T) -> T {
+    LOOKING.set(spot.map(|spot| Looking { spot, page: page.clone(), taken: false }));
+    let built = build();
+    LOOKING.set(None);
+    built
+}
+
+/// Подпись с этим текстом, подсвеченная, если искали именно её.
+pub(super) fn spotted(text: &str, label: Div) -> Div {
+    let found = LOOKING.with_borrow_mut(|looking| {
+        let looking = looking.as_mut().filter(|l| !l.taken && l.spot.text == text)?;
+        looking.taken = true;
+        Some((looking.spot.scroll.clone(), looking.page.clone()))
+    });
+    let Some((scroll, page)) = found else { return label };
+    let place = canvas(
+        move |bounds, window, _| {
+            if !scroll.replace(false) {
+                return;
+            }
+            // Чуть ниже верха страницы: над строкой видно, к чему она относится.
+            let mut offset = page.offset();
+            offset.y = (offset.y - (bounds.top() - page.bounds().top() - px(96.))).min(px(0.));
+            page.set_offset(offset);
+            window.on_next_frame(|window, _| window.refresh());
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full();
+    label.relative().mx(px(-6.)).px(px(6.)).rounded(px(8.)).bg(theme::glow(0.13)).child(place)
 }
 
 /// Строка списка выбора: у выбранного варианта светлый кружок с галочкой.
@@ -341,13 +422,14 @@ pub(super) fn check_row(id: impl Into<ElementId>, text: &str, on: bool) -> State
 }
 
 pub(super) fn section_title(text: &str) -> Div {
-    div()
+    let title = div()
         .flex_none()
         .px(px(theme::ROW_INSET))
         .pt_4()
         .text_size(theme::text(theme::T_SECTION))
         .text_color(c(theme::SUB))
-        .child(text.to_uppercase())
+        .child(text.to_uppercase());
+    spotted(text, title)
 }
 
 pub(super) fn note(text: &str) -> Div {
@@ -503,7 +585,7 @@ pub(super) fn slider_row(label: &str, value: String, slider: Slider) -> AnyEleme
         .px(px(theme::ROW_INSET))
         .py_2()
         .text_size(theme::text(theme::T_SETTING))
-        .child(div().flex().justify_between().gap_4().child(label.to_string()).child(div().text_color(c(theme::SUB)).child(value)))
+        .child(div().flex().justify_between().gap_4().child(spotted(label, div().child(label.to_string()))).child(div().text_color(c(theme::SUB)).child(value)))
         .child(div().pt_2().pb_1().child(slider))
         .into_any_element()
 }

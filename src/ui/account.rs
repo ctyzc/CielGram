@@ -148,6 +148,14 @@ impl Cielgram {
     }
 
     fn open_account(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(page, Page::Pick(..)) {
+            self.account.search.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        self.load_account_page(page, cx);
+    }
+
+    /// Открывает страницу и спрашивает для неё значения.
+    pub(super) fn load_account_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.account.page = Some(page);
         match page {
             Page::Devices => self.account_request(Request::Sessions),
@@ -157,10 +165,7 @@ impl Cielgram {
                     self.account_request(Request::Privacy { key: Key::FindByPhone });
                 }
             }
-            Page::Pick(..) => {
-                self.account.search.update(cx, |s, cx| s.set_value("", window, cx));
-                self.account_request(Request::Contacts);
-            }
+            Page::Pick(..) => self.account_request(Request::Contacts),
             Page::Blocked => self.account_request(Request::Blocked),
         }
         cx.notify();

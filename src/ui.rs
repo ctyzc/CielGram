@@ -58,6 +58,7 @@ mod todo;
 mod post;
 mod rows;
 mod profile;
+mod settings_find;
 mod settings_view;
 mod shared;
 mod sheets;
@@ -355,6 +356,10 @@ pub struct Cielgram {
     titled: String,
     /// Открытый раздел настроек.
     settings_section: usize,
+    /// Поиск по настройкам, найденная им строка и прокрутка раздела и подстраницы.
+    finder: settings_find::Finder,
+    spot: Option<mac::Spot>,
+    settings_scroll: [ScrollHandle; 2],
     updates: Entity<crate::update_view::Updates>,
     media: Rc<RefCell<MediaState>>,
     audio: audio::Player,
@@ -706,7 +711,7 @@ impl Cielgram {
                     cx.notify();
                 } else if this.voice.is_some() {
                     this.cancel_voice(cx);
-                } else if !this.schedule_escape(cx) && !this.sub_escape(cx) && !this.manage_escape(window, cx) && !this.cleanup_escape(cx) && !this.close_top_layer(cx) && !this.form_escape(cx) && !this.edit_escape(window, cx) && !this.comments_escape(window, cx) && !this.archive_escape(cx) {
+                } else if !this.schedule_escape(cx) && !this.find_escape(window, cx) && !this.sub_escape(cx) && !this.manage_escape(window, cx) && !this.cleanup_escape(cx) && !this.close_top_layer(cx) && !this.form_escape(cx) && !this.edit_escape(window, cx) && !this.comments_escape(window, cx) && !this.archive_escape(cx) {
                     if this.info_open {
                         this.close_profile_on_esc(cx);
                     } else {
@@ -813,6 +818,9 @@ impl Cielgram {
             titled: String::new(),
             settings_open: std::env::var_os("CIEL_DEMO_SETTINGS").is_some(),
             // CIEL_DEMO_SETTINGS=номер раздела.
+            finder: settings_find::Finder::new(window, cx),
+            spot: None,
+            settings_scroll: Default::default(),
             settings_section: std::env::var("CIEL_DEMO_SETTINGS").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             updates: cx.new(crate::update_view::Updates::new),
             media: Rc::new(RefCell::new(MediaState::default())),
@@ -3807,7 +3815,7 @@ impl Cielgram {
             .relative()
             .map(|d| {
                 if in_settings {
-                    d.child(self.settings_sidebar(cx))
+                    d.child(self.settings_sidebar(column - 22., window, cx))
                 } else if self.contacts_open {
                     d.child(self.contacts_sidebar(column - 22., window, cx))
                 } else if self.call_log.open {
@@ -4265,6 +4273,10 @@ impl Cielgram {
             self.safety.settings_closed();
             self.book.settings_closed();
             self.system_note = None;
+            self.spot = None;
+            if !self.finder.input.read(cx).value().is_empty() {
+                self.finder.input.update(cx, |s, cx| s.set_value("", window, cx));
+            }
             self.me.settings_closed();
         }
         if !self.info_open {

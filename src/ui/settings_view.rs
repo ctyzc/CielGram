@@ -16,7 +16,7 @@ use crate::{
 const TILE: u32 = 0x8e8e93;
 
 /// Разделы настроек: значок, цвет плитки, названия.
-const SECTIONS: [(IconName, u32, &str, &str); 9] = [
+pub(super) const SECTIONS: [(IconName, u32, &str, &str); 9] = [
     (IconName::Settings, TILE, "Основные", "General"),
     (IconName::Bell, TILE, "Уведомления", "Notifications"),
     (IconName::Lock, TILE, "Конфиденциальность", "Privacy"),
@@ -122,7 +122,34 @@ impl Cielgram {
     }
 
     /// Список разделов вместо списка чатов.
-    pub(super) fn settings_sidebar(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn settings_sidebar(&mut self, room: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let input = self.finder.input.clone();
+        let query = input.read(cx).value().to_string();
+        let search = self.search_pill(&input, tr("Поиск настроек", "Search settings"), room, window, cx).mt(px(4.)).mb(px(4.));
+        let list = if query.trim().is_empty() {
+            self.section_list(cx)
+        } else {
+            div().id("settings-found").pt_1().children(self.setting_rows(&query, cx))
+        };
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(search)
+            .child(
+                list.flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    // Список кончается над нижней панелью: под ней строки просвечивали и читались кашей.
+                    .mb(px(66.)),
+            )
+    }
+
+    /// Свой профиль, аккаунты и разделы.
+    fn section_list(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let me = self.me_row(cx);
         let rows = ORDER.into_iter().map(|i| (i, &SECTIONS[i])).map(|(i, (icon, tile, ru, en))| {
             let on = self.settings_section == i && !self.me.open;
@@ -156,6 +183,7 @@ impl Cielgram {
                     this.settings_jumped = false;
                     this.account.page = None;
                     this.me.open = false;
+                    this.spot = None;
                     cx.notify();
                 }))
                 .child(
@@ -174,14 +202,7 @@ impl Cielgram {
         }).collect::<Vec<_>>();
         div()
             .id("settings-sections")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
             .pt_2()
-            // Список кончается над нижней панелью: под ней строки просвечивали и читались кашей.
-            .mb(px(66.))
             .children(me)
             .child(self.account_profile(cx))
             // Разделы отделены от аккаунтов промежутком, как в macOS.
@@ -196,7 +217,8 @@ impl Cielgram {
         }
         let section = self.settings_section.min(SECTIONS.len() - 1);
         if let Some(sub) = self.settings_sub.last().copied() {
-            let (title, content) = self.sub_page(sub, cx);
+            let page = self.settings_scroll[1].clone();
+            let (title, content) = mac::looking(self.spot.clone(), &page, || self.sub_page(sub, cx));
             return div()
                 .flex_1()
                 .min_w_0()
@@ -209,7 +231,7 @@ impl Cielgram {
                         this.close_sub(cx);
                     })),
                 ))
-                .child(motion::slide_in(mac::page("sub-page", content), ElementId::Name(format!("sub-{sub:?}").into())));
+                .child(motion::slide_in(mac::settings_page("sub-page", content, &page), ElementId::Name(format!("sub-{sub:?}").into())));
         }
         if section == account::SECTION {
             if let Some(page) = self.account.page {
@@ -217,7 +239,8 @@ impl Cielgram {
             }
         }
         let (.., ru, en) = SECTIONS[section];
-        let content = self.settings_cards(section, cx);
+        let page = self.settings_scroll[0].clone();
+        let content = mac::looking(self.spot.clone(), &page, || self.settings_cards(section, cx));
         div()
             .flex_1()
             .min_w_0()
@@ -233,7 +256,7 @@ impl Cielgram {
                     })),
             ))
             // Как в macOS: переход внутри настроек мгновенный.
-            .child(mac::page("settings-page", content))
+            .child(mac::settings_page("settings-page", content, &page))
     }
 
     /// До входа главного окна нет: те же карточки всех разделов в окне поверх.

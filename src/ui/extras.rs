@@ -122,7 +122,7 @@ pub(super) fn pill(id: (&'static str, usize), label: &str, chosen: bool) -> Stat
 
 /// Строка карточки с рядом вариантов под подписью.
 pub(super) fn choice(label: &str, pills: Vec<Stateful<Div>>) -> AnyElement {
-    div().px_3().py_2().text_size(theme::text(theme::T_SETTING)).child(div().child(label.to_string())).child(div().mt_1().flex().flex_wrap().gap_1().children(pills)).into_any_element()
+    div().px_3().py_2().text_size(theme::text(theme::T_SETTING)).child(mac::spotted(label, div().child(label.to_string()))).child(div().mt_1().flex().flex_wrap().gap_1().children(pills)).into_any_element()
 }
 
 impl Cielgram {
