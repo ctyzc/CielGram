@@ -3,7 +3,7 @@
 use std::{collections::HashSet, sync::Arc};
 
 use grammers_client::{Client, message::Message, peer::Peer, tl};
-use grammers_session::{Session as _, storages::SqliteSession, types::PeerId};
+use grammers_session::{Session as _, storages::SqliteSession, types::{PeerId, PeerRef}};
 
 use super::{Tx, data, fetch_photo};
 use crate::model::Event;
@@ -77,6 +77,12 @@ fn beside(m: &Message, peer: &tl::enums::Peer) -> Option<Peer> {
     let tl::enums::Message::Message(raw) = &mut probe.raw else { return None };
     raw.from_id = Some(peer.clone());
     probe.sender().cloned()
+}
+
+/// Человек, о котором библиотека уже знает из полученных сообщений.
+pub(super) async fn known(user: i64) -> Option<PeerRef> {
+    let session = SESSION.lock().ok()?.clone()?;
+    session.peer_ref(PeerId::user(user)?).await.ok()?
 }
 
 async fn met(client: &Client, peer: PeerId) -> Option<Peer> {

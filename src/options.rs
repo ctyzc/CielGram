@@ -85,6 +85,8 @@ pub struct Options {
     pub smileys: bool,
     /// Подсказки эмодзи после двоеточия.
     pub emoji_hints: bool,
+    /// Стикеры к набранному эмодзи.
+    pub sticker_hints: bool,
     pub big_emoji: bool,
     /// Эмодзи для двойного щелчка; пусто — 👍.
     pub reaction: String,
@@ -115,6 +117,7 @@ impl Default for Options {
             ctrl_enter: false,
             smileys: true,
             emoji_hints: true,
+            sticker_hints: true,
             big_emoji: true,
             reaction: String::new(),
             animations: true,

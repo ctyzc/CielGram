@@ -53,6 +53,7 @@ impl Cielgram {
             actions = actions.child(action("profile-search", IconName::Search, tr("поиск", "search")).on_click(cx.listener(|this, _, window, cx| {
                 this.info_open = false;
                 this.search_open = true;
+                this.lookup.pins = None;
                 this.results = None;
                 this.msg_search.update(cx, |s, cx| s.focus(window, cx));
                 cx.notify();
@@ -123,10 +124,12 @@ impl Cielgram {
                 }
             }
         }
+        content.extend(self.contact_card(chat, title, cx));
         content.extend(self.block_card(chat, title, cx));
         if let Some(members) = members {
             content.push(mac::card(vec![div().px_3().pb_3().child(members).into_any_element()]).into_any_element());
         }
+        content.extend(self.common_section(chat, cx));
         content.extend(self.posted_section(chat, cx));
         content.extend(self.shared_section(chat, cx));
         div()

@@ -18,6 +18,7 @@ pub struct How {
     pub at: Option<i64>,
     /// Время выбрала программа (режим призрака), оно нарочно совсем близко.
     pub soon: bool,
+    pub veil: crate::outgoing::Veil,
 }
 
 #[derive(Debug)]

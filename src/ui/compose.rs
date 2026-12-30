@@ -268,6 +268,8 @@ impl Cielgram {
                     this.composer.dismissed = Some(word);
                     cx.stop_propagation();
                     cx.notify();
+                } else if this.inline_escape(cx) {
+                    cx.stop_propagation();
                 }
             }))
             .child(input)

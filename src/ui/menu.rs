@@ -69,18 +69,18 @@ pub(super) struct Entry {
     action: Option<Action>,
     sub: Vec<Entry>,
     /// Сочетание клавиш справа.
-    pub(super) hint: &'static str,
+    pub(super) hint: SharedString,
     /// Черта над пунктом в подменю.
     line: bool,
     /// Вместо значка — аватар чата: номер, имя и картинка.
-    face: Option<(i64, String, Option<std::path::PathBuf>)>,
+    pub(super) face: Option<(i64, String, Option<std::path::PathBuf>)>,
 }
 
 /// Меню — группы пунктов, между группами черта.
 type Groups = Vec<Vec<Entry>>;
 
 pub(super) fn entry(icon: IconName, label: impl Into<SharedString>, action: impl Fn(&mut Cielgram, &mut Window, &mut Context<Cielgram>) + 'static) -> Entry {
-    Entry { icon, label: label.into(), danger: false, action: Some(Rc::new(action)), sub: Vec::new(), hint: "", line: false, face: None }
+    Entry { icon, label: label.into(), danger: false, action: Some(Rc::new(action)), sub: Vec::new(), hint: SharedString::default(), line: false, face: None }
 }
 
 /// Черта над пунктом — для подменю, где групп нет.
@@ -95,7 +95,7 @@ fn danger(mut e: Entry) -> Entry {
 }
 
 pub(super) fn submenu(icon: IconName, label: impl Into<SharedString>, sub: Vec<Entry>) -> Entry {
-    Entry { icon, label: label.into(), danger: false, action: None, sub, hint: "", line: false, face: None }
+    Entry { icon, label: label.into(), danger: false, action: None, sub, hint: SharedString::default(), line: false, face: None }
 }
 
 
@@ -248,10 +248,7 @@ impl Cielgram {
             })]],
             Which::Story(peer) => self.story_entries(peer),
             Which::Send(chat) => self.send_entries(chat),
-            Which::Attach => vec![vec![
-                entry(IconName::Image, tr("Фото или файл", "Photo or file"), |this, window, cx| this.pick_files(window, cx)),
-                entry(IconName::ListChecks, tr("Опрос", "Poll"), |this, window, cx| this.open_poll_form(window, cx)),
-            ]],
+            Which::Attach => self.attach_entries(),
             Which::Input => self.input_entries(cx),
             Which::Topic(chat, topic) => self.topic_entries(chat, topic),
             Which::Quick => self.quick_entries(),
@@ -278,7 +275,7 @@ impl Cielgram {
                 }
                 window.dispatch_action(action(), cx);
             });
-            e.hint = hint;
+            e.hint = hint.into();
             e
         };
         let mut text = Vec::new();
@@ -295,13 +292,13 @@ impl Cielgram {
                 this.compose.update(cx, |s, cx| s.focus(window, cx));
                 this.format(style, window, cx);
             });
-            e.hint = hint;
+            e.hint = hint.into();
             e
         };
         // Оформление есть только у сообщения.
         let format = (selected && writing).then(|| {
             let mut link = entry(IconName::Link, tr("Ссылка…", "Link…"), |this, window, cx| this.ask_link(window, cx));
-            link.hint = "Ctrl+K";
+            link.hint = "Ctrl+K".into();
             submenu(IconName::Type, tr("Оформление", "Formatting"), vec![
                 style(IconName::Bold, tr("Жирный", "Bold"), "Ctrl+B", Style::Bold),
                 style(IconName::Italic, tr("Курсив", "Italic"), "Ctrl+I", Style::Italic),
@@ -369,7 +366,10 @@ impl Cielgram {
                 let _ = this.tg.cmds.send(Cmd::Pin { chat, topic, id, pin: !is_pinned });
             }
         }));
-        acts.push(self.forward_entry(id));
+        if !m.media.as_ref().is_some_and(|i| i.once > 0) {
+            acts.push(self.forward_entry(id));
+        }
+        acts.extend(self.link_entry(&m));
         acts.push(entry(IconName::CircleCheck, tr("Выбрать", "Select"), move |this, window, cx| {
             this.end_edit(window, cx);
             this.start_selection(id, cx);
@@ -398,11 +398,11 @@ impl Cielgram {
         });
         // Полоса с временем прочтения — по выбору в настройках.
         let read = read.filter(|_| crate::extras::tweak(|t| t.menu.views).visible(self.menu_extended));
-        vec![first, content, acts, self.extra_entries(&m), read.into_iter().collect(), delete.into_iter().collect()]
+        vec![first, content, acts, self.extra_entries(&m), read.into_iter().chain(self.who_entry(id)).collect(), delete.into_iter().collect()]
     }
 
     fn copy_photo_entry(&self, m: &Msg) -> Option<Entry> {
-        let info = m.media.as_ref().filter(|i| i.kind == MediaKind::Photo)?;
+        let info = m.media.as_ref().filter(|i| i.kind == MediaKind::Photo && i.once == 0)?;
         let key = (m.chat_id, m.id);
         let st = self.media.borrow();
         let path = st.done.get(&key).or_else(|| st.previews.get(&key))?.clone();
@@ -464,7 +464,7 @@ impl Cielgram {
     /// «Сохранить»: единственный путь, которым фото попадает в папки пользователя. Картинка-файл,
     /// которую не показываем в ленте (GIF, HEIC, очень большая), после открытия тоже лежит в кэше.
     fn save_entry(&self, m: &Msg) -> Option<Entry> {
-        let info = m.media.as_ref()?;
+        let info = m.media.as_ref().filter(|i| i.once == 0)?;
         let key = (m.chat_id, m.id);
         let path = {
             let st = self.media.borrow();
@@ -589,7 +589,7 @@ impl Cielgram {
                         this.send_cmd(Cmd::FolderChat { folder, chat, on: !inside });
                     });
                     if inside {
-                        e.hint = "✓";
+                        e.hint = "✓".into();
                     }
                     e
                 })
@@ -682,7 +682,19 @@ impl Cielgram {
         }
         let later = if own { tr("Напомнить", "Set a reminder") } else { tr("Отправить позже", "Schedule message") };
         rows.push(entry(IconName::CalendarClock, later, move |this, window, cx| this.send_later(chat, window, cx)));
-        vec![rows]
+        let mut looks = Vec::new();
+        let ticked = |mut e: Entry, on: bool| {
+            e.hint = if on { "✓" } else { "" }.into();
+            e
+        };
+        let veil = self.staged_veil;
+        if self.staged_has_pictures() {
+            looks.push(ticked(entry(IconName::EyeOff, tr("Под спойлером", "Hide with spoiler"), move |this, _, _| this.staged_veil.spoiler = !veil.spoiler), veil.spoiler));
+        }
+        if self.staged_may_vanish() {
+            looks.push(ticked(entry(IconName::Flame, tr("На один просмотр", "View once"), move |this, _, _| this.staged_veil.once = !veil.once), veil.once));
+        }
+        vec![rows, looks]
     }
 
     pub(super) fn send_cmd(&self, cmd: Cmd) {
@@ -882,7 +894,7 @@ impl Cielgram {
             }))
             .child(div().flex_1().mr(r(12.)).child(e.label.clone()));
         if !e.hint.is_empty() {
-            row = row.child(div().flex_none().mr(r(1.)).font_weight(FontWeight::NORMAL).text_color(c(theme::MENU_HINT)).child(e.hint));
+            row = row.child(div().flex_none().mr(r(1.)).font_weight(FontWeight::NORMAL).text_color(c(theme::MENU_HINT)).child(e.hint.clone()));
         }
         if let Some(action) = e.action.clone() {
             row = row.on_click(cx.listener(move |this, _, window, cx| {

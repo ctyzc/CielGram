@@ -21,8 +21,9 @@ const TYPING: Duration = Duration::from_secs(5);
 
 /// Команда, после которой в режиме призрака чат отмечается прочитанным.
 fn acts_in(cmd: &Cmd) -> Option<i64> {
+    use crate::cards::Request::{Contact, Dice, Place};
     match cmd {
-        Cmd::Send { chat, .. } | Cmd::SendSticker { chat, .. } | Cmd::SendVoice { chat, .. } | Cmd::SendFiles { chat, .. } | Cmd::React { chat, remove: false, .. } => Some(*chat),
+        Cmd::Send { chat, .. } | Cmd::SendSticker { chat, .. } | Cmd::SendVoice { chat, .. } | Cmd::SendFiles { chat, .. } | Cmd::Card(Contact { chat, .. } | Place { chat, .. } | Dice { chat, .. }) | Cmd::Inline(crate::inline::Request::Send { chat, .. }) | Cmd::React { chat, remove: false, .. } => Some(*chat),
         _ => None,
     }
 }
@@ -103,6 +104,7 @@ impl Cielgram {
     /// Все сообщения одного человека в этом чате — в окне поиска.
     fn messages_of(&mut self, chat: i64, who: i64, at: i32, cx: &mut Context<Self>) {
         self.search_open = true;
+        self.lookup.pins = None;
         self.searching = true;
         self.results = None;
         self.send_cmd(Cmd::SearchFrom { chat, who, at });
@@ -525,7 +527,7 @@ impl Cielgram {
 
 fn checked(mut e: super::menu::Entry, on: bool) -> super::menu::Entry {
     if on {
-        e.hint = "✓";
+        e.hint = "✓".into();
     }
     e
 }

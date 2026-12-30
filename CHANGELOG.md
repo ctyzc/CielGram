@@ -2,6 +2,12 @@
 
 ## Не выпущено / Unreleased
 
+- **Контакты, места и кубики в переписке:** контакт — карточка с кнопками, место — карта, кубик, дартс и автомат показывают выпавшее. Из меню скрепки можно отправить контакт или геопозицию: свою, по координатам или заведение рядом.
+- **Контакты:** добавить, переименовать и удалить можно из профиля и списка контактов; над перепиской с незнакомцем есть «Добавить», «Заблокировать» и «Спам»; в профиле видны общие группы.
+- **Спойлер и «на один просмотр»** для фото и видео: закрытые фото открываются щелчком, исчезающие показываются один раз; при отправке это выбирается в меню окна.
+- **Все закреплённые сообщения** списком по значку булавки, с кнопкой «Открепить все».
+- В меню сообщения: кто прочитал и кто какую реакцию поставил (в группах) и «Копировать ссылку».
+- **Боты прямо в поле ввода** («@gif котик»), поиск во вкладке GIF и стикеры к набранному эмодзи (выключаются в настройках чатов).
 - **Уведомления настраиваются как в Telegram:** отдельно для личных чатов, групп и каналов, с исключениями, звуками, текстом и реакциями; эти настройки общие с телефоном. Можно выключить звук одной темы, выбрать место, число и громкость окошек, а также что считать на значке.
 - **Режим призрака по частям:** прочтение, истории, «в сети», «печатает…» и выход из сети включаются отдельно, любую часть можно запереть замком; настройки общие или свои у каждого аккаунта.
 - **Фильтры сообщений** по словам и шаблонам, скрытие отдельных людей, перенос фильтров из AyuGram.
@@ -34,6 +40,12 @@
 - Скачанные программы и скрипты не запускаются щелчком, а показываются в папке.
 - Слишком большие и вытянутые картинки отправляются файлом.
 - Значок в трее возвращается после перезапуска Проводника, развёрнутое окно остаётся развёрнутым.
+- **Contacts, places and dice in chats:** a contact is a card with buttons, a place is a map, and dice, darts and slots show the result. The paperclip menu sends a contact or a location: your own, by coordinates or a place nearby.
+- **Contacts:** add, rename and delete them from the profile and the contact list; a chat with a stranger has Add, Block and Spam at the top; profiles list the groups in common.
+- **Spoilers and view-once** for photos and videos: a hidden photo opens with a click, a view-once one is shown a single time; the menu of the send window turns them on.
+- **All pinned messages** as a list behind the pin icon, with an Unpin all button.
+- In the message menu: who has read a message and who reacted (in groups), and Copy link.
+- **Bots right in the message field** (“@gif cat”), search in the GIF tab, and stickers for the emoji you type (can be turned off in the chat settings).
 - **Notifications are set up as in Telegram:** separately for private chats, groups and channels, with exceptions, sounds, previews and reactions, shared with the phone. A single topic can be muted; the place, number and volume of the popups and what the badge counts can be chosen.
 - **Ghost mode in parts:** reading, stories, online, typing and going offline have their own switches, any of them can be locked, and accounts can share the settings or have their own.
 - **Message filters** by words and patterns, hiding single people, import of AyuGram filters.

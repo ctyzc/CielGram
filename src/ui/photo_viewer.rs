@@ -74,6 +74,7 @@ impl Cielgram {
         self.close_menu(cx);
         let origin = self.media.borrow().places.borrow().get(&(chat, id)).copied();
         self.photo_viewer = Some(Viewer::new(chat, id, origin));
+        self.once_opened((chat, id), cx);
         // Фокус уходит из поля ввода, иначе стрелки и Enter достанутся ему.
         window.focus(&self.photo_focus, cx);
         cx.notify();
@@ -100,22 +101,28 @@ impl Cielgram {
     fn drop_photo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(mut v) = self.photo_viewer.take() {
             release(&mut v, window, cx);
+            self.once_closed((v.chat, v.id), cx);
         }
         cx.notify();
     }
 
     /// Фото чата по порядку, без скрытых фильтрами.
     fn photos(&self, chat: i64) -> Vec<i32> {
+        // Исчезающее не листается: открыто только оно.
+        if let Some(id) = self.photo_viewer.as_ref().map(|v| v.id).filter(|id| self.is_once((chat, *id))) {
+            return vec![id];
+        }
+        let open = |m: &&crate::model::Msg| m.media.as_ref().is_some_and(|i| i.kind == MediaKind::Photo && i.once == 0);
         // Открыто из профиля: листаются фото открытой там вкладки, от старых к новым.
         if self.info_open && self.shared.is_open(chat) {
-            return self.shared_items().iter().rev().filter(|m| m.media.as_ref().is_some_and(|i| i.kind == MediaKind::Photo)).map(|m| m.id).collect();
+            return self.shared_items().iter().rev().filter(open).map(|m| m.id).collect();
         }
         let filters = self.filters.list.borrow();
         self.msgs
             .get(&chat)
             .into_iter()
             .flatten()
-            .filter(|m| m.media.as_ref().is_some_and(|i| i.kind == MediaKind::Photo))
+            .filter(open)
             .filter(|m| !filters.hides(m))
             .map(|m| m.id)
             .collect()
@@ -142,6 +149,11 @@ impl Cielgram {
     }
 
     /// Файл открытого фото, если он уже в кэше.
+    /// Смотрят исчезающее: его нельзя ни сохранить, ни переслать.
+    fn viewing_once(&self) -> bool {
+        self.photo_viewer.as_ref().is_some_and(|v| self.is_once((v.chat, v.id)))
+    }
+
     fn viewed_file(&self) -> Option<std::path::PathBuf> {
         let v = self.photo_viewer.as_ref()?;
         let st = self.media.borrow();
@@ -149,6 +161,9 @@ impl Cielgram {
     }
 
     fn save_photo(&mut self, cx: &mut Context<Self>) {
+        if self.viewing_once() {
+            return;
+        }
         let Some(path) = self.viewed_file() else { return };
         let Some(v) = &self.photo_viewer else { return };
         if v.saved {
@@ -160,6 +175,9 @@ impl Cielgram {
     }
 
     fn copy_photo(&mut self, cx: &mut Context<Self>) {
+        if self.viewing_once() {
+            return;
+        }
         let Some(path) = self.viewed_file() else { return };
         let Some(id) = self.photo_viewer.as_ref().map(|v| v.id) else { return };
         cx.spawn(async move |this, cx| {
@@ -317,7 +335,7 @@ impl Cielgram {
                     .into_any_element()
             };
         }
-        let actions = vec![
+        let mut actions = vec![
             press!("photo-zoom-out", IconName::ZoomOut, |this, _, cx| this.zoom_photo(1. / 1.25, cx)),
             press!("photo-zoom-in", IconName::ZoomIn, |this, _, cx| this.zoom_photo(1.25, cx)),
             press!("photo-turn", IconName::RotateCcwSquare, |this, _, cx| this.turn_photo(cx)),
@@ -331,6 +349,9 @@ impl Cielgram {
                 }
             }),
         ];
+        if self.viewing_once() {
+            actions.truncate(3);
+        }
         let count = (list.len() > 1).then(|| tf!("{} из {}", "{} of {}", at + 1, list.len()));
         let bar = viewer::bottom_bar(self.viewed_author(chat, id), count, actions).opacity(dim);
         let menu = more.then(|| {

@@ -189,7 +189,19 @@ pub struct MediaInfo {
     /// Голосовое или кружок ещё не открывали (своё — собеседник).
     #[serde(default)]
     pub unplayed: bool,
+    /// Контакт, место или кубик.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<Box<crate::cards::Card>>,
+    /// Фото и видео закрыты, пока по ним не щёлкнут.
+    #[serde(default)]
+    pub spoiler: bool,
+    /// Исчезает после просмотра: через столько секунд, `ONCE` — сразу. 0 — обычное вложение.
+    #[serde(default)]
+    pub once: i32,
 }
+
+/// Столько секунд Telegram пишет у вложения «на один просмотр».
+pub const ONCE: i32 = i32::MAX;
 
 impl Msg {
     /// Даст ли Telegram изменить это сообщение: своё, не пересланное и с текстом или подписью.
@@ -239,6 +251,7 @@ impl Msg {
             MediaKind::Video if media.round => tr("Видеосообщение", "Video message").to_string(),
             MediaKind::Video => tr("Видео", "Video").to_string(),
             MediaKind::Voice => tr("Голосовое сообщение", "Voice message").to_string(),
+            _ if media.card.is_some() => media.card.as_ref().map(|c| c.line()).unwrap_or_default(),
             MediaKind::Sticker => tr("Стикер", "Sticker").to_string(),
             _ if !media.label.is_empty() => media.label.clone(),
             _ => tr("Вложение", "Attachment").to_string(),
@@ -566,7 +579,7 @@ pub enum Cmd {
     Stream { chat: i64, id: i32 },
     /// Несколько файлов уходят альбомами; подпись и ответ достаются первому.
     /// `root` — начало темы или ветки комментариев: без него вторая часть альбомов ушла бы мимо неё.
-    SendFiles { chat: i64, paths: Vec<std::path::PathBuf>, caption: String, reply_to: Option<i32>, root: Option<i32> },
+    SendFiles { chat: i64, paths: Vec<std::path::PathBuf>, caption: String, reply_to: Option<i32>, root: Option<i32>, veil: crate::outgoing::Veil },
     /// Прервать то, что грузится прямо сейчас.
     CancelUpload,
     /// `topic` — искать только в этой ветке.
@@ -608,6 +621,14 @@ pub enum Cmd {
     /// Экран «Изменить» группы или канала.
     Manage { chat: i64, request: crate::manage::Request },
     Account(crate::account::Request),
+    /// Контакт, место, кубик: отправка, см. `cards.rs`.
+    Card(crate::cards::Request),
+    /// Боты в поле ввода, поиск GIF, стикеры к эмодзи, см. `inline.rs`.
+    Inline(crate::inline::Request),
+    /// Все закреплённые, кто прочитал, см. `lookup.rs`.
+    Lookup(crate::lookup::Request),
+    /// Свои контакты и жалоба на спам, см. `contact.rs`.
+    Contact(crate::contact::Request),
     /// Настройки аккаунта на сервере, см. `safety.rs`.
     Safety(crate::safety::Request),
     /// Папки: создать, изменить, переставить.
@@ -796,6 +817,10 @@ pub enum Event {
     Room { chat: i64, found: Option<Box<crate::find::Found>> },
     Manage { chat: i64, reply: crate::manage::Reply },
     Account(crate::account::Reply),
+    Cards(crate::cards::Reply),
+    Contact(crate::contact::Reply),
+    Inline(crate::inline::Reply),
+    Lookup(crate::lookup::Reply),
     Safety(crate::safety::Reply),
     FolderBook(crate::folders::Reply),
     Me(crate::me::Reply),
@@ -1143,7 +1168,7 @@ mod tests {
     #[test]
     fn a_quote_of_media_without_text_names_it() {
         use super::{MediaInfo, MediaKind, Msg};
-        let media = MediaInfo { kind: MediaKind::Voice, label: String::new(), size: 0, w: 0, h: 0, duration: 2, animated: false, poll: None, waveform: Vec::new(), round: false, unplayed: false };
+        let media = MediaInfo { kind: MediaKind::Voice, label: String::new(), size: 0, w: 0, h: 0, duration: 2, animated: false, poll: None, waveform: Vec::new(), round: false, unplayed: false, card: None, spoiler: false, once: 0 };
         let voice = Msg { media: Some(media), ..Msg::blank(1) };
         assert!(!voice.quote_line().is_empty());
         assert_eq!(Msg { text: "подпись".into(), ..voice }.quote_line(), "подпись");
@@ -1156,7 +1181,7 @@ mod tests {
         assert!(own.can_edit());
         assert!(!Msg::blank(1).can_edit());
         assert!(!Msg { forwarded: Some("x".into()), ..own.clone() }.can_edit());
-        let with = |kind| Msg { media: Some(MediaInfo { kind, label: String::new(), size: 0, w: 0, h: 0, duration: 0, animated: false, poll: None, waveform: Vec::new(), round: false, unplayed: false }), ..own.clone() };
+        let with = |kind| Msg { media: Some(MediaInfo { kind, label: String::new(), size: 0, w: 0, h: 0, duration: 0, animated: false, poll: None, waveform: Vec::new(), round: false, unplayed: false, card: None, spoiler: false, once: 0 }), ..own.clone() };
         assert!(with(MediaKind::Photo).can_edit());
         assert!(with(MediaKind::Voice).can_edit());
         assert!(!with(MediaKind::Sticker).can_edit());

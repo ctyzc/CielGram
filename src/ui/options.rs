@@ -203,6 +203,7 @@ impl Cielgram {
                 self.option_choice("op-send", tr("Отправлять по", "Send with"), o.ctrl_enter, vec![(false, "Enter".into()), (true, "Ctrl+Enter".into())], |o, v| o.ctrl_enter = v, cx),
                 self.option_toggle("op-smile", tr("Смайлики в эмодзи", "Replace emoticons"), tr("«:)» и пробел превращаются в эмодзи", "“:)” and a space turn into an emoji"), o.smileys, |o, v| o.smileys = v, cx),
                 self.option_toggle("op-hints", tr("Подсказывать эмодзи", "Suggest emoji"), tr("После двоеточия и начала слова, например «:сер»", "After a colon and the start of a word, such as “:hea”"), o.emoji_hints, |o, v| o.emoji_hints = v, cx),
+                self.option_toggle("op-sticker-hints", tr("Предлагать стикеры", "Suggest stickers"), tr("Когда в поле один эмодзи", "When the field has a single emoji"), o.sticker_hints, |o, v| o.sticker_hints = v, cx),
             ])
             .into_any_element(),
             mac::note(if o.ctrl_enter { tr("Enter переносит строку.", "Enter starts a new line.") } else { tr("Shift+Enter переносит строку.", "Shift+Enter starts a new line.") }).into_any_element(),

@@ -508,18 +508,21 @@ impl Cielgram {
 
         let bar = (!full).then(|| {
             let mut actions = Vec::new();
-            if can_save {
+            let once = self.is_once(key);
+            if can_save && !once {
                 let name = if saved { IconName::Check } else if waiting { IconName::Clock } else { IconName::ArrowDownToLine };
                 actions.push(press!(viewer::action("video-save", name), |this, _, _, cx| this.save_video(cx)).into_any_element());
             }
-            actions.push(
-                press!(viewer::action("video-forward", IconName::Forward), |this, _, _, cx| {
-                    let key = this.video_key;
-                    this.close_video(cx);
-                    this.forwarding = key;
-                })
-                .into_any_element(),
-            );
+            if !once {
+                actions.push(
+                    press!(viewer::action("video-forward", IconName::Forward), |this, _, _, cx| {
+                        let key = this.video_key;
+                        this.close_video(cx);
+                        this.forwarding = key;
+                    })
+                    .into_any_element(),
+                );
+            }
             let note = if waiting { Some(tr("сохранится после загрузки", "will be saved once loaded").to_string()) } else { saved.then(|| tr("сохранено в «Загрузки»", "saved to Downloads").to_string()) };
             viewer::bottom_bar(self.viewed_author(key.0, key.1), note, actions).opacity(dim)
         });

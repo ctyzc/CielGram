@@ -18,11 +18,13 @@ mod kept_view;
 pub use bench::launched;
 mod bots;
 mod call;
+mod cards;
 mod comments;
 mod replies;
 mod miniapp;
 mod cleanup;
 mod compose;
+mod contact;
 mod contacts;
 mod emoji_text;
 mod export;
@@ -32,7 +34,9 @@ mod filters;
 mod forum;
 mod gifs;
 mod groups;
+mod inline;
 mod look;
+mod lookup;
 mod mac;
 mod me;
 mod menu;
@@ -50,10 +54,12 @@ mod rows;
 mod profile;
 mod settings_view;
 mod shared;
+mod sheets;
 mod qr;
 mod schedule;
 mod search_all;
 mod unread;
+mod veil;
 mod find;
 mod keys;
 mod select;
@@ -250,6 +256,8 @@ pub struct Cielgram {
     key_hash: Entity<InputState>,
     /// Файлы, ждущие подтверждения перед отправкой.
     staged: Vec<PathBuf>,
+    /// Закрыть ли их спойлером или отправить на один просмотр.
+    staged_veil: outgoing::Veil,
     proxy_input: Entity<InputState>,
     proxy_note: Option<String>,
     /// Прокси из нажатой ссылки, ждёт согласия.
@@ -258,6 +266,13 @@ pub struct Cielgram {
     contacts_open: bool,
     contacts_search: Entity<InputState>,
     contacts_error: Option<String>,
+    people: contact::People,
+    /// Ответы ботов и стикеры над полем ввода.
+    inline: inline::Inline,
+    /// Все закреплённые вместо ленты и кто прочитал сообщение под меню.
+    lookup: lookup::Lookup,
+    /// Окно контакта или места, см. `ui/sheets.rs`.
+    sheet: Option<sheets::Sheet>,
     voice: Option<voice::Recording>,
     unsent_voice: Option<voice::Unsent>,
     /// Идущая отправка файлов: чат и проценты.
@@ -578,6 +593,7 @@ impl Cielgram {
                 this.replace_smiley(window, cx);
                 this.draft_typed(window, cx);
                 this.typed(cx);
+                this.inline_typed(window, cx);
             }
         })
         .detach();
@@ -790,6 +806,11 @@ impl Cielgram {
             loaded: Default::default(),
             synced: Default::default(),
             opening: None,
+            staged_veil: Default::default(),
+            people: Default::default(),
+            inline: Default::default(),
+            lookup: Default::default(),
+            sheet: None,
             search_open: false,
             searching: false,
             results: None,
@@ -893,6 +914,14 @@ impl Cielgram {
                     if let Some(id) = self.editing {
                         let _ = self.tg.cmds.send(Cmd::Edit { chat, id, text });
                         self.end_edit(window, cx);
+                    } else if let Some(emoji) = crate::cards::dice(&text) {
+                        let reply_to = self.take_reply();
+                        self.take_quote(reply_to);
+                        self.dispatch(Cmd::Card(crate::cards::Request::Dice { chat, reply_to, emoji }));
+                        match self.open_topic(chat) {
+                            Some(topic) => self.drop_thread_draft(chat, topic),
+                            None => self.sync_draft(chat, ""),
+                        }
                     } else {
                         let reply_to = self.take_reply();
                         let quote = self.take_quote(reply_to);
@@ -1018,6 +1047,10 @@ impl Cielgram {
                 self.accounts.failed(&e);
                 self.error = Some(e);
             }
+            Event::Cards(reply) => self.cards_event(reply, cx),
+            Event::Contact(reply) => self.contact_event(reply, window, cx),
+            Event::Inline(reply) => self.inline_event(reply, cx),
+            Event::Lookup(reply) => self.lookup_event(reply, cx),
             Event::Group(reply) => self.group_event(reply, window, cx),
             Event::Mentions { chat, list } => self.set_mentions(chat, list, cx),
             Event::Cleared { chat } => self.history_cleared(chat, cx),
@@ -2232,6 +2265,7 @@ impl Cielgram {
     fn search_tag(&mut self, tag: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chat) = self.selected else { return };
         self.search_open = true;
+        self.lookup.pins = None;
         self.searching = true;
         self.results = None;
         self.msg_search.update(cx, |s, cx| s.set_value(tag.clone(), window, cx));
@@ -2268,6 +2302,7 @@ impl Cielgram {
         while !self.staged.is_empty() {
             self.unstage(0, cx);
         }
+        self.staged_veil = Default::default();
     }
 
     fn save_proxy(&mut self, cx: &mut Context<Self>) {
@@ -2312,8 +2347,13 @@ impl Cielgram {
         if msgs.is_empty() {
             return col.child(hint(&tf!("По запросу «{query}» ничего не найдено.", "Nothing found for “{query}”."))).into_any_element();
         }
-        let rows: Vec<_> = msgs
-            .iter()
+        let rows = self.found_messages(chat, msgs, cx);
+        col.children(rows).into_any_element()
+    }
+
+    /// Строки найденных сообщений: щелчок ведёт к месту в переписке.
+    fn found_messages(&self, chat: i64, msgs: &[Msg], cx: &mut Context<Self>) -> Vec<AnyElement> {
+        msgs.iter()
             .map(|m| {
                 let id = m.id;
                 let who = if m.outgoing { tr("Вы", "You").to_string() } else if privacy::on() { String::new() } else { m.sender.clone() };
@@ -2340,9 +2380,9 @@ impl Cielgram {
                         // Спойлер и в результатах поиска остаётся скрытым.
                         short(&crate::markup::mask(&m.text, &m.spans), 140)
                     }))
+                    .into_any_element()
             })
-            .collect();
-        col.children(rows).into_any_element()
+            .collect()
     }
 
     /// Окно выбора чата, в который переслать сообщение.
@@ -2501,7 +2541,7 @@ impl Cielgram {
 
     /// Esc над вопросом о группе или над формой группы и опроса.
     fn form_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        let used = self.groups.escape(cx) || self.polls.form_escape(cx);
+        let used = self.groups.escape(cx) || self.sheet_escape(cx) || self.polls.form_escape(cx);
         if used {
             cx.notify();
         }
@@ -2521,6 +2561,7 @@ impl Cielgram {
             || self.confirm_cleanup.is_some()
             || self.manage.covering()
             || self.proxy_offer.is_some()
+            || self.sheet.is_some()
             || !self.staged.is_empty()
             || self.account.covering()
             || self.me.covering()
@@ -2606,6 +2647,9 @@ impl Cielgram {
 
     fn media_click(&mut self, chat: i64, id: i32, window: &mut Window, cx: &mut Context<Self>) {
         let key = (chat, id);
+        if self.unveil(key, cx) {
+            return;
+        }
         if self.is_audio(key) {
             self.audio_click(key, cx);
             return;
@@ -2721,6 +2765,7 @@ impl Cielgram {
         self.video_screen = Some(self.video_screen_for(key));
         self.video = Some(viewer);
         self.video_key = Some(key);
+        self.once_opened(key, cx);
         window.focus(&self.video_focus, cx);
         self.play_video(std::time::Duration::ZERO, cx);
     }
@@ -2728,8 +2773,15 @@ impl Cielgram {
     fn close_video(&mut self, cx: &mut Context<Self>) {
         self.video_wanted = None;
         self.video_screen = None;
-        if let Some(image) = self.video.take().and_then(|mut v| v.take_image()) {
-            cx.drop_image(image, None);
+        if let Some(mut video) = self.video.take() {
+            if let Some(image) = video.take_image() {
+                cx.drop_image(image, None);
+            }
+            // Декодер файл ещё держит: сначала отпускаем его.
+            drop(video);
+            if let Some(key) = self.video_key {
+                self.once_closed(key, cx);
+            }
         }
         cx.notify();
     }
@@ -2971,9 +3023,10 @@ impl Cielgram {
                 self.drop_thread_draft(chat, topic);
             }
         }
+        let veil = self.take_veil();
         let paths = std::mem::take(&mut self.staged);
         let reply_to = self.take_reply();
-        let _ = self.dispatch(Cmd::SendFiles { chat, paths, caption, reply_to, root: self.topic_root() });
+        let _ = self.dispatch(Cmd::SendFiles { chat, paths, caption, reply_to, root: self.topic_root(), veil });
         cx.notify();
     }
 
@@ -3028,7 +3081,11 @@ impl Cielgram {
                 let body = if *kind == outgoing::Kind::Photo {
                     // Высота по самому снимку: у широкого не остаётся пустых полос.
                     let tall = image::image_dimensions(path).map_or(320., |(w, h)| 320. * h as f32 / w.max(1) as f32);
-                    div().w_full().flex().justify_center().child(img(crate::photo::file(path.clone())).w(px(320.)).h(px(tall.clamp(80., if single { 360. } else { 180. }))).object_fit(ObjectFit::Contain))
+                    div().w_full().flex().justify_center().child({
+                        let tall = tall.clamp(80., if single { 360. } else { 180. });
+                        let picture = if self.staged_veil.spoiler { crate::photo::veiled(Some(path.clone()), 320., tall) } else { crate::photo::file(path.clone()) };
+                        img(picture).w(px(320.)).h(px(tall)).object_fit(ObjectFit::Contain)
+                    })
                 } else {
                     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     let icon = match kind {
@@ -3079,6 +3136,10 @@ impl Cielgram {
                     .child(mac::icon_button("send-window-more", IconName::Ellipsis).on_click(cx.listener(|this, ev: &ClickEvent, _, cx| this.open_send_menu(ev.position(), cx)))),
             )
             .child(div().id("staged").max_h(px(360.)).overflow_y_scroll().flex().flex_col().children(items))
+            // Исчезнет ли отправленное, видно до отправки, а не только в меню.
+            .children((self.staged_veil.once && self.staged_may_vanish()).then(|| {
+                div().px_3().pt_2().flex().items_center().gap_2().text_sm().child(mac::icon(IconName::Flame, 15., theme::FG)).child(tr("На один просмотр", "View once"))
+            }))
             .children(hints)
             .child(
                 div().p_2().child(
@@ -3150,6 +3211,7 @@ impl Cielgram {
         self.shot_spot.set(Some((id, Bounds::default())));
         self.menu_bubble = beside::find(id, pos);
         self.ask_read_date(id);
+        self.ask_who(id);
         self.menu = Some((id, pos));
         cx.notify();
     }
@@ -3368,10 +3430,11 @@ impl Cielgram {
         self.refresh_list(false, false, cx);
     }
 
-    fn emoji_view(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn emoji_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (tabs, picks) = (cx.entity().downgrade(), cx.entity().downgrade());
         let (sends, redraws) = (cx.entity().downgrade(), cx.entity().downgrade());
         let (state, cmds) = (self.sticker_tab.clone(), self.tg.cmds.clone());
+        let search = (self.emoji_tab == crate::emoji::GIFS).then(|| mac::field(&self.gif_field(window, cx)).into_any_element());
         crate::emoji::panel(
             self.emoji_tab,
             std::rc::Rc::new(move |tab, cx: &mut App| {
@@ -3398,6 +3461,7 @@ impl Cielgram {
             move |gifs| {
                 sticker_tab::view(
                     gifs,
+                    search,
                     &state,
                     &cmds,
                     std::rc::Rc::new(move |id, cx: &mut App| {
@@ -3412,7 +3476,7 @@ impl Cielgram {
     }
 
     /// Панель эмодзи правой колонкой: выезжает справа, переписка сужается вместе с ней.
-    fn emoji_side(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn emoji_side(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let open = self.emoji_open && self.selected.is_some() && !self.info_open && !self.settings_open;
         let shown = motion::value("emoji-side", f32::from(u8::from(open)), theme::PANEL_SLIDE, window, cx);
         if shown <= 0. {
@@ -3421,7 +3485,7 @@ impl Cielgram {
         // В узком окне колонка уже, чтобы переписке осталось место.
         let view = window.viewport_size().width;
         let width = if view >= px(1200.) { 344. } else { 284. };
-        let panel = div().id("emoji-panel").w(px(width)).h_full().pl_1().child(self.emoji_view(cx)).on_hover(cx.listener(|this, over: &bool, _, cx| {
+        let panel = div().id("emoji-panel").w(px(width)).h_full().pl_1().child(self.emoji_view(window, cx)).on_hover(cx.listener(|this, over: &bool, _, cx| {
             if !over && std::mem::take(&mut this.emoji_hovered) {
                 this.emoji_open = false;
                 cx.notify();
@@ -3559,7 +3623,9 @@ impl Cielgram {
         let chats_shown = !in_settings && !self.contacts_open;
         let archived = chats_shown && self.folder == ARCHIVE;
         let mut actions: Vec<AnyElement> = Vec::new();
-        if archived {
+        if self.contacts_open && !in_settings {
+            actions.push(mac::icon_button("open-new-contact", IconName::UserPlus).on_click(cx.listener(|this, _, window, cx| this.open_person(0, "", "", window, cx))).into_any_element());
+        } else if archived {
             actions.push(
                 mac::icon_button("archive-menu", IconName::Ellipsis)
                     .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
@@ -3821,7 +3887,7 @@ impl Cielgram {
             let (w_close, w_open) = (weak.clone(), weak.clone());
             let card = link_card(&m, &media_state.borrow(), &weak);
             let card = translate::under(&translations.borrow(), &m, card);
-            let text = (!m.text.is_empty()).then(|| message_text(&m, &media_state.borrow(), &weak));
+            let text = (!m.text.is_empty()).then(|| message_text(&m, &media_state.borrow(), &weak)).or_else(|| cards::caption(&m));
             let (mut visual, mut extra) = (None, None);
             if !members.is_empty() {
                 let (state, weak) = (media_state.clone(), weak.clone());
@@ -3834,8 +3900,19 @@ impl Cielgram {
                 let (state, weak, m) = (media_state.clone(), weak.clone(), m.clone());
                 let draw = move |corners| album::tile(&m, size, &state.borrow(), &weak, corners);
                 visual = Some(Visual { width: size.0, draw: Box::new(draw) });
+            } else if let Some(map) = cards::map(&m, &media_state.borrow()) {
+                visual = Some(map);
             } else {
                 extra = media_block(&m, &media_state.borrow(), &weak);
+                if let Some(card) = cards::of(&m) {
+                    let app = this.upgrade();
+                    let app = app.as_ref().map(|a| a.read(cx));
+                    let (can_add, face) = match card {
+                        crate::cards::Card::Contact { user, .. } => (app.is_some_and(|a| a.can_add(*user)), app.and_then(|a| a.avatars.get(user).cloned())),
+                        _ => (false, None),
+                    };
+                    extra = cards::view(&m, &media_state.borrow(), can_add, face, &weak);
+                }
             }
             let key = (m.chat_id, id);
             let m_selectable = m.service.is_none();
@@ -3952,7 +4029,7 @@ impl Cielgram {
                     .children(extras::wallpaper())
                     // При поиске результаты начинаются под шапкой, а лента уходит под неё.
                     .child(div().flex_1().min_h_0().when(self.search_open, |d| d.pt(px(header_height + theme::HEADER))).child(if self.search_open {
-                        self.results_view(id, cx)
+                        if self.pins_shown() { self.pins_view(id, cx) } else { self.results_view(id, cx) }
                     } else {
                         self.with_down_button(id, list, cx)
                     }))
@@ -3977,6 +4054,7 @@ impl Cielgram {
                     .child(motion::Glide::new("slot-hint", self.hint_strip(cx)))
                     .child(motion::Glide::new("slot-commands", self.command_list(id, cx)))
                     .child(motion::Glide::new("slot-suggest", self.staged.is_empty().then(|| self.suggestion_list(id, cx)).flatten()))
+                    .child(motion::Glide::new("slot-inline", (self.staged.is_empty() && self.voice.is_none() && !self.selecting()).then(|| self.inline_panel(cx)).flatten()))
                     .child(motion::Glide::new("slot-translate", self.translate_panel(cx)))
                     .child(motion::Glide::new("slot-voice", self.unsent_voice_strip(id, cx)))
                     // При запуске без сети очередь ещё не разбирается, а отправленное уже ждёт.
@@ -3998,8 +4076,12 @@ impl Cielgram {
                         mac::over_feed(header_height)
                             .child(self.chat_header(id, &title, cx))
                             .children(tabs)
+                            .child(motion::Glide::new("slot-stranger", (!self.search_open && !self.selecting()).then(|| self.stranger_bar(id, cx)).flatten()))
                             .child(motion::Glide::new("slot-search", self.search_open.then(|| {
-                                mac::capsule().mx_3().mb_1().px_3().py_1().child(mac::plain(&self.msg_search).into_any_element())
+                                if self.pins_shown() {
+                                    return self.pins_strip(id, cx);
+                                }
+                                mac::capsule().mx_3().mb_1().px_3().py_1().child(mac::plain(&self.msg_search).into_any_element()).into_any_element()
                             }))),
                     )
                     // Последней: иначе её закроет шапка.
@@ -4050,6 +4132,7 @@ impl Cielgram {
             self.stories.profile_closed();
             self.groups.panel_closed();
             self.manage.panel_closed();
+            self.people_closed();
         }
         let new_chat = self.group_form(window, cx);
         let new_story = self.story_post_form(window, cx);
@@ -4080,6 +4163,7 @@ impl Cielgram {
         let proxy_confirm = self.proxy_confirm(window, cx);
         let cleanup = self.cleanup_dialog(window, cx);
         let kept_sheet = self.kept_sheet_view(window, cx);
+        let sheet = self.sheet_layer(window, cx);
         let forward = self.motion.forward.sample("forward", self.forwarding, theme::BOX, window, cx).map(|((from, id), shown, open)| {
             let view = self.forward_view(from, id, shown, window, cx);
             motion::layer(view, open)
@@ -4098,6 +4182,7 @@ impl Cielgram {
             || me_confirm.is_some()
             || leave_confirm.is_some()
             || kept_sheet.is_some()
+            || sheet.is_some()
             || bot_dialog.is_some()
             || invite.is_some()
             || link.is_some()
@@ -4108,7 +4193,7 @@ impl Cielgram {
             || self.export.sheet_open();
         let taken = self.covered || self.photo_viewer.is_some() || self.stories.open() || self.video.is_some();
         self.window_keys.step(taken, window, cx);
-        div().size_full().relative().flex().gap_1().p_2().child(sidebar).child(pane).children(send_window).children(menu).children(forward).children(kept_sheet).children(new_chat).children(new_story).children(confirm).children(manage_confirm).children(account_confirm).children(me_confirm).children(leave_confirm).children(export).children(polls).children(scheduled).children(bot_dialog).children(invite).children(link).children(cleanup).children(proxy_confirm)
+        div().size_full().relative().flex().gap_1().p_2().child(sidebar).child(pane).children(send_window).children(menu).children(forward).children(kept_sheet).children(new_chat).children(new_story).children(confirm).children(manage_confirm).children(account_confirm).children(me_confirm).children(leave_confirm).children(export).children(polls).children(scheduled).children(bot_dialog).children(invite).children(link).children(cleanup).children(proxy_confirm).children(sheet)
     }
 
     /// Шапка открытого чата: капсула с собеседником и капсула с кнопками.
@@ -4198,6 +4283,7 @@ impl Cielgram {
                     .children((!self.shows_topics(id)).then(|| mac::icon_button("search-toggle", if self.search_open { IconName::Close } else { IconName::Search })
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.search_open = !this.search_open;
+                            this.lookup.pins = None;
                             this.results = None;
                             if this.search_open {
                                 this.msg_search.update(cx, |s, cx| s.focus(window, cx));
@@ -4236,7 +4322,12 @@ impl Cielgram {
                 .flex_col()
                 .justify_center()
                 .text_xs()
-                .child(post::pinned(text, thumb))
+                .child(post::pinned(text, thumb, mac::icon_button("pins-list", IconName::Pin).size(px(26.)).on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    if !motion::repeated(ev) {
+                        this.open_pins(id, cx);
+                    }
+                }))))
                 .into_any_element(),
         )
     }
@@ -4306,7 +4397,7 @@ impl Cielgram {
             .gap(px(10.))
             .children(field.attach.then(|| mac::round_button("attach", IconName::Paperclip, false).size(px(theme::CAPSULE))
                 .when(field.attach_hover, |d| d.on_hover(cx.listener(|this, over: &bool, window, cx| this.attach_hover(*over, window, cx))))
-                .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| this.attach_click(ev.position(), window, cx)))))
+                .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| this.attach_click(ev.position(), cx)))))
             .child(
                 mac::capsule()
                     .flex_1()
@@ -5007,7 +5098,7 @@ fn bubble(
         None => bubble,
     };
     // Стикер лежит без пузыря; время — в тёмной плашке поверх его нижнего угла.
-    if let Some(picture) = extra.take_if(|_| m.media.as_ref().is_some_and(|mi| mi.kind == MediaKind::Sticker)) {
+    if let Some(picture) = extra.take_if(|_| cards::bare(m) || m.media.as_ref().is_some_and(|mi| mi.kind == MediaKind::Sticker)) {
         let ink = hsla(0., 0., 1., 0.95);
         let time = div()
             .absolute()

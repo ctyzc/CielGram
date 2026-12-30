@@ -8,7 +8,7 @@ static COUNT: AtomicUsize = AtomicUsize::new(0);
 
 /// Команды, которые пропадут, если закрыть программу до их выполнения.
 pub fn counts(cmd: &Cmd) -> bool {
-    matches!(cmd, Cmd::Send { .. } | Cmd::Forward { .. } | Cmd::ForwardMany { .. } | Cmd::SendSticker { .. } | Cmd::SendFiles { .. } | Cmd::SendVoice { .. })
+    matches!(cmd, Cmd::Send { .. } | Cmd::Forward { .. } | Cmd::ForwardMany { .. } | Cmd::SendSticker { .. } | Cmd::SendFiles { .. } | Cmd::SendVoice { .. } | Cmd::Card(crate::cards::Request::Contact { .. } | crate::cards::Request::Place { .. } | crate::cards::Request::Dice { .. }) | Cmd::Inline(crate::inline::Request::Send { .. }))
 }
 
 /// Окно отдало команду потоку Telegram.

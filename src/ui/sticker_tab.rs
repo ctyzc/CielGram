@@ -37,6 +37,8 @@ pub(super) struct Stickers {
     pub sets: Vec<(i64, String)>,
     pub loaded: HashMap<i64, Vec<Sticker>>,
     pub thumbs: HashMap<i64, PathBuf>,
+    /// Поиск GIF: запрос, найденное и с чего продолжить. `None` внутри — ещё ищем.
+    search: Option<(String, Option<Vec<Sticker>>, String)>,
     chosen: Tab,
     listed: bool,
     gifs_listed: bool,
@@ -53,6 +55,36 @@ impl Stickers {
         self.asked_thumbs.clear();
         // Старые картинки кэш мог уже удалить.
         self.thumbs.retain(|_, path| path.exists());
+    }
+
+    /// В поле поиска GIF набрали другое; пусто — снова показываем сохранённые.
+    pub fn gifs_asked(&mut self, query: &str) {
+        self.search = (!query.is_empty()).then(|| (query.to_string(), None, String::new()));
+    }
+
+    pub fn gifs_found(&mut self, query: &str, offset: &str, list: Vec<Sticker>, next: String) {
+        let Some(now) = self.search.as_mut().filter(|now| now.0 == query) else { return };
+        match &mut now.1 {
+            Some(old) if !offset.is_empty() => {
+                let known: HashSet<i64> = old.iter().map(|s| s.id).collect();
+                old.extend(list.into_iter().filter(|s| !known.contains(&s.id)));
+            }
+            old => *old = Some(list),
+        }
+        now.2 = next;
+    }
+
+    /// Готовые картинки и номера тех, что пора попросить.
+    pub fn pictures(&mut self, ids: impl Iterator<Item = i64>) -> (HashMap<i64, PathBuf>, Vec<i64>) {
+        let (mut ready, mut missing) = (HashMap::new(), Vec::new());
+        for id in ids {
+            match self.thumbs.get(&id) {
+                Some(path) => drop(ready.insert(id, path.clone())),
+                None if self.asked_thumbs.insert(id) => missing.push(id),
+                None => {}
+            }
+        }
+        (ready, missing)
     }
 
     /// Открытое исчезло из новых списков (набор удалили, избранное опустело): показываем недавние.
@@ -72,6 +104,7 @@ impl Stickers {
             Tab::Faved => &self.faved,
             Tab::Recent => &self.recent,
             Tab::Set(set) => self.loaded.get(&set).map(Vec::as_slice).unwrap_or_default(),
+            Tab::Gifs if self.search.is_some() => self.search.as_ref().and_then(|s| s.1.as_deref()).unwrap_or_default(),
             Tab::Gifs => self.gifs.as_deref().unwrap_or_default(),
         }
     }
@@ -82,12 +115,13 @@ type Redraw = Rc<dyn Fn(&mut App)>;
 
 pub(super) fn view(
     gifs: bool,
+    search: Option<AnyElement>,
     state: &Rc<RefCell<Stickers>>,
     cmds: &UnboundedSender<Cmd>,
     on_send: OnSend,
     redraw: Redraw,
 ) -> AnyElement {
-    let (chosen, sets, count, waiting, faved) = {
+    let (chosen, sets, count, waiting, faved, query) = {
         let st = &mut *state.borrow_mut();
         let chosen = if gifs { Tab::Gifs } else { st.chosen };
         if gifs && !st.gifs_listed {
@@ -105,10 +139,10 @@ pub(super) fn view(
         }
         let waiting = match chosen {
             Tab::Set(set) => !st.loaded.contains_key(&set),
-            Tab::Gifs => st.gifs.is_none(),
+            Tab::Gifs => st.search.as_ref().map_or(st.gifs.is_none(), |s| s.1.is_none()),
             _ => false,
         };
-        (chosen, st.sets.clone(), st.list(chosen).len(), waiting, !st.faved.is_empty())
+        (chosen, st.sets.clone(), st.list(chosen).len(), waiting, !st.faved.is_empty(), st.search.as_ref().filter(|_| gifs).map(|s| s.0.clone()))
     };
     let chip = |id: usize, tab: Tab, title: String| {
         let (state, redraw) = (state.clone(), redraw.clone());
@@ -136,6 +170,7 @@ pub(super) fn view(
     let body = if count == 0 {
         let empty = match chosen {
             _ if waiting => tr("Загрузка…", "Loading…"),
+            Tab::Gifs if query.is_some() => tr("Ничего не нашлось", "Nothing found"),
             Tab::Gifs => tr("Сохранённых GIF нет. Добавить: правый щелчок по GIF в чате", "No saved GIFs. To add one, right-click a GIF in a chat"),
             Tab::Set(_) => tr("В наборе ничего нет", "The set is empty"),
             _ => tr("Недавних пока нет", "No recent ones yet"),
@@ -152,12 +187,20 @@ pub(super) fn view(
             Tab::Gifs => 2,
         };
         // Свой список: из него можно и убрать.
-        let own = matches!(chosen, Tab::Faved | Tab::Gifs);
-        uniform_list(("sticker-grid", key), count.div_ceil(cols), move |rows, _, _| {
+        let own = matches!(chosen, Tab::Faved | Tab::Gifs) && query.is_none();
+        let id = SharedString::from(format!("sticker-grid-{key}-{}", query.unwrap_or_default()));
+        uniform_list(id, count.div_ceil(cols), move |rows, _, _| {
             let st = &mut *state.borrow_mut();
             // Список берём по частям: рядом меняется `asked_thumbs`.
             let shown: Vec<Sticker> = st.list(chosen).iter().skip(rows.start * cols).take(rows.len() * cols).cloned().collect();
             let first = rows.start;
+            if gifs && rows.end * cols >= st.list(chosen).len() {
+                if let Some((query, Some(_), next)) = &mut st.search {
+                    if !next.is_empty() {
+                        let _ = cmds.send(Cmd::Inline(crate::inline::Request::Gifs { query: query.clone(), offset: std::mem::take(next) }));
+                    }
+                }
+            }
             let mut missing = Vec::new();
             let out = rows
                 .map(|row| {
@@ -239,6 +282,7 @@ pub(super) fn view(
         .flex()
         .flex_col()
         .gap_1()
+        .children(search)
         .when(!gifs, |d| d.child(div().id("sticker-sets").flex_none().w_full().min_w_0().flex().gap_1().overflow_x_scroll().children(chips)))
         .child(body)
         .into_any_element()

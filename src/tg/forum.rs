@@ -300,6 +300,14 @@ async fn find(client: &Client, tx: &Tx, peer: PeerRef, chat: i64, topic: i32, qu
     load(client, tx, peer, chat, answer).await
 }
 
+/// Все закреплённые чата или одной темы, от новых к старым.
+pub(super) async fn pins(client: &Client, tx: &Tx, peer: PeerRef, chat: i64, topic: Option<i32>) -> anyhow::Result<Vec<Msg>> {
+    let answer = client.invoke(&question("", topic, tl::enums::MessagesFilter::InputMessagesFilterPinned, 100, peer)).await?;
+    let mut msgs = load(client, tx, peer, chat, answer).await?;
+    msgs.reverse();
+    Ok(msgs)
+}
+
 fn question(query: &str, topic: Option<i32>, filter: tl::enums::MessagesFilter, limit: i32, peer: PeerRef) -> tl::functions::messages::Search {
     tl::functions::messages::Search {
         peer: peer.into(),

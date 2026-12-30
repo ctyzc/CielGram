@@ -80,6 +80,14 @@ pub(super) fn person(id: i64) -> anyhow::Result<PeerRef> {
     people().get(&id).copied().context(tr("человек не найден, откройте список ещё раз", "person not found, open the list again"))
 }
 
+/// То же, но годится и тот, кого видели только в сообщении: например, в присланном контакте.
+pub(super) async fn met(id: i64) -> anyhow::Result<PeerRef> {
+    match person(id) {
+        Ok(found) => Ok(found),
+        Err(e) => super::faces::known(id).await.ok_or(e),
+    }
+}
+
 pub(super) async fn run(client: Client, tx: Tx, refs: Refs, request: Request) -> bool {
     let chat = match &request {
         Request::Contacts | Request::Create { .. } | Request::Open { .. } => None,
@@ -130,7 +138,7 @@ async fn handle(client: &Client, tx: &Tx, refs: &Refs, request: Request) -> anyh
             Reply::Contacts(list)
         }
         Request::Open { user, name } => {
-            let found = person(user)?;
+            let found = met(user).await?;
             if let Ok(mut r) = refs.lock() {
                 r.entry(user).or_insert(found);
             }

@@ -102,7 +102,7 @@ pub(super) fn forward_button(chat: i64, id: i32, weak: &WeakEntity<Cielgram>) ->
 }
 
 /// Шапка закреплённого сообщения: полоса, миниатюра, заголовок и строка.
-pub(super) fn pinned(text: String, thumb: Option<PathBuf>) -> Div {
+pub(super) fn pinned(text: String, thumb: Option<PathBuf>, list: impl IntoElement) -> Div {
     div()
         .flex()
         .items_center()
@@ -116,7 +116,7 @@ pub(super) fn pinned(text: String, thumb: Option<PathBuf>) -> Div {
                 .child(div().truncate().font_weight(FontWeight::SEMIBOLD).text_color(c(theme::FG)).child(tr("Закреплённое сообщение", "Pinned message")))
                 .child(div().truncate().child(text)),
         )
-        .child(mac::icon(IconName::Pin, 16., theme::FG).flex_none())
+        .child(list)
 }
 
 impl Cielgram {

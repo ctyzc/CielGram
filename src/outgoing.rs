@@ -7,6 +7,20 @@ pub const ALBUM_MAX: usize = 10;
 /// Картинку тяжелее этого Telegram как фото не принимает.
 const PHOTO_MAX: u64 = 10 * 1024 * 1024;
 
+/// Как закрыть отправляемые фото и видео.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Veil {
+    /// Под спойлером: открывается щелчком.
+    pub spoiler: bool,
+    /// На один просмотр.
+    pub once: bool,
+}
+
+/// Исчезающим бывает одно фото или видео, и только в личной переписке.
+pub fn may_vanish(kinds: &[Kind], private: bool) -> bool {
+    private && matches!(kinds, [Kind::Photo | Kind::Video])
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Photo,
@@ -89,6 +103,12 @@ mod tests {
 
     fn file(name: &str) -> (PathBuf, Kind) {
         (PathBuf::from(name), kind_of(Path::new(name), 100))
+    }
+
+    #[test]
+    fn only_one_photo_or_video_in_a_private_chat_vanishes() {
+        assert!(may_vanish(&[Kind::Photo], true) && may_vanish(&[Kind::Video], true));
+        assert!(!may_vanish(&[Kind::Photo], false) && !may_vanish(&[Kind::File], true) && !may_vanish(&[Kind::Photo, Kind::Photo], true));
     }
 
     #[test]

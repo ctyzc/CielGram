@@ -76,7 +76,7 @@ pub(super) fn grid(members: &[Msg], st: &MediaState, weak: &WeakEntity<Cielgram>
     div().flex().flex_col().gap(px(GAP)).children(lines.collect::<Vec<_>>()).into_any_element()
 }
 
-fn round<E: Styled>(el: E, c: Corners<Pixels>) -> E {
+pub(super) fn round<E: Styled>(el: E, c: Corners<Pixels>) -> E {
     el.rounded_tl(c.top_left).rounded_tr(c.top_right).rounded_br(c.bottom_right).rounded_bl(c.bottom_left)
 }
 
@@ -103,12 +103,16 @@ pub(super) fn tile(m: &Msg, (w, h): (f32, f32), st: &MediaState, weak: &WeakEnti
     let key = (m.chat_id, m.id);
     let id = m.id;
     let video = m.media.as_ref().filter(|i| i.kind == MediaKind::Video);
-    let playing = video.filter(|i| i.animated && crate::extras::option(|o| o.play_gifs)).and_then(|_| st.gifs.show(key));
+    let closed = m.media.as_ref().filter(|i| super::veil::hidden(i, key, st));
+    let playing = video.filter(|i| closed.is_none() && i.animated && crate::extras::option(|o| o.play_gifs)).and_then(|_| st.gifs.show(key));
     let mut note = video.map(|i| note(i, w >= 180. && !st.done.contains_key(&key)));
     if let Some(p) = st.progress.get(&key) {
         note = Some(tf!("{p}% · отменить", "{p}% · cancel"));
     } else if st.busy.contains(&key) {
         note = Some(tr("загрузка…", "loading…").into());
+    }
+    if let Some(text) = closed.and_then(super::veil::once_note).filter(|_| note.is_none() || video.is_some() && !st.busy.contains(&key)) {
+        note = Some(text);
     }
     if m.deleted {
         note = Some(format!("{} {}", tr("удалено", "deleted"), note.unwrap_or_default()).trim_end().to_string());
@@ -134,6 +138,11 @@ pub(super) fn tile(m: &Msg, (w, h): (f32, f32), st: &MediaState, weak: &WeakEnti
     let still = playing.is_none();
     let blurred = video.is_some_and(|i| !i.animated) && !st.framed.contains(&key) && !st.previews.get(&key).is_some_and(|p| p.to_string_lossy().ends_with(crate::video::FRAME));
     let holder = match (playing, st.previews.get(&key)) {
+        _ if closed.is_some() => {
+            let path = st.previews.get(&key).filter(|_| closed.is_some_and(|i| i.once == 0)).cloned();
+            let picture = img(crate::photo::veiled(path, w, h)).absolute().top_0().left_0().w(px(w)).h(px(h)).object_fit(ObjectFit::Cover);
+            holder.child(round(picture, corners))
+        }
         (Some(frame), _) => {
             let picture = img(ImageSource::from(frame)).absolute().top_0().left_0().w(px(w)).h(px(h)).object_fit(ObjectFit::Cover);
             holder.child(round(picture, corners))
@@ -158,7 +167,10 @@ pub(super) fn tile(m: &Msg, (w, h): (f32, f32), st: &MediaState, weak: &WeakEnti
         }
     }, |_, _, _, _| {}).absolute().top_0().left_0().size_full());
     holder
-        .children(video.filter(|_| still).map(|_| {
+        .children(closed.filter(|i| i.once > 0).map(|_| {
+            div().absolute().size(px(48.)).flex().items_center().justify_center().rounded_full().bg(hsla(0., 0., 0.0, 0.5)).child(super::mac::icon(gpui_kit::assets::IconName::Flame, 24., 0xffffff))
+        }))
+        .children(video.filter(|_| still && closed.is_none()).map(|_| {
             div().absolute().size(px(40.)).flex().items_center().justify_center().rounded_full().bg(hsla(0., 0., 0.0, 0.55)).child(crate::audio::play_mark(17., hsla(0., 0., 1.0, 0.95)))
         }))
         .children(note.map(|n| {

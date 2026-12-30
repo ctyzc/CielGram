@@ -92,6 +92,7 @@ impl Cielgram {
                     return;
                 }
                 self.search_open = true;
+                self.lookup.pins = None;
                 self.msg_search.update(cx, |s, cx| s.focus(window, cx));
             }
             Shortcut::EditLast | Shortcut::ReplyUp | Shortcut::ReplyDown => {

@@ -20,6 +20,8 @@ use crate::{
 
 #[derive(Default)]
 pub(super) struct State {
+    /// Как закрывали последние отправленные файлы.
+    sent_veil: crate::outgoing::Veil,
     /// Чат и точка правого щелчка по кнопке отправки.
     pub(super) menu: Option<(i64, Point<Pixels>)>,
     picker: Option<Picker>,
@@ -146,6 +148,8 @@ impl Cielgram {
                 let lost: Vec<String> = paths.iter().filter_map(|p| Some(p.file_name()?.to_string_lossy().into_owned())).collect();
                 self.on_event(Event::SendFailed { chat, text, reply_to, edit: None, error }, window, cx);
                 if here {
+                    // Повтор уйдёт так же закрытым, как первая попытка.
+                    self.staged_veil = self.schedule.sent_veil;
                     self.stage(paths, cx);
                 } else if !lost.is_empty() {
                     let files = lost.join(", ");
@@ -182,6 +186,8 @@ impl Cielgram {
             return;
         }
         self.compose.update(cx, |s, cx| super::compose::put(s, "", window, cx));
+        let how = How { veil: self.take_veil(), ..how };
+        self.schedule.sent_veil = how.veil;
         let paths = std::mem::take(&mut self.staged);
         let reply_to = self.take_reply();
         let request = if paths.is_empty() {

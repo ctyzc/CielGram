@@ -22,6 +22,8 @@ src/
   export/            chat export: engine, journal, HTML and JSON
   account.rs, me.rs          devices, privacy, blocked list; own profile
   groups.rs, manage.rs       creating and editing groups and channels
+  cards.rs, contact.rs, whereami.rs  contacts, places and dice in messages; own contacts; where this computer is
+  inline.rs, lookup.rs       bots in the message field, GIF search, stickers for an emoji; pinned list, who read, message links
   bots.rs, poll.rs, stories.rs, schedule.rs, shared.rs, seen.rs, calc.rs, translate.rs, privacy.rs
   mtproxy.rs         MTProxy behind a local SOCKS5, so the Telegram library does not change
   miniapp/           bot mini apps: the page protocol and a separate window with two WebView2

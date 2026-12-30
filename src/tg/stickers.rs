@@ -220,6 +220,21 @@ async fn fetch_set(client: &Client, stickerset: tl::enums::InputStickerSet) -> a
     })
 }
 
+/// Запоминает файл, который предложил бот: по номеру его потом показывают и отправляют.
+pub(super) fn learn(d: tl::types::Document) -> i64 {
+    let id = d.id;
+    known().documents.insert(id, d);
+    id
+}
+
+pub(super) async fn by_emoji(client: &Client, emoji: &str) -> anyhow::Result<Vec<Sticker>> {
+    use tl::enums::messages::Stickers;
+    Ok(match client.invoke(&tl::functions::messages::GetStickers { emoticon: emoji.to_string(), hash: 0 }).await? {
+        Stickers::Stickers(found) => remember(found.stickers),
+        Stickers::NotModified => Vec::new(),
+    })
+}
+
 pub(super) fn document(raw: tl::types::Document) -> Document {
     Document::from_raw_media(tl::types::MessageMediaDocument {
         nopremium: false,
@@ -235,7 +250,7 @@ pub(super) fn document(raw: tl::types::Document) -> Document {
     })
 }
 
-fn cached(base: &Path) -> Option<PathBuf> {
+pub(super) fn cached(base: &Path) -> Option<PathBuf> {
     ["webp", "jpg", "png"].into_iter().map(|e| base.with_extension(e)).find(|p| p.exists())
 }
 
@@ -386,7 +401,7 @@ fn fitting(sides: &[i32], side: i32) -> Option<usize> {
 }
 
 /// Расширение для картинки, которую можно отдать окну: размер проверяется до разбора.
-fn picture_kind(path: &Path) -> Option<&'static str> {
+pub(super) fn picture_kind(path: &Path) -> Option<&'static str> {
     let file = crate::vault::read(path).ok()?;
     if file.starts_with(b"RIFF") {
         return crate::sticker_check::webp(&file).is_ok().then_some("webp");

@@ -488,21 +488,26 @@ impl Cielgram {
         }
     }
 
-    /// Скрепка: где опросы разрешены, сначала короткое меню, иначе сразу выбор файла.
-    pub(super) fn attach_click(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let allowed = self.selected.and_then(|c| self.polls.can.get(&c)).is_some_and(|c| c.0);
-        if allowed {
-            self.polls.attach = Some(at);
-            cx.notify();
-        } else {
-            self.pick_files(window, cx);
-        }
+    /// Меню скрепки.
+    pub(super) fn attach_entries(&self) -> Vec<Vec<super::menu::Entry>> {
+        use super::menu::entry;
+        let polls = self.selected.and_then(|c| self.polls.can.get(&c)).is_some_and(|c| c.0);
+        let file = entry(IconName::Image, tr("Фото или файл", "Photo or file"), |this, window, cx| this.pick_files(window, cx));
+        let poll = polls.then(|| entry(IconName::ListChecks, tr("Опрос", "Poll"), |this, window, cx| this.open_poll_form(window, cx)));
+        let place = entry(IconName::MapPin, tr("Геопозиция", "Location"), |this, window, cx| this.open_place(window, cx));
+        let person = entry(IconName::CircleUserRound, tr("Контакт", "Contact"), |this, window, cx| this.open_pick(window, cx));
+        vec![std::iter::once(file).chain(poll).chain([place, person]).collect()]
+    }
+
+    pub(super) fn attach_click(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.polls.attach = Some(at);
+        cx.notify();
     }
 
     /// Навели на скрепку: меню открывается, если задержались на ней.
     pub(super) fn attach_hover(&mut self, over: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.attach_hovered = over;
-        if !over || self.selected.and_then(|c| self.polls.can.get(&c)).is_none_or(|c| !c.0) {
+        if !over {
             return;
         }
         cx.spawn_in(window, async move |this, cx| {

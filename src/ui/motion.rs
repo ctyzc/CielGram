@@ -502,6 +502,7 @@ pub(super) struct State {
     pub proxy_offer: Leaving<crate::mtproxy::Server>,
     pub cleanup: Leaving<super::cleanup::Confirm>,
     pub link: Leaving<()>,
+    pub sheet: Leaving<super::sheets::Sheet>,
     pub export: Leaving<super::export::Job>,
     pub poll_form: Leaving<super::poll::Form>,
     pub poll_voters: Leaving<super::poll::Voters>,
