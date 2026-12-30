@@ -2,6 +2,7 @@
 //! Файл собирается в памяти и ложится на диск уже зашифрованным.
 
 use std::{
+    collections::HashMap,
     sync::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
@@ -13,11 +14,11 @@ use std::{
 use anyhow::Context as _;
 use windows::{
     Win32::{
-        Foundation::HGLOBAL,
+        Foundation::E_INVALIDARG,
         Media::MediaFoundation::*,
-        System::Com::{CoTaskMemFree, IStream, STATFLAG_NONAME, STREAM_SEEK_SET, StructuredStorage::CreateStreamOnHGlobal},
+        System::Com::CoTaskMemFree,
     },
-    core::GUID,
+    core::{BOOL, GUID, IUnknown, Interface as _, Ref, implement},
 };
 
 use crate::{calls::picture::mirrored, lang::tr, model::Voice, video, voice::Recorder};
@@ -316,43 +317,132 @@ fn nv12(data: &[u8], side: u32) -> Vec<u8> {
     out
 }
 
+/// Ролик, пока он пишется: на диск он попадает только зашифрованным.
+#[derive(Default)]
+struct Memory {
+    data: Vec<u8>,
+    at: usize,
+    /// Сколько байт прошло в каждой операции, которую Windows ещё не закрыла.
+    done: HashMap<usize, u32>,
+}
+
+impl Memory {
+    fn write(&mut self, bytes: &[u8]) -> u32 {
+        let end = self.at + bytes.len();
+        if self.data.len() < end {
+            self.data.resize(end, 0);
+        }
+        self.data[self.at..end].copy_from_slice(bytes);
+        self.at = end;
+        bytes.len() as u32
+    }
+
+    fn read(&mut self, into: &mut [u8]) -> u32 {
+        let from = self.data.get(self.at..).unwrap_or_default();
+        let n = from.len().min(into.len());
+        into[..n].copy_from_slice(&from[..n]);
+        self.at += n;
+        n as u32
+    }
+}
+
+/// Готовый поток Windows поверх памяти для записи MP4 не годится: кодировщик на нём не запускается.
+#[implement(IMFByteStream)]
+struct InMemory(Arc<Mutex<Memory>>);
+
+impl InMemory {
+    fn finish(&self, done: u32, callback: Ref<IMFAsyncCallback>, state: Ref<IUnknown>) -> windows::core::Result<()> {
+        unsafe {
+            let result = MFCreateAsyncResult(None, callback.as_ref(), state.as_ref())?;
+            lock(&self.0).done.insert(result.as_raw() as usize, done);
+            MFInvokeCallback(&result)
+        }
+    }
+
+    fn done(&self, result: Ref<IMFAsyncResult>) -> windows::core::Result<u32> {
+        let key = result.ok()?.as_raw() as usize;
+        lock(&self.0).done.remove(&key).ok_or_else(|| E_INVALIDARG.into())
+    }
+}
+
+impl IMFByteStream_Impl for InMemory_Impl {
+    fn GetCapabilities(&self) -> windows::core::Result<u32> {
+        Ok(MFBYTESTREAM_IS_READABLE | MFBYTESTREAM_IS_WRITABLE | MFBYTESTREAM_IS_SEEKABLE)
+    }
+    fn GetLength(&self) -> windows::core::Result<u64> {
+        Ok(lock(&self.0).data.len() as u64)
+    }
+    fn SetLength(&self, length: u64) -> windows::core::Result<()> {
+        lock(&self.0).data.resize(length as usize, 0);
+        Ok(())
+    }
+    fn GetCurrentPosition(&self) -> windows::core::Result<u64> {
+        Ok(lock(&self.0).at as u64)
+    }
+    fn SetCurrentPosition(&self, at: u64) -> windows::core::Result<()> {
+        lock(&self.0).at = at as usize;
+        Ok(())
+    }
+    fn IsEndOfStream(&self) -> windows::core::Result<BOOL> {
+        let memory = lock(&self.0);
+        Ok((memory.at >= memory.data.len()).into())
+    }
+    fn Read(&self, into: *mut u8, len: u32, got: *mut u32) -> windows::core::Result<()> {
+        // SAFETY: Windows даёт буфер не меньше `len` байт; так же и ниже.
+        let n = lock(&self.0).read(unsafe { std::slice::from_raw_parts_mut(into, len as usize) });
+        if !got.is_null() {
+            unsafe { *got = n };
+        }
+        Ok(())
+    }
+    fn BeginRead(&self, into: *mut u8, len: u32, callback: Ref<IMFAsyncCallback>, state: Ref<IUnknown>) -> windows::core::Result<()> {
+        let n = lock(&self.0).read(unsafe { std::slice::from_raw_parts_mut(into, len as usize) });
+        self.finish(n, callback, state)
+    }
+    fn EndRead(&self, result: Ref<IMFAsyncResult>) -> windows::core::Result<u32> {
+        self.done(result)
+    }
+    fn Write(&self, from: *const u8, len: u32) -> windows::core::Result<u32> {
+        Ok(lock(&self.0).write(unsafe { std::slice::from_raw_parts(from, len as usize) }))
+    }
+    fn BeginWrite(&self, from: *const u8, len: u32, callback: Ref<IMFAsyncCallback>, state: Ref<IUnknown>) -> windows::core::Result<()> {
+        let n = lock(&self.0).write(unsafe { std::slice::from_raw_parts(from, len as usize) });
+        self.finish(n, callback, state)
+    }
+    fn EndWrite(&self, result: Ref<IMFAsyncResult>) -> windows::core::Result<u32> {
+        self.done(result)
+    }
+    fn Seek(&self, origin: MFBYTESTREAM_SEEK_ORIGIN, offset: i64, _: u32) -> windows::core::Result<u64> {
+        let mut memory = lock(&self.0);
+        let base = if origin == msoCurrent { memory.at as i64 } else { 0 };
+        memory.at = usize::try_from(base + offset).map_err(|_| windows::core::Error::from(E_INVALIDARG))?;
+        Ok(memory.at as u64)
+    }
+    fn Flush(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+    fn Close(&self) -> windows::core::Result<()> {
+        Ok(())
+    }
+}
+
 /// Пишет MP4 в память.
 struct Writer {
     writer: IMFSinkWriter,
-    memory: IStream,
+    memory: Arc<Mutex<Memory>>,
     video: u32,
     audio: u32,
 }
 
-#[derive(Clone, Copy, Debug)]
-struct Way {
-    side: u32,
-    rate: u32,
-    file: bool,
-    parts: bool,
-    mute: bool,
-}
-
-impl Default for Way {
-    fn default() -> Self {
-        Self { side: SIDE, rate: RATE, file: false, parts: false, mute: false }
-    }
-}
-
 impl Writer {
     fn new() -> anyhow::Result<Self> {
-        Self::with(Way::default())
-    }
-
-    fn with(way: Way) -> anyhow::Result<Self> {
-        let side = way.side;
+        let memory = Arc::new(Mutex::new(Memory::default()));
+        let bytes: IMFByteStream = InMemory(memory.clone()).into();
         unsafe {
-            let memory = CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
-            let bytes = if way.file { MFCreateTempFile(MF_ACCESSMODE_READWRITE, MF_OPENMODE_DELETE_IF_EXIST, MF_FILEFLAGS_NONE)? } else { MFCreateMFByteStreamOnStream(&memory)? };
             let mut options = None;
             MFCreateAttributes(&mut options, 2)?;
             let options = options.ok_or_else(|| anyhow::anyhow!("no attributes"))?;
-            options.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, if way.parts { &MFTranscodeContainerType_FMPEG4 } else { &MFTranscodeContainerType_MPEG4 })?;
+            options.SetGUID(&MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG4)?;
             // Кадры и звук приходят с настоящей скоростью: придерживать запись незачем.
             options.SetUINT32(&MF_SINK_WRITER_DISABLE_THROTTLING, 1)?;
             let writer = MFCreateSinkWriterFromURL(None, &bytes, &options).context("MP4")?;
@@ -360,7 +450,7 @@ impl Writer {
                 let t = MFCreateMediaType()?;
                 t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
                 t.SetGUID(&MF_MT_SUBTYPE, subtype)?;
-                t.SetUINT64(&MF_MT_FRAME_SIZE, u64::from(side) << 32 | u64::from(side))?;
+                t.SetUINT64(&MF_MT_FRAME_SIZE, u64::from(SIDE) << 32 | u64::from(SIDE))?;
                 t.SetUINT64(&MF_MT_FRAME_RATE, 30 << 32 | 1)?;
                 t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, 1 << 32 | 1)?;
                 t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
@@ -370,16 +460,12 @@ impl Writer {
             out.SetUINT32(&MF_MT_AVG_BITRATE, 1_000_000)?;
             let video = writer.AddStream(&out).context("H.264")?;
             writer.SetInputMediaType(video, &picture(&MFVideoFormat_NV12)?, None).context("NV12")?;
-            if way.mute {
-                writer.BeginWriting().context("start")?;
-                return Ok(Self { writer, memory, video, audio: 0 });
-            }
             let sound = |subtype: &GUID| -> windows::core::Result<IMFMediaType> {
                 let t = MFCreateMediaType()?;
                 t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
                 t.SetGUID(&MF_MT_SUBTYPE, subtype)?;
                 t.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, 1)?;
-                t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, way.rate)?;
+                t.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
                 t.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
                 Ok(t)
             };
@@ -388,7 +474,7 @@ impl Writer {
             let audio = writer.AddStream(&out).context("AAC")?;
             let input = sound(&MFAudioFormat_PCM)?;
             input.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, 2)?;
-            input.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, way.rate * 2)?;
+            input.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, RATE * 2)?;
             writer.SetInputMediaType(audio, &input, None).context("PCM")?;
             writer.BeginWriting().context("start")?;
             Ok(Self { writer, memory, video, audio })
@@ -429,19 +515,10 @@ impl Writer {
     fn finish(self) -> anyhow::Result<Vec<u8>> {
         unsafe {
             self.writer.Finalize().context("finish")?;
-            let mut stat = Default::default();
-            self.memory.Stat(&mut stat, STATFLAG_NONAME)?;
-            self.memory.Seek(0, STREAM_SEEK_SET, None)?;
-            let mut out = vec![0u8; stat.cbSize as usize];
-            let mut at = 0;
-            while at < out.len() {
-                let mut got = 0u32;
-                self.memory.Read(out[at..].as_mut_ptr().cast(), (out.len() - at) as u32, Some(&mut got)).ok()?;
-                anyhow::ensure!(got > 0, "short read");
-                at += got as usize;
-            }
-            Ok(out)
         }
+        let out = std::mem::take(&mut lock(&self.memory).data);
+        anyhow::ensure!(!out.is_empty(), "an empty recording");
+        Ok(out)
     }
 }
 
@@ -583,10 +660,7 @@ mod tests {
         video::init_thread().unwrap();
         // Запись в демо обходится и без кодировщика, поэтому его ошибку видно только здесь.
         if let Err(e) = Writer::new() {
-            let plain = Way::default();
-            let ways = [Way { file: true, ..plain }, Way { parts: true, ..plain }, Way { mute: true, ..plain }, Way { rate: 44_100, ..plain }, Way { side: 640, ..plain }, Way { file: true, mute: true, ..plain }, Way { file: true, side: 640, ..plain }, Way { file: true, rate: 44_100, ..plain }, Way { parts: true, mute: true, ..plain }];
-            let tried: Vec<String> = ways.into_iter().map(|w| format!("{w:?}: {}", Writer::with(w).map_or_else(|e| format!("{e:#}"), |_| "ok".into()))).collect();
-            panic!("{e:#}\n{}", tried.join("\n"));
+            panic!("{e:#}");
         }
         let camera = Camera::start(true);
         let deadline = Instant::now() + Duration::from_secs(40);
