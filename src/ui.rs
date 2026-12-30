@@ -98,10 +98,10 @@ use crate::{
     tg,
 };
 
-/// Состояние вложений, общее с ячейками ленты.
 /// Отступ над и под текстом в капсуле поля сообщения.
 const COMPOSE_PAD: f32 = 4.;
 
+/// Состояние вложений, общее с ячейками ленты.
 #[derive(Default)]
 struct MediaState {
     previews: HashMap<(i64, i32), PathBuf>,
