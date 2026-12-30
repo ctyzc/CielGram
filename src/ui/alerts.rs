@@ -100,6 +100,7 @@ impl Cielgram {
                     self.load_alerts();
                 }
             }
+            Sub::Chime => crate::chime::wake(),
             Sub::Shadow | Sub::Filters => self.account_request(crate::account::Request::Blocked),
             _ => {}
         }
@@ -131,7 +132,7 @@ impl Cielgram {
             Reply::Tone(id, path) => {
                 self.alerts.fetching.remove(&id);
                 if self.alerts.audition.take_if(|a| *a == id).is_some() {
-                    crate::chime::play(Some(path), alerts::get().volume);
+                    crate::chime::listen(Some(path), alerts::get().volume);
                 }
             }
             Reply::Failed(error) => {
@@ -156,10 +157,10 @@ impl Cielgram {
         let id = match tone {
             Tone::None => return,
             Tone::Ringtone(id) => *id,
-            _ => return crate::chime::play(None, alerts::get().volume),
+            _ => return crate::chime::listen(None, alerts::get().volume),
         };
         match crate::tg::tone_file(id) {
-            Some(path) => crate::chime::play(Some(path), alerts::get().volume),
+            Some(path) => crate::chime::listen(Some(path), alerts::get().volume),
             None => {
                 self.alerts.audition = Some(id);
                 self.want_tone(Some(id));
@@ -267,7 +268,7 @@ impl Cielgram {
                     alerts::change(|a| a.volume = (at * 100.).round() as u8);
                     weak.update(cx, |_, cx| cx.notify()).ok();
                 },
-                |_, _| crate::chime::play(None, alerts::get().volume),
+                |_, _| crate::chime::listen(None, alerts::get().volume),
             );
             general.push(mac::slider_row(tr("Громкость", "Volume"), format!("{} %", now.volume), slider));
         }
