@@ -111,9 +111,10 @@ fn speaker(asks: mpsc::Receiver<Option<Ask>>) {
         if ask.preview {
             heard = None;
         }
+        let level = if let Source::Tune(tune) = &ask.source { tune.gain } else { 1. };
         let clip = match ask.source {
             Source::File(path) => crate::audio::open(&path),
-            Source::Tune(tune) => Ok(clip(tune)),
+            Source::Tune(tune) => clip(tune),
             Source::Windows => match windows_sound() {
                 Some(path) => crate::audio::open(&path),
                 None => {
@@ -128,7 +129,7 @@ fn speaker(asks: mpsc::Receiver<Option<Ask>>) {
             continue;
         };
         let player = rodio::Player::connect_new(device.mixer());
-        player.set_volume(gain(ask.volume));
+        player.set_volume(gain(ask.volume) * level);
         let clip = clip.take_duration(LONGEST);
         if woken {
             player.append(clip.delay(WAKING));
@@ -144,9 +145,8 @@ fn speaker(asks: mpsc::Receiver<Option<Ask>>) {
     }
 }
 
-fn clip(tune: &crate::tunes::Tune) -> crate::audio::Clip {
-    let rate = std::num::NonZero::new(crate::tunes::RATE).unwrap_or(std::num::NonZero::<u32>::MIN);
-    Box::new(rodio::buffer::SamplesBuffer::new(std::num::NonZero::<u16>::MIN, rate, tune.samples()))
+fn clip(tune: &crate::tunes::Tune) -> anyhow::Result<crate::audio::Clip> {
+    Ok(Box::new(rodio::Decoder::new(std::io::Cursor::new(tune.data))?))
 }
 
 /// Слух различает громкость по степеням, поэтому середина ползунка — это заметно тише половины.
@@ -174,18 +174,18 @@ fn system() {
 
 #[cfg(test)]
 mod tests {
-    /// Звуки из /System/Library/Sounds на Mac — это AIFF.
+    /// Звуки из /System/Library/Sounds на Mac — это AIFF, 24 бита, 48 кГц.
     #[test]
     fn a_sound_from_a_mac_opens() {
-        let mut file = b"FORM\0\0\0\x36AIFFCOMM\0\0\0\x12\0\x01\0\0\0\x04\0\x10".to_vec();
-        // 44100 в 80-битной записи с плавающей точкой.
-        file.extend_from_slice(&[0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0]);
-        file.extend_from_slice(b"SSND\0\0\0\x10\0\0\0\0\0\0\0\0\x10\0\x20\0\xf0\0\0\xe0\0");
+        let mut file = b"FORM\0\0\0\x36AIFFCOMM\0\0\0\x12\0\x01\0\0\0\x02\0\x18".to_vec();
+        // 48000 в 80-битной записи с плавающей точкой.
+        file.extend_from_slice(&[0x40, 0x0e, 0xbb, 0x80, 0, 0, 0, 0, 0, 0]);
+        file.extend_from_slice(b"SSND\0\0\0\x0e\0\0\0\0\0\0\0\0\x10\0\0\x20\0\0");
         let path = std::env::temp_dir().join(format!("cielgram-chime-{}.aiff", std::process::id()));
         std::fs::write(&path, file).unwrap();
         let samples = crate::audio::open(&path).map(|clip| clip.count());
         let _ = std::fs::remove_file(&path);
-        assert_eq!(samples.unwrap(), 4);
+        assert_eq!(samples.unwrap(), 2);
     }
 
     #[test]

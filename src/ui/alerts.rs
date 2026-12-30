@@ -57,12 +57,34 @@ fn scope_title(scope: Scope) -> &'static str {
     }
 }
 
+/// Как звук из /System/Library/Sounds называется в настройках самой macOS: файлы носят старые имена.
+fn mac_name(stem: &str) -> Option<&'static str> {
+    const NAMES: [(&str, &str); 14] = [
+        ("Basso", "Меццо"), ("Blow", "Бриз"), ("Bottle", "Галька"), ("Frog", "Пружина"), ("Funk", "Фанк"), ("Glass", "Кристалл"), ("Hero", "Героиня"),
+        ("Morse", "Понг"), ("Ping", "Сонар"), ("Pop", "Пузырьки"), ("Purr", "Щипок"), ("Sosumi", "Сонуми"), ("Submarine", "Погружение"), ("Tink", "Капля"),
+    ];
+    NAMES.iter().find(|(file, _)| *file == stem).map(|(_, shown)| *shown)
+}
+
+/// Название своего файла. Расширение остаётся, когда без него двух не различить.
+fn file_name(name: &str, all: &[String]) -> String {
+    let path = std::path::Path::new(name);
+    let Some(stem) = path.file_stem().map(|s| s.to_string_lossy().into_owned()) else { return name.to_string() };
+    let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    // По-английски имя файла и есть название.
+    if let Some(russian) = mac_name(&stem).filter(|_| ext == "aiff").map(|russian| tr(russian, "")).filter(|shown| !shown.is_empty()) {
+        return russian.to_string();
+    }
+    let twins = all.iter().filter(|other| std::path::Path::new(other).file_stem().is_some_and(|s| s.to_string_lossy() == stem.as_str())).count();
+    if twins > 1 { format!("{stem} ({ext})") } else { stem }
+}
+
 fn chime_name(chime: &Chime) -> String {
     let windows = || tr("Как в Windows", "Windows sound").to_string();
     match chime {
         Chime::System => windows(),
-        Chime::Tune(id) => crate::tunes::find(id).map_or_else(windows, |t| tr(t.ru, t.en).into()),
-        Chime::File(name) => std::path::Path::new(name).file_stem().map_or_else(|| name.clone(), |s| s.to_string_lossy().into_owned()),
+        Chime::Tune(id) => crate::tunes::find(id).map_or_else(windows, |t| t.name.into()),
+        Chime::File(name) => file_name(name, &alerts::own_sounds()),
     }
 }
 
@@ -669,69 +691,92 @@ impl Cielgram {
 
     /// Звук уведомлений на этом компьютере: щелчок по строке выбирает и проигрывает.
     fn chime_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let chosen = alerts::get().chime;
-        let row = |key: ElementId, chime: Chime, cx: &mut Context<Self>| {
-            mac::check_row(key, &chime_name(&chime), chime == chosen).on_click(cx.listener(move |this, _, _, cx| {
+        let mut chosen = alerts::get().chime;
+        // Звук из прежнего набора: играет и отмечен звук Windows.
+        if matches!(&chosen, Chime::Tune(id) if crate::tunes::find(id).is_none()) {
+            chosen = Chime::System;
+        }
+        let row = |key: ElementId, name: String, chime: Chime, cx: &mut Context<Self>| {
+            mac::check_row(key, &name, chime == chosen).on_click(cx.listener(move |this, _, _, cx| {
                 crate::chime::preview(&chime, alerts::get().volume);
                 alerts::change(|a| a.chime = chime.clone());
                 this.alerts.error = None;
                 cx.notify();
             }))
         };
-        let mut built = vec![row("al-chime-system".into(), Chime::System, cx).into_any_element()];
-        built.extend(crate::tunes::ALL.iter().enumerate().map(|(i, t)| row(("al-chime", i).into(), Chime::Tune(t.id.into()), cx).into_any_element()));
-        let mut own: Vec<AnyElement> = alerts::own_sounds()
-            .into_iter()
-            .enumerate()
-            .map(|(i, name)| {
-                row(("al-chime-own", i).into(), Chime::File(name.clone()), cx)
-                    .child(mac::icon_button_id(("al-chime-drop", i), IconName::Trash).on_click(cx.listener(move |_, _, _, cx| {
-                        cx.stop_propagation();
-                        alerts::remove_sound(&name);
-                        cx.notify();
-                    })))
-                    .into_any_element()
-            })
-            .collect();
-        own.push(
+        let mut built = vec![row("al-chime-system".into(), chime_name(&Chime::System), Chime::System, cx).into_any_element()];
+        built.extend(crate::tunes::ALL.iter().enumerate().map(|(i, t)| row(("al-chime", i).into(), t.name.into(), Chime::Tune(t.id.into()), cx).into_any_element()));
+        let add = |key: &'static str, label: &str, hint: &str, folder: bool, cx: &mut Context<Self>| {
             mac::row()
-                .id("al-chime-add")
+                .id(key)
                 .cursor_pointer()
-                .on_click(cx.listener(|_, _, _, cx| {
-                    let asked = crate::desktop::pick(cx, PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    let asked = crate::desktop::pick(cx, PathPromptOptions { files: !folder, directories: folder, multiple: !folder, prompt: None });
                     cx.spawn(async move |this, cx| {
                         let Some(paths) = asked.await else { return };
                         this.update(cx, |this, cx| {
-                            this.add_sounds(&paths);
+                            if folder {
+                                this.add_sounds(&paths.iter().flat_map(|p| alerts::sounds_in(p)).collect::<Vec<_>>(), false);
+                            } else {
+                                this.add_sounds(&paths, true);
+                            }
                             cx.notify();
                         })
                         .ok();
                     })
                     .detach();
                 }))
-                .child(mac::label(tr("Добавить свой звук…", "Add your own sound…"), tr("WAV, MP3, OGG, FLAC, M4A или AIFF (как на Mac)", "WAV, MP3, OGG, FLAC, M4A or AIFF (as on a Mac)")))
+                .child(mac::label(label, hint))
                 .child(mac::icon(IconName::Upload, 16., theme::SUB))
-                .into_any_element(),
-        );
+                .into_any_element()
+        };
+        // Кнопки сверху: под сотней добавленных звуков их пришлось бы искать.
+        let mut own = vec![
+            add("al-chime-add", tr("Добавить файлы…", "Add files…"), tr("WAV, MP3, OGG, FLAC, M4A, AIFF, CAF", "WAV, MP3, OGG, FLAC, M4A, AIFF, CAF"), false, cx),
+            add("al-chime-folder", tr("Добавить папку…", "Add a folder…"), tr("Все звуки из неё, например скопированные с Mac", "Every sound in it, for example copied from a Mac"), true, cx),
+        ];
+        let names = alerts::own_sounds();
+        let mut shown: Vec<(String, String)> = names.iter().map(|n| (file_name(n, &names), n.clone())).collect();
+        shown.sort_by_key(|(title, _)| title.to_lowercase());
+        own.extend(shown.into_iter().enumerate().map(|(i, (title, name))| {
+            row(("al-chime-own", i).into(), title, Chime::File(name.clone()), cx)
+                .child(mac::icon_button_id(("al-chime-drop", i), IconName::Trash).on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    alerts::remove_sound(&name);
+                    cx.notify();
+                })))
+                .into_any_element()
+        }));
         let mut out = vec![mac::card(built).into_any_element()];
         out.push(mac::section_title(tr("Свои звуки", "Your sounds")).into_any_element());
         out.push(mac::card(own).into_any_element());
         out.extend(self.alerts_error());
         out.push(mac::note(tr("Этот звук только для этого компьютера. Чат, которому в Telegram задан свой звук, играет его.", "This sound is for this computer only. A chat with its own sound in Telegram plays that one.")).into_any_element());
+        out.push(mac::note(tr("Встроенные звуки: Ubuntu Touch (Canonical, Mauricio Duarte) и Ubuntu Yaru (Mads Rosendahl), лицензии Creative Commons.", "Built-in sounds: Ubuntu Touch (Canonical, Mauricio Duarte) and Ubuntu Yaru (Mads Rosendahl), Creative Commons licences.")).into_any_element());
         out
     }
 
-    /// Последний удачно добавленный сразу становится выбранным.
-    fn add_sounds(&mut self, paths: &[std::path::PathBuf]) {
+    /// `choose` — выбрать последний добавленный; целая папка выбор не меняет.
+    fn add_sounds(&mut self, paths: &[std::path::PathBuf], choose: bool) {
         self.alerts.error = None;
-        let mut last = None;
+        let (mut last, mut failed) = (None, 0);
         for path in paths {
             match alerts::add_sound(path) {
                 Ok(name) => last = Some(name),
-                Err(e) => self.alerts.error = Some(e.to_string()),
+                Err(e) => {
+                    failed += 1;
+                    let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    self.alerts.error = Some(format!("{file}: {e}"));
+                }
             }
         }
-        if let Some(name) = last {
+        if paths.is_empty() {
+            self.alerts.error = Some(tr("в этой папке нет звуков", "no sounds in this folder").into());
+        } else if failed > 1 {
+            let why = self.alerts.error.take().unwrap_or_default();
+            self.alerts.error = Some(tf!("не открылось файлов: {failed}, последний — {why}", "{failed} files could not be opened, the last one: {why}"));
+        }
+        if let Some(name) = last.filter(|_| choose) {
             let chime = Chime::File(name);
             crate::chime::preview(&chime, alerts::get().volume);
             alerts::change(|a| a.chime = chime);

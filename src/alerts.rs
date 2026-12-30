@@ -175,8 +175,38 @@ pub fn add_sound(path: &Path) -> anyhow::Result<String> {
     anyhow::ensure!(crate::audio::open(path).is_ok_and(|mut clip| clip.next().is_some()), tr("этот формат не проигрывается", "this format cannot be played"));
     let name = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| anyhow::anyhow!(tr("у файла нет имени", "the file has no name")))?;
     std::fs::create_dir_all(&dir)?;
-    std::fs::copy(path, dir.join(name))?;
-    Ok(name.to_string())
+    keep(path, &dir, name)
+}
+
+/// Тот же файл второй раз не заводится, а другой с тем же именем не затирает прежний.
+fn keep(path: &Path, dir: &Path, name: &str) -> anyhow::Result<String> {
+    let bytes = std::fs::read(path)?;
+    let (stem, ext) = name.rsplit_once('.').map_or((name, String::new()), |(s, e)| (s, format!(".{e}")));
+    let mut kept = name.to_string();
+    for n in 2.. {
+        match std::fs::read(dir.join(&kept)) {
+            Ok(old) if old != bytes => kept = format!("{stem} ({n}){ext}"),
+            Ok(_) => return Ok(kept),
+            Err(_) => break,
+        }
+    }
+    std::fs::write(dir.join(&kept), bytes)?;
+    Ok(kept)
+}
+
+/// Звуковые файлы прямо в этой папке, по алфавиту.
+pub fn sounds_in(folder: &Path) -> Vec<PathBuf> {
+    const KINDS: [&str; 10] = ["wav", "mp3", "ogg", "oga", "flac", "m4a", "m4r", "aiff", "aif", "caf"];
+    let list = std::fs::read_dir(folder).ok();
+    let mut found: Vec<PathBuf> = list
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().and_then(|x| x.to_str()).is_some_and(|x| KINDS.contains(&x.to_lowercase().as_str())))
+        .collect();
+    found.sort();
+    found
 }
 
 pub fn remove_sound(name: &str) {
@@ -320,6 +350,28 @@ mod tests {
         let read: Alerts = serde_json::from_str(r#"{"volume":40,"corner":"top_left"}"#).unwrap();
         assert_eq!(read, Alerts { volume: 40, corner: Corner::TopLeft, ..Default::default() });
         assert!(Corner::TopLeft.top() && Corner::TopLeft.left() && !Corner::default().top());
+    }
+
+    #[test]
+    fn a_folder_of_sounds_is_added_without_doubles_or_losses() {
+        let root = std::env::temp_dir().join(format!("cielgram-sounds-{}", std::process::id()));
+        let (from, other, to) = (root.join("from"), root.join("other"), root.join("to"));
+        for dir in [&from, &other, &to] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(from.join("Glass.aiff"), "one").unwrap();
+        std::fs::write(from.join("Glass.m4r"), "two").unwrap();
+        std::fs::write(from.join("notes.txt"), "not a sound").unwrap();
+        std::fs::write(other.join("Glass.aiff"), "three").unwrap();
+        for _ in 0..2 {
+            for file in sounds_in(&from).iter().chain(&sounds_in(&other)) {
+                keep(file, &to, file.file_name().unwrap().to_str().unwrap()).unwrap();
+            }
+        }
+        let mut names: Vec<_> = std::fs::read_dir(&to).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(names, ["Glass (2).aiff", "Glass.aiff", "Glass.m4r"]);
     }
 
     #[test]
