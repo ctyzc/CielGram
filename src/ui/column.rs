@@ -38,24 +38,8 @@ pub(super) fn section(label: &str) -> Div {
 }
 
 impl Cielgram {
-    /// Шапка: кружки окна слева, по центру свой аватар и название, действия справа.
-    pub(super) fn column_header(&self, title: SharedString, own: bool, stack: Option<impl IntoElement>, actions: Vec<AnyElement>, cx: &mut Context<Self>) -> Div {
-        let avatar = own.then(|| {
-            let id = self.myself.unwrap_or_default();
-            let picture = self.avatars.get(&id).filter(|_| !privacy::on()).cloned();
-            // Имя берём своё: чата с собой в списке может не быть, и тогда в кружке стояла бы буква из заголовка.
-            let account = self.accounts.current_name();
-            let name = self.me.profile.as_ref().map(|p| p.name()).or(account).unwrap_or_else(|| title.to_string());
-            div()
-                .id("own-avatar")
-                .occlude()
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.settings_open = true;
-                    cx.notify();
-                }))
-                .child(mac::avatar(id, &name, picture, 24.).ink(0xffffff))
-        });
+    /// Шапка: кружки окна слева, по центру название, действия справа.
+    pub(super) fn column_header(&self, title: SharedString, stack: Option<impl IntoElement>, actions: Vec<AnyElement>) -> Div {
         div()
             .h(px(46.))
             .flex_none()
@@ -72,7 +56,6 @@ impl Cielgram {
                     .text_size(theme::text(theme::T_TITLE))
                     .font_weight(FontWeight::SEMIBOLD)
                     .children(stack)
-                    .children(avatar)
                     .child(title),
             )
             .child(div().absolute().left(px(11.)).top(px(16.)).child(mac::traffic_lights()))
