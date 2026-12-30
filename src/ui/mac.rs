@@ -414,7 +414,7 @@ impl RenderOnce for Switch {
 
 /// Ползунок: доля от 0 до 1. `set` зовётся на каждый сдвиг, `done` — когда ручку отпустили.
 pub(super) fn slider(id: impl Into<ElementId>, at: f32, set: impl Fn(f32, &mut Window, &mut App) + 'static, done: impl Fn(&mut Window, &mut App) + 'static) -> Slider {
-    Slider { id: id.into(), at: at.clamp(0., 1.), set: Rc::new(set), done: Rc::new(done) }
+    Slider { id: id.into(), at: at.clamp(0., 1.), set: Rc::new(set), done: Rc::new(done), night: theme::night() }
 }
 
 #[derive(IntoElement)]
@@ -423,6 +423,8 @@ pub(super) struct Slider {
     at: f32,
     set: Rc<dyn Fn(f32, &mut Window, &mut App)>,
     done: Rc<dyn Fn(&mut Window, &mut App)>,
+    /// Лежит на чёрном. Рисуется ползунок позже, чем строится, и сам этого уже не узнает.
+    night: bool,
 }
 
 const KNOB: f32 = 16.;
@@ -435,6 +437,12 @@ fn slid(x: Pixels, track: Bounds<Pixels>) -> f32 {
 
 impl RenderOnce for Slider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.night { theme::at_night(|| self.build(window, cx)) } else { self.build(window, cx) }
+    }
+}
+
+impl Slider {
+    fn build(self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
         // Где дорожка и держат ли ручку.
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| (Bounds::<Pixels>::default(), false));
         let at = self.at;

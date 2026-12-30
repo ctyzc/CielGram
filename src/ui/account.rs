@@ -36,6 +36,8 @@ struct Confirm {
     run: Answer,
     /// Второй ответ вместо «Отмены». Вопрос с ним — не о необратимом.
     other: Option<(&'static str, Answer)>,
+    /// Вопрос о том, что легко отменить: кнопка не красная.
+    calm: bool,
 }
 
 type Answer = std::rc::Rc<dyn Fn(&mut Cielgram, &mut Window, &mut Context<Cielgram>)>;
@@ -170,8 +172,14 @@ impl Cielgram {
 
     /// Вопрос, после которого делается `run`.
     pub(super) fn ask_do(&mut self, text: String, button: &'static str, run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
-        self.account.confirm = Some(Confirm { text, button, run: std::rc::Rc::new(run), other: None });
+        self.account.confirm = Some(Confirm { text, button, run: std::rc::Rc::new(run), other: None, calm: false });
         cx.notify();
+    }
+
+    /// То же о том, что можно тут же отменить.
+    pub(super) fn ask_calm(&mut self, text: String, button: &'static str, run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
+        self.ask_do(text, button, run, cx);
+        self.account.confirm.iter_mut().for_each(|c| c.calm = true);
     }
 
     /// Вопрос с двумя ответами: делаются оба, но по-разному. Esc — ничего не делать.
@@ -182,7 +190,7 @@ impl Cielgram {
         (other, instead): (&'static str, impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static),
         cx: &mut Context<Self>,
     ) {
-        self.account.confirm = Some(Confirm { text, button, run: std::rc::Rc::new(run), other: Some((other, std::rc::Rc::new(instead))) });
+        self.account.confirm = Some(Confirm { text, button, run: std::rc::Rc::new(run), other: Some((other, std::rc::Rc::new(instead))), calm: true });
         cx.notify();
     }
 
@@ -563,11 +571,10 @@ impl Cielgram {
     pub(super) fn account_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let now = self.account.confirm.clone();
         let (confirm, shown, open) = self.account.leaving.sample("account-confirm", now, theme::CONFIRM_IN, window, cx)?;
-        let (text, button, other) = (confirm.text, confirm.button, confirm.other.map(|(label, _)| label));
-        // Здесь спрашивают только о необратимом: завершить сеанс и заблокировать.
+        let (text, button, calm, other) = (confirm.text, confirm.button, confirm.calm, confirm.other.map(|(label, _)| label));
         let card = mac::confirm(
             &text,
-            if other.is_some() { mac::primary("acc-confirm-yes", button) } else { mac::danger("acc-confirm-yes", button) }.on_click(cx.listener(|this, _, window, cx| {
+            if calm { mac::primary("acc-confirm-yes", button) } else { mac::danger("acc-confirm-yes", button) }.on_click(cx.listener(|this, _, window, cx| {
                 if let Some(confirm) = this.account.confirm.take() {
                     (confirm.run)(this, window, cx);
                 }

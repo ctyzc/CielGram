@@ -10,7 +10,7 @@ use super::call::{GREEN, round};
 use super::viewer::{self, white};
 use super::{Cielgram, mac};
 use crate::calls::engine::far_face;
-use crate::calls::picture::Face;
+use crate::calls::picture::{Face, Faces};
 use crate::calls::{Request, Stage, View};
 use crate::lang::tr;
 use crate::{privacy, theme};
@@ -22,6 +22,9 @@ const HEIGHT: f32 = 560.;
 /// Ширина своей камеры в углу.
 const OWN: f32 = 180.;
 
+/// Последние кадры: своя камера и собеседники.
+pub(super) type Images = std::collections::HashMap<Face, Arc<RenderImage>>;
+
 pub(super) struct Opened {
     view: WeakEntity<CallWindow>,
     window: AnyWindowHandle,
@@ -30,6 +33,22 @@ pub(super) struct Opened {
 pub(super) struct CallWindow {
     host: WeakEntity<Cielgram>,
     over: bool,
+}
+
+/// Забирает у ядра свежий кадр, а выключенное убирает: последний кадр не должен висеть.
+/// Отвечает, изменилась ли картинка.
+pub(super) fn next_frame(images: &mut Images, faces: &Faces, face: Face, on: bool, cx: &mut App) -> bool {
+    let image = faces.take(face).filter(|_| on).and_then(|p| image::RgbaImage::from_raw(p.w, p.h, p.data));
+    let old = match image {
+        Some(image) => images.insert(face, Arc::new(RenderImage::new(vec![image::Frame::new(image)]))),
+        None if on => return false,
+        None => images.remove(&face),
+    };
+    let changed = on || old.is_some();
+    if let Some(old) = old {
+        cx.drop_image(old, None);
+    }
+    changed
 }
 
 /// Есть что показывать.
@@ -79,17 +98,7 @@ impl Cielgram {
                 Face::Near => v.camera,
                 _ => v.seen,
             };
-            let image = v.faces.take(face).filter(|_| on).and_then(|p| image::RgbaImage::from_raw(p.w, p.h, p.data));
-            let old = match image {
-                Some(image) => self.call.images.insert(face, Arc::new(RenderImage::new(vec![image::Frame::new(image)]))),
-                // Камеру или экран убрали: последний кадр не должен висеть.
-                None if !on || (face == far_face(true) && !v.screen) => self.call.images.remove(&face),
-                None => continue,
-            };
-            fresh = true;
-            if let Some(old) = old {
-                cx.drop_image(old, None);
-            }
+            fresh |= next_frame(&mut self.call.images, &v.faces, face, on && (face != far_face(true) || v.screen), cx);
         }
         if fresh {
             opened.view.update(cx, |_, cx| cx.notify()).ok();

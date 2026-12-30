@@ -534,7 +534,7 @@ impl Cielgram {
 
     /// Что оборвётся при переключении.
     fn interrupted(&self) -> Option<&'static str> {
-        warning(self.in_call(), tg::uploading(), tg::unsent::count(), crate::stream::saving())
+        warning(self.in_call() || self.in_hall(), tg::uploading(), tg::unsent::count(), crate::stream::saving())
     }
 
     /// Другой аккаунт или новый. Если что-то оборвётся, сначала спрашиваем.

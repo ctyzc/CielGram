@@ -40,8 +40,7 @@ enum Device {
 #[derive(Default)]
 pub(super) struct CallUi {
     pub(super) view: Option<View>,
-    /// Последние кадры: своя камера и собеседник.
-    pub(super) images: std::collections::HashMap<crate::calls::picture::Face, std::sync::Arc<RenderImage>>,
+    pub(super) images: call_window::Images,
     pub(super) window: Option<call_window::Opened>,
     pub(super) opening: bool,
     /// Кадры уже забираются по таймеру.
@@ -84,6 +83,11 @@ pub(super) fn status(v: &View) -> String {
     }
 }
 
+/// Микрофоны, динамики и камеры, которые есть сейчас.
+pub(super) fn devices() -> [Vec<String>; 3] {
+    [audio::device_names(true), audio::device_names(false), camera::names()]
+}
+
 impl CallUi {
     /// Звонок идёт или показан на экране.
     pub(super) fn on(&self) -> bool {
@@ -97,6 +101,10 @@ impl Cielgram {
     }
 
     pub(super) fn call_request(&mut self, r: Request) {
+        // Ответили на звонок посреди голосового чата: микрофон один, из чата выходим.
+        if matches!(r, Request::Accept { .. }) && self.in_hall() {
+            self.hall_ask(crate::calls::group::Ask::Leave);
+        }
         let _ = self.tg.cmds.send(Cmd::Call(r));
     }
 
@@ -104,6 +112,9 @@ impl Cielgram {
     pub(super) fn start_call(&mut self, user: i64, video: bool, cx: &mut Context<Self>) {
         if self.at_home(cx, move |main, _, cx| main.start_call(user, video, cx)) {
             return;
+        }
+        if self.in_hall() {
+            return self.toast(tr("Сначала выйдите из голосового чата", "Leave the voice chat first").into(), cx);
         }
         // Пока идёт один звонок, второй не начинаем.
         if self.call.view.as_ref().is_none_or(|v| matches!(v.stage, Stage::Ended(_))) {
@@ -257,7 +268,7 @@ impl Cielgram {
                     .child(small("call-devices", IconName::Settings2, theme::DIALOG_ACTIVE, theme::FG).on_click(cx.listener(|this, _, _, cx| {
                         this.call.devices = match this.call.devices {
                             Some(_) => None,
-                            None => Some([audio::device_names(true), audio::device_names(false), camera::names()]),
+                            None => Some(devices()),
                         };
                         cx.notify();
                     })))
@@ -265,21 +276,7 @@ impl Cielgram {
             }
             row
         });
-        let devices = self.call.devices.clone().filter(|_| !ended).map(|[mics, speakers, cameras]| {
-            div()
-                .id("call-device-list")
-                .max_h(px(260.))
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .child(mac::section_title(tr("Микрофон", "Microphone")))
-                .children(self.device_rows(Device::Mic, mics, cx))
-                .child(mac::section_title(tr("Динамики", "Speakers")))
-                .children(self.device_rows(Device::Speaker, speakers, cx))
-                .children((!cameras.is_empty()).then(|| mac::section_title(tr("Камера", "Camera"))))
-                .children((!cameras.is_empty()).then(|| self.device_rows(Device::Camera, cameras, cx)).into_iter().flatten())
-        });
+        let devices = self.call.devices.clone().filter(|_| !ended).map(|lists| self.device_list(lists, cx));
         let card = mac::sheet(300.)
             .shadow_lg()
             .occlude()
@@ -315,6 +312,23 @@ impl Cielgram {
             .children(buttons);
         let card = div().absolute().top(px(64.)).right(px(12.)).child(card);
         Some(motion::enter(card, ("call", v.call as usize), theme::BOX, |el, t| el.opacity(t)).into_any_element())
+    }
+
+    /// Выбор микрофона, динамиков и камеры; общий для звонков и голосовых чатов.
+    pub(super) fn device_list(&self, [mics, speakers, cameras]: [Vec<String>; 3], cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id("call-device-list")
+            .max_h(px(260.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(mac::section_title(tr("Микрофон", "Microphone")))
+            .children(self.device_rows(Device::Mic, mics, cx))
+            .child(mac::section_title(tr("Динамики", "Speakers")))
+            .children(self.device_rows(Device::Speaker, speakers, cx))
+            .children((!cameras.is_empty()).then(|| mac::section_title(tr("Камера", "Camera"))))
+            .children((!cameras.is_empty()).then(|| self.device_rows(Device::Camera, cameras, cx)).into_iter().flatten())
     }
 
     fn device_rows(&self, device: Device, names: Vec<String>, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -354,6 +368,7 @@ impl Cielgram {
                         }
                         settings::save();
                         this.call_request(Request::Devices);
+                        this.hall_ask(crate::calls::group::Ask::Devices);
                         cx.notify();
                     }))
                     .into_any_element()

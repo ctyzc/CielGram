@@ -49,6 +49,7 @@ pub fn to(ev: &Event) -> To {
         | Event::Open { .. }
         | Event::Invite(_)
         | Event::Call(_)
+        | Event::Talk(_)
         | Event::CallLog(_)
         | Event::SearchedAll { .. }
         | Event::Found { .. }

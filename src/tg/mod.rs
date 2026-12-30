@@ -41,6 +41,7 @@ mod export;
 mod find;
 mod folders;
 mod forum;
+mod group_calls;
 mod groups;
 mod heavy;
 mod manage;
@@ -1261,6 +1262,16 @@ async fn run(
                     Cmd::CancelUpload => uploading::cancel(),
                     Cmd::Reload => stale.notify_one(),
                     Cmd::Call(request) => calls.request(request),
+                    Cmd::Hall(crate::calls::group::Ask::Look { chat }) => {
+                        let (host, tx) = (group_calls::Telegram { client: client.clone(), refs: refs.clone(), tx: tx.clone() }, tx.clone());
+                        tokio::spawn(async move {
+                            // Не вышло узнать — плашки просто не будет.
+                            if let Ok(hall) = host.look(chat).await {
+                                let _ = tx.send(Event::Hall { chat, hall }).await;
+                            }
+                        });
+                    }
+                    Cmd::Hall(ask) => calls.ask(ask),
                     cmd @ (Cmd::Find { .. } | Cmd::Discuss { .. } | Cmd::OpenLink { .. } | Cmd::Join { .. } | Cmd::CheckInvite(_) | Cmd::AcceptInvite(_)) => {
                         let (client, tx, refs, stale) = (client.clone(), tx.clone(), refs.clone(), stale.clone());
                         tokio::spawn(async move {
@@ -1433,6 +1444,11 @@ async fn run(
                             live::save_notify();
                         } else if let Some(u) = calls::update(&r.raw) {
                             calls.update(u);
+                        } else if let Some(news) = group_calls::update(&r.raw) {
+                            calls.news(news);
+                            if let Some(ev) = group_calls::event(&r.raw) {
+                                let _ = tx.send(ev).await;
+                            }
                         } else if let Some(ev) = raw_event(&r.raw).or_else(|| live::event(&r.raw)).or_else(|| forum::event(&r.raw)).or_else(|| bots::event(&r.raw)) {
                             if let (Event::Reactions { list, .. }, Some(p)) = (&ev, previews()) {
                                 emoji::want_ids(p, &client, &tx, list.iter().filter_map(|r| crate::reactions::custom_id(&r.emoji)).collect());
@@ -3209,6 +3225,7 @@ pub fn demo() -> Handle {
             let mut forum_sent = 0;
             let mut comments_sent = 0;
             let mut demo_calls = calls::Demo::default();
+            let mut demo_hall = group_calls::Demo::default();
             // CIEL_DEMO_CALL=in: при запуске звонит первый чат, =video — по видео.
             if let Some(video) = std::env::var("CIEL_DEMO_CALL").ok().and_then(|v| ["in", "video"].iter().position(|w| *w == v)) {
                 demo_calls.incoming(&ev_tx, 1, video == 1).await;
@@ -3276,6 +3293,10 @@ pub fn demo() -> Handle {
                 }
                 match cmd {
                     Cmd::Call(request) => demo_calls.run(&ev_tx, request).await,
+                    Cmd::Hall(crate::calls::group::Ask::Look { chat }) => {
+                        let _ = ev_tx.send(Event::Hall { chat, hall: group_calls::Demo::look(chat) }).await;
+                    }
+                    Cmd::Hall(ask) => demo_hall.run(&ev_tx, ask).await,
                     Cmd::Info { chat } => {
                         // Как у Telegram: участники есть только у групп (в демо это чётные номера).
                         let group = chat % 2 == 0;

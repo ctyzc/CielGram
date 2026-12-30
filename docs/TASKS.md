@@ -30,5 +30,5 @@ Done tasks are kept as one line each; their history is in git.
 **Done when:** `cargo test` covers emoji and Cyrillic offsets.
 
 ## 23. Video calls / Видеозвонки
-**What:** video in one-to-one calls is in (`src/calls/engine.rs`, `src/ui/call_window.rs`); it has not been checked against an official client yet. Group calls come next.
+**What:** video in one-to-one calls is in (`src/calls/engine.rs`, `src/ui/call_window.rs`); it has not been checked against an official client yet. Voice chats of groups are in too (`src/calls/group.rs`), equally unchecked; broadcasts and conference calls are not.
 **Done when:** a video call with an official client shows both pictures.

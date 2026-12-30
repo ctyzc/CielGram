@@ -7,6 +7,7 @@
 - **Обрезка, поворот и рисование** на фото прямо в окне отправки.
 - **Чат в отдельном окне** и **предпросмотр** без отметки о прочтении: оба пункта в меню чата.
 - **Картинка в картинке:** видео можно вынести в маленькое окно поверх остальных (кнопка в просмотре или клавиша P).
+- **Голосовые чаты групп:** плашка под шапкой, отдельное окно с участниками, их камерами и экранами, громкость каждого, поднятая рука; администратор может начать чат, заглушить участника и закончить для всех. Вход всегда с вопросом и с выключенным микрофоном. Большие трансляции пока не воспроизводятся.
 - **Видеозвонки:** видео в обе стороны в отдельном окне, камеру можно включить и выключить посреди разговора и выбрать в настройках звонка. Сама камера не включается никогда.
 - **Запись видеосообщений:** «Видеосообщение» в меню скрепки или правой кнопкой по микрофону, до минуты.
 - **Списки задач** видны в переписке, задачи можно отмечать, а свои списки создавать и менять. Отметки и создание Telegram разрешает только с Premium.
@@ -53,6 +54,7 @@
 - **Crop, rotate and draw** on photos right in the send window.
 - **A chat in its own window** and a **preview** that does not mark it as read: both are in the chat menu.
 - **Picture in picture:** a video can move to a small window on top of the others (a button in the viewer or the P key).
+- **Voice chats in groups:** a bar under the header, a window with the participants, their cameras and screens, a volume for each and a raised hand; admins can start a chat, mute people and end it for everyone. Joining always asks first and starts muted. Large broadcasts cannot be played yet.
 - **Video calls:** video both ways in a window of its own; the camera can be switched on and off during the call and picked in the call settings. It never turns on by itself.
 - **Recording video messages:** Video message in the paperclip menu or a right click on the microphone, up to a minute.
 - **Checklists** show up in chats; tasks can be ticked off, and your own lists created and edited. Telegram allows ticking and creating only with Premium.

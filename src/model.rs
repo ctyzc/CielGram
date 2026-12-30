@@ -650,6 +650,8 @@ pub enum Cmd {
     Seen { chat: i64 },
     Stories(crate::stories::Request),
     Call(crate::calls::Request),
+    /// Голосовой чат группы, см. `calls/group.rs`.
+    Hall(crate::calls::group::Ask),
     CallLog(crate::call_log::Request),
     /// Обсуждение поста канала, см. `comments.rs`.
     Comments(crate::comments::Request),
@@ -838,6 +840,10 @@ pub enum Event {
     Comments(crate::comments::Reply),
     Replies(crate::replies::Reply),
     Call(crate::calls::View),
+    /// Голосовой чат, в котором мы сейчас.
+    Talk(crate::calls::group::Room),
+    /// Идёт ли в чате голосовой чат.
+    Hall { chat: i64, hall: Option<crate::calls::group::Brief> },
     CallLog(crate::call_log::Reply),
     Translated { chat: i64, id: i32, result: Result<String, String> },
     TextTranslated { ticket: u64, result: Result<String, String> },

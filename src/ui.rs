@@ -37,6 +37,7 @@ mod filters;
 mod forum;
 mod gifs;
 mod groups;
+mod hall;
 mod inline;
 mod look;
 mod lookup;
@@ -316,6 +317,7 @@ pub struct Cielgram {
     filters: filters::FilterUi,
     bots: bots::Bots,
     call: call::CallUi,
+    hall: hall::HallUi,
     apps: miniapp::MiniApps,
     translations: Rc<RefCell<crate::translate::Translations>>,
     /// Состояние возможностей cielgram, см. `ui/extras.rs`.
@@ -785,6 +787,7 @@ impl Cielgram {
             filters: filters::FilterUi::new(window, cx),
             bots: Default::default(),
             call: Default::default(),
+            hall: Default::default(),
             apps: Default::default(),
             translations: Default::default(),
             extra: Default::default(),
@@ -1129,6 +1132,8 @@ impl Cielgram {
             Event::Bot(reply) => self.bot_reply(reply, window, cx),
             Event::Comments(reply) => self.comments_event(reply, window, cx),
             Event::Call(view) => self.call_event(view, cx),
+            Event::Talk(room) => self.hall_event(room, cx),
+            Event::Hall { chat, hall } => self.hall_brief(chat, hall),
             Event::Translated { chat, id, result } => self.translated(chat, id, result, cx),
             Event::TextTranslated { ticket, result } => self.draft_translated(ticket, result, cx),
             Event::Seen { chat, seen } => self.seen_changed(chat, seen, cx),
@@ -2278,6 +2283,7 @@ impl Cielgram {
         self.polls_opened(id, cx);
         self.scheduled_opened(id);
         self.bot_opened(id);
+        self.hall_opened(id);
         let (admin, discuss) = crate::extras::tweak(|t| (t.admin_shortcuts, t.channel_button == crate::tweaks::ChannelButton::Discuss));
         if admin {
             self.manage_probe(id);
@@ -3035,7 +3041,7 @@ impl Cielgram {
     fn play_next_voice(&mut self, cx: &mut Context<Self>) {
         let Some((chat, id)) = self.audio.take_finished() else { return };
         // Во время записи, звонка, видео или историй звук сам собой не начинается.
-        if self.voice.is_some() || self.call.on() || self.video.is_some() || self.stories.open() {
+        if self.voice.is_some() || self.call.on() || self.in_hall() || self.video.is_some() || self.stories.open() {
             return;
         }
         if self.media_info((chat, id)).is_none_or(|mi| mi.kind != MediaKind::Voice) {
@@ -4169,6 +4175,7 @@ impl Cielgram {
                         mac::over_feed(header_height)
                             .child(self.chat_header(id, &title, cx))
                             .children(tabs)
+                            .child(motion::Glide::new("slot-hall", (!self.search_open && !self.selecting()).then(|| self.hall_bar(id, cx)).flatten()))
                             .child(motion::Glide::new("slot-stranger", (!self.search_open && !self.selecting()).then(|| self.stranger_bar(id, cx)).flatten()))
                             .child(motion::Glide::new("slot-search", self.search_open.then(|| {
                                 if self.pins_shown() {
@@ -5569,6 +5576,7 @@ impl Render for Cielgram {
         .children(photo)
         .children(story)
         .children(self.call_view(cx))
+        .children(self.hall_card(cx))
         .children(self.leave_view(cx))
         .children(proxy_button)
         .children(settings)

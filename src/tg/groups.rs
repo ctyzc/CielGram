@@ -43,8 +43,8 @@ pub(super) fn remember(user: tl::enums::User) -> Option<(Person, bool)> {
     Some((Person { id: u.id, name }, u.is_self))
 }
 
-/// Фото всех контактов, а не только тех, с кем есть переписка.
-fn want_photos(client: &Client, tx: &Tx, users: &[tl::enums::User]) {
+/// Фото людей, а не только тех, с кем есть переписка.
+pub(super) fn want_photos(client: &Client, tx: &Tx, users: &[tl::enums::User]) {
     let Some(mut avatars) = super::data().map(|d| super::Avatars::new(&d)) else { return };
     for raw in users {
         let tl::enums::User::User(u) = raw else { continue };

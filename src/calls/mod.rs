@@ -1,10 +1,11 @@
-//! Звонки один на один, голосом и с видео.
+//! Звонки один на один, голосом и с видео, и голосовые чаты групп (`group`).
 //!
 //! Протокол Telegram (запрос, ключи, сигнальные пакеты) ведёт `engine`, шифрование и сеть —
 //! библиотека ntgcalls, звук — `audio`, кадры — `picture`. Про grammers и GPUI эти модули не знают.
 
 pub mod audio;
 pub mod engine;
+pub mod group;
 mod nocodec;
 pub mod picture;
 

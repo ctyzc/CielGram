@@ -24,7 +24,7 @@ use crate::lang::tr;
 /// Сколько звонит, пока не считаем, что не ответят. В проверках короче, чтобы не ждать.
 const RING: Duration = Duration::from_secs(if cfg!(test) { 10 } else { 90 });
 /// Сколько ждём ответа Telegram на один запрос.
-const SERVER: Duration = Duration::from_secs(if cfg!(test) { 10 } else { 20 });
+pub(super) const SERVER: Duration = Duration::from_secs(if cfg!(test) { 10 } else { 20 });
 /// Такого перерыва между соседними секундами без сна компьютера не бывает.
 const SLEPT: Duration = Duration::from_secs(20);
 /// Сколько ждём ключей и соединения после ответа.
@@ -180,7 +180,7 @@ struct Engine<S, E> {
 
 /// Ожидание прервано: человек положил трубку.
 #[derive(Debug)]
-struct Cancelled;
+pub(super) struct Cancelled;
 
 impl std::fmt::Display for Cancelled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -195,7 +195,7 @@ fn no_answer_from_server() -> anyhow::Error {
 }
 
 /// Ждёт ответа Telegram, но не дольше `SERVER` и только пока не положили трубку.
-async fn ask<T>(stop: &mut watch::Receiver<u64>, request: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+pub(super) async fn ask<T>(stop: &mut watch::Receiver<u64>, request: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
     tokio::select! {
         answer = timeout(SERVER, request) => answer.map_err(|_| no_answer_from_server())?,
         Ok(()) = stop.changed() => Err(Cancelled.into()),
@@ -243,12 +243,12 @@ fn frames((w, h): (u32, u32)) -> ntg::VideoDescription {
 }
 
 /// Что отдаём: микрофон и, если включена, камеру.
-fn capture(camera: bool) -> ntg::MediaDescription {
+pub(super) fn capture(camera: bool) -> ntg::MediaDescription {
     ntg::MediaDescription { camera: camera.then(|| frames(EYE)), ..sound_only() }
 }
 
 /// Что готовы принять. Камера и экран собеседника могут появиться посреди разговора.
-fn playback() -> ntg::MediaDescription {
+pub(super) fn playback() -> ntg::MediaDescription {
     ntg::MediaDescription { camera: Some(frames((0, 0))), screen: Some(frames((0, 0))), ..sound_only() }
 }
 
@@ -276,7 +276,7 @@ pub fn far_face(screen: bool) -> Face {
     Face::Far(i64::from(screen))
 }
 
-fn picture_of(f: &ntg::Frame) -> Option<Picture> {
+pub(super) fn picture_of(f: &ntg::Frame) -> Option<Picture> {
     let turns = match f.frame_data.rotation {
         ntg::VideoRotation::VideoRotation0 => 0,
         ntg::VideoRotation::VideoRotation90 => 1,
