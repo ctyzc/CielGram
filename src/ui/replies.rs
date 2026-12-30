@@ -1,5 +1,6 @@
 //! Чат «Ответы» в окне: название группы в цитате и кнопка «Посмотреть в чате».
 
+use super::touch::Touch as _;
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{assets::IconName, *};
@@ -33,7 +34,7 @@ pub(super) fn bar(id: i32, weak: &WeakEntity<Cielgram>) -> AnyElement {
         .text_sm()
         .text_color(c(theme::DIALOG_TEXT))
         .cursor_pointer()
-        .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+        .wash(c(theme::DIALOG_OVER))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             cx.stop_propagation();
             weak.update(cx, |this, cx| this.view_in_chat(id, cx)).ok();

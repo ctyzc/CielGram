@@ -1,5 +1,6 @@
 //! Карточка обновления в правом нижнем углу. Ничего не ставит без нажатия.
 
+use crate::ui::touch::Touch as _;
 use crate::lang::tr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -128,8 +129,8 @@ fn button(id: &'static str, label: &str, main: bool, cx: &mut Context<Updates>, 
         .rounded(px(theme::R_BUTTON))
         .text_sm()
         .cursor_pointer()
-        .bg(c(if main { theme::on_colors().0 } else { theme::DIALOG_ACTIVE }))
         .text_color(c(if main { theme::on_colors().1 } else { theme::FG }))
+        .plate(c(if main { theme::on_colors().0 } else { theme::DIALOG_ACTIVE }), None, if main { theme::on_colors().1 } else { theme::FG })
         .on_click(cx.listener(move |this, _, _, cx| on(this, cx)))
         .child(label.to_string())
 }

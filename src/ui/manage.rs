@@ -1,5 +1,6 @@
 //! Экран «Изменить» группы или канала: страницы вместо профиля в правой панели.
 
+use super::touch::Touch as _;
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{
@@ -161,7 +162,7 @@ fn chip(id: impl Into<ElementId>, text: &str, red: bool) -> Stateful<Div> {
         .text_xs()
         .text_color(c(if red { theme::RED } else { theme::SUB }))
         .cursor_pointer()
-        .hover(|s| s.bg(c(theme::DIALOG_ACTIVE)))
+        .wash(c(theme::DIALOG_ACTIVE))
         .child(text.to_string())
 }
 

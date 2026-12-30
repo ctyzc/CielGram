@@ -1,5 +1,6 @@
 //! Детали левой колонки по Telegram для macOS: ширина, шапка, поиск, вкладки папок и полосы разделов.
 
+use super::touch::{self, Touch as _};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use gpui_kit::{
@@ -53,7 +54,7 @@ impl Cielgram {
                     this.settings_open = true;
                     cx.notify();
                 }))
-                .child(mac::avatar(id, &name, picture, 24.))
+                .child(mac::avatar(id, &name, picture, 24.).ink(0xffffff))
         });
         div()
             .h(px(46.))
@@ -129,9 +130,9 @@ impl Cielgram {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(c(theme::SUB))
                     .cursor_pointer()
-                    .child(mac::icon(IconName::Close, 10., theme::PANEL))
+                    .plate(c(theme::SUB), None, theme::PANEL)
+                    .child(touch::icon(IconName::Close, 10., theme::PANEL))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         target.update(cx, |s, cx| s.set_value("", window, cx));
                         window.blur(cx);
@@ -197,7 +198,7 @@ impl Cielgram {
                 .gap(px(5.))
                 .cursor_pointer()
                 .text_color(if active { c(theme::FG) } else { c(theme::SUB) })
-                .hover(|s| s.text_color(c(theme::FG)))
+                .sense()
                 // Правый щелчок по папке открывает её меню.
                 .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                     if id == "folders" && this.folder_has_menu(i) {
@@ -209,7 +210,7 @@ impl Cielgram {
                     choose(this, i, window, cx);
                     cx.notify();
                 }))
-                .child(name)
+                .child(touch::tinted(if active { theme::FG } else { theme::SUB }, theme::FG, name))
                 .children(badge.map(|(n, quiet)| counter(n.to_string(), quiet)))
         });
         div()
@@ -271,7 +272,7 @@ impl Cielgram {
                 .gap(px(4.))
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _, window, cx| this.open_row(id, window, cx)))
-                .child(mac::avatar(id, &name, picture, 45.))
+                .child(mac::avatar(id, &name, picture, 45.).ink(0xffffff))
                 .child(div().w(px(60.)).truncate().text_center().text_size(theme::text(theme::T_TIME)).text_color(c(theme::SUB)).child(name))
         });
         Some(div().id("recents").h(px(RECENTS)).flex_none().w_full().px(px(4.)).pt(px(8.)).flex().overflow_x_scroll().children(cells).into_any_element())

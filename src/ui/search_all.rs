@@ -1,5 +1,6 @@
 //! Результаты поиска сообщений по всем чатам под найденными чатами.
 
+use super::touch::Touch as _;
 use super::*;
 use crate::msg_search::{self, Hit, Hits};
 
@@ -99,7 +100,7 @@ impl Cielgram {
                     .px(px(6.5))
                     .rounded(px(theme::R_SELECTED))
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+                    .wash(c(theme::DIALOG_OVER))
                     .on_click(cx.listener(move |this, _, window, cx| this.open_hit(&open, window, cx)))
                     .child(mac::avatar(chat.id, &chat.name, avatar, theme::CHAT_AVATAR))
                     .child(

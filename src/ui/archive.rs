@@ -1,5 +1,6 @@
 //! Архив чатов, как в Telegram Desktop: строка «Архив чатов» первой в списке, свой список внутри.
 
+use super::touch::Touch as _;
 use super::*;
 use crate::badges;
 
@@ -80,7 +81,7 @@ impl Cielgram {
             .flex()
             .items_center()
             .cursor_pointer()
-            .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+            .wash(c(theme::DIALOG_OVER))
             .on_click(cx.listener(|this, _, _, cx| this.open_archive(true, cx)))
             .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                 this.chat_menu = Some((ROW_MENU, ev.position));
@@ -102,7 +103,7 @@ impl Cielgram {
                 .text_size(theme::text(theme::T_BODY))
                 .text_color(c(theme::SUB))
                 .cursor_pointer()
-                .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+                .wash(c(theme::DIALOG_OVER))
                 .on_click(cx.listener(|this, _, _, cx| this.open_archive(true, cx)))
                 .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                     this.chat_menu = Some((ROW_MENU, ev.position));

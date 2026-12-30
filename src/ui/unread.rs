@@ -1,6 +1,7 @@
 //! Непрочитанное: черта в переписке, отметка «прочитано» по тому, что было на экране,
 //! и круглая кнопка вниз со счётчиком.
 
+use super::touch::Touch as _;
 use std::collections::HashMap;
 
 use gpui_kit::{assets::IconName, component::Icon};
@@ -342,7 +343,7 @@ impl Cielgram {
                 .justify_center()
                 .cursor_pointer()
                 .occlude()
-                .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+                .wash(c(theme::DIALOG_OVER))
                 .on_click(move |event, window, cx| click(event, window, cx))
                 .child(Icon::new(IconName::ArrowDown).size_5()))
                 .children((unread > 0).then(|| {

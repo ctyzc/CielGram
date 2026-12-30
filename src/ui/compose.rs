@@ -1,6 +1,7 @@
 //! Помощь при наборе: оформление выделенного (клавиши и меню правой кнопки) и подсказки
 //! по `@участнику` и `:эмодзи`.
 
+use super::touch::Touch as _;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -9,7 +10,6 @@ use std::{
 
 use gpui_kit::{
     component::input::{self, Input, InputEvent, InputState},
-    prelude::FluentBuilder as _,
     *,
 };
 
@@ -301,8 +301,8 @@ impl Cielgram {
                     .gap_2()
                     .items_center()
                     .cursor_pointer()
-                    .when(i == picked, |d| d.bg(c(theme::DIALOG_ACTIVE)))
-                    .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+                    .lit(i == picked, c(theme::DIALOG_ACTIVE))
+                    .wash(c(theme::DIALOG_OVER))
                     .on_click(cx.listener(move |this, _, window, cx| this.insert_suggestion(range.clone(), &insert, window, cx)))
                     .children(picture)
                     .child(div().flex_none().text_sm().child(s.title))

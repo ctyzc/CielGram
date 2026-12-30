@@ -1,5 +1,6 @@
 //! Общее у просмотра фото и видео: затемнение, полёт из пузыря и обратно, нижняя панель.
 
+use super::touch::{self, Touch as _};
 use gpui_kit::{assets::IconName, component::Icon, *};
 
 use super::{Cielgram, mac};
@@ -74,8 +75,11 @@ pub(super) fn action(id: &'static str, name: IconName) -> Stateful<Div> {
         .rounded_full()
         .cursor_pointer()
         .occlude()
-        .hover(|s| s.bg(white(0.12)))
-        .child(icon(name, 20., white(0.8)))
+        .wash(white(0.12))
+        .child(touch::live(move |look| {
+            let k = look.scale();
+            icon(name, 20., white(0.8 + 0.2 * look.hover)).transform(Transformation::scale(size(k, k))).into_any_element()
+        }))
 }
 
 /// Кто и когда прислал то, что смотрят.
@@ -155,6 +159,6 @@ pub(super) fn close_cross(id: &'static str) -> Stateful<Div> {
         .rounded_full()
         .cursor_pointer()
         .occlude()
-        .hover(|s| s.bg(white(0.12)))
+        .wash(white(0.12))
         .child(icon(IconName::X, 16., white(0.7)))
 }

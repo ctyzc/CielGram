@@ -1,5 +1,6 @@
 //! Боты в окне: кнопки под сообщением, клавиатура, команды, «Start», ответы на нажатия.
 
+use super::touch::Touch as _;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -104,7 +105,7 @@ pub(super) fn inline(m: &Msg, pressed: &HashSet<Pressed>, weak: &WeakEntity<Ciel
             face(b, busy, 0x333333)
                 .id(("bot-inline", (r << 16) | (col + 1)))
                 .when(!off, |d| {
-                    d.cursor_pointer().hover(|s| s.opacity(0.8)).on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    d.cursor_pointer().ink(theme::FG).on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         cx.stop_propagation();
                         weak.update(cx, |this, cx| this.bot_press(chat, id, r, col, window, cx)).ok();
                     })
@@ -342,12 +343,11 @@ impl Cielgram {
             .flex()
             .items_center()
             .rounded_full()
-            .bg(c(theme::ACCENT))
             .text_color(c(theme::OUT_FG))
             .text_size(theme::text(theme::T_TIME))
             .font_weight(FontWeight::SEMIBOLD)
             .cursor_pointer()
-            .hover(|s| s.opacity(0.85))
+            .plate(c(theme::ACCENT), None, theme::OUT_FG)
             .child(tr("Открыть", "Open"))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
@@ -372,11 +372,10 @@ impl Cielgram {
             .flex()
             .items_center()
             .rounded_full()
-            .bg(c(theme::DIALOG_ACTIVE))
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
             .cursor_pointer()
-            .hover(|s| s.opacity(0.85))
+            .plate(c(theme::DIALOG_ACTIVE), None, theme::FG)
             .child(div().min_w_0().truncate().child(text))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.mini_launch(Launch { username: String::new(), chat, source: Source::Menu { url: url.clone() } }, cx);
@@ -428,7 +427,7 @@ impl Cielgram {
                 .gap_3()
                 .items_center()
                 .cursor_pointer()
-                .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+                .wash(c(theme::DIALOG_OVER))
                 .on_click(cx.listener(move |this, _, window, cx| this.send_command(line.clone(), window, cx)))
                 .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_sm().child(command.line()))
                 .child(div().flex_1().min_w_0().truncate().text_sm().text_color(c(theme::SUB)).child(command.description.clone()))
@@ -466,7 +465,7 @@ impl Cielgram {
                     .border_1()
                     .border_color(c(theme::BORDER))
                     .cursor_pointer()
-                    .hover(|s| s.opacity(0.8))
+                    .ink(theme::FG)
                     .on_click(cx.listener(move |this, _, _, cx| this.bot_key(msg, action.clone(), label.clone(), single, cx)))
             }))
         });

@@ -1,5 +1,6 @@
 //! Окно просмотра видео: кадр летит из пузыря, снизу плавающая панель управления.
 
+use super::touch::Touch as _;
 use crate::lang::tr;
 use gpui_kit::{assets::IconName, *};
 
@@ -402,7 +403,7 @@ impl Cielgram {
                     .cursor_pointer()
                     .text_size(theme::text(theme::T_MENU))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .hover(|s| s.bg(white(0.12)))
+                    .wash(white(0.12))
                     .child(format!("{:.1}x", f32::from(speed) / 10.)),
                 |this, _, _, cx| {
                     if let Some(s) = &mut this.video_screen {
@@ -413,7 +414,7 @@ impl Cielgram {
             ))
             .child(
                 div().absolute().top_0().left_0().size_full().flex().items_center().justify_center().child(press!(
-                    div().id("video-play").size(px(44.)).flex().items_center().justify_center().rounded_full().cursor_pointer().child(play_glyph(playing)),
+                    div().id("video-play").size(px(44.)).flex().items_center().justify_center().rounded_full().cursor_pointer().wash(white(0.12)).child(play_glyph(playing)),
                     |this, _, _, cx| this.toggle_video(cx)
                 )),
             );
@@ -494,7 +495,7 @@ impl Cielgram {
                         .py_1()
                         .rounded(px(theme::R_MENU / 2.))
                         .cursor_pointer()
-                        .hover(|s| s.bg(c(theme::MENU_OVER)))
+                        .wash(c(theme::MENU_OVER))
                         .child(viewer::icon(IconName::RotateCcw, 16., white(0.8)))
                         .child(tr("Обычная скорость", "Set to Default")),
                     |this, _, _, cx| this.set_video_speed(10, cx)

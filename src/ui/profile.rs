@@ -1,5 +1,6 @@
 //! Профиль чата, как в macOS: крупный аватар, круглые кнопки и карточки.
 
+use super::touch::{self, Touch as _};
 use gpui_kit::{assets::IconName, *};
 
 use super::{Cielgram, mac, motion};
@@ -20,7 +21,7 @@ fn action(id: &'static str, icon: IconName, text: &str) -> Stateful<Div> {
         .items_center()
         .gap_1()
         .cursor_pointer()
-        .child(mac::capsule().size(px(52.)).flex().items_center().justify_center().child(mac::icon(icon, 20., theme::FG)))
+        .child(mac::capsule().size(px(52.)).flex().items_center().justify_center().ink(theme::FG).child(touch::icon(icon, 20., theme::FG)))
         .child(div().text_size(theme::text(theme::T_BODY)).text_color(c(theme::DIALOG_TEXT)).child(text.to_string()))
 }
 
@@ -105,7 +106,7 @@ impl Cielgram {
                         div()
                             .id("profile-id")
                             .cursor_pointer()
-                            .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+                            .wash(c(theme::DIALOG_OVER))
                             .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(chat.to_string())))
                             .child(field("ID", chat.to_string()))
                             .into_any_element(),

@@ -1,5 +1,6 @@
 //! Группы с темами: список тем вместо общей ленты и открытая тема внутри чата.
 
+use super::touch::{self, Touch as _};
 use crate::lang::tr;
 use std::collections::{HashMap, HashSet};
 
@@ -528,19 +529,19 @@ impl Cielgram {
                 .gap(px(6.))
                 .cursor_pointer()
                 .text_color(c(if on { theme::FG } else { theme::SUB }))
-                .hover(|s| s.text_color(c(theme::FG)))
+                .sense()
                 .when(on, |d| d.child(div().absolute().bottom_0().left(px(7.)).right(px(7.)).h(px(2.)).rounded_full().bg(c(theme::FG))))
         };
         let all = tab(0, false)
             .child(mac::icon(IconName::PanelLeft, 17., theme::SUB))
-            .child(tr("Все", "All"))
+            .child(touch::tinted(theme::SUB, theme::FG, tr("Все", "All")))
             .on_click(cx.listener(move |this, _, window, cx| this.back_to_topics(chat, window, cx)));
         let tabs = self.forum.topics.get(&chat).into_iter().flatten().map(|t| {
             let (id, on) = (t.id, t.id == open);
             let quiet = self.topic_quiet(chat, t.quiet);
             tab(id, on)
                 .child(topic_icon(t, 18.))
-                .child(div().max_w(px(170.)).truncate().child(topic_name(privacy::on(), t)))
+                .child(touch::tinted(if on { theme::FG } else { theme::SUB }, theme::FG, div().max_w(px(170.)).truncate().child(topic_name(privacy::on(), t))))
                 .children(quiet.then(|| mac::icon(IconName::VolumeOff, 11., theme::SUB)))
                 .children((t.unread > 0 && !on).then(|| counter(t.unread.to_string(), quiet).h(px(17.)).min_w(px(17.)).px(px(5.))))
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -617,7 +618,7 @@ impl Cielgram {
             .gap(px(12.))
             .rounded(px(theme::R_SELECTED + 3.))
             .cursor_pointer()
-            .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+            .wash(c(theme::DIALOG_OVER))
             .on_click(cx.listener(move |this, _, window, cx| this.enter_topic(chat, id, window, cx)))
             .children((!last_row).then(|| div().absolute().bottom_0().left(px(58.)).right(px(10.)).h(px(1.)).bg(c(theme::SEPARATOR))))
             .child(topic_icon(t, 36.))

@@ -1,6 +1,7 @@
 //! Окошко звонка в правом верхнем углу: входящий, ход разговора, микрофон и динамики.
 //! Переписку оно не закрывает.
 
+use super::touch::{self, Touch as _};
 use std::time::Duration;
 
 use gpui_kit::{assets::IconName, *};
@@ -195,10 +196,9 @@ impl Cielgram {
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .bg(c(bg))
                 .cursor_pointer()
-                .hover(|s| s.opacity(0.85))
-                .child(mac::icon(icon, 22., ink))
+                .plate(c(bg), None, ink)
+                .child(touch::icon(icon, 22., ink))
         };
         let buttons = (!ended).then(|| {
             let mut row = div().flex().justify_center().gap_4();
@@ -290,7 +290,7 @@ impl Cielgram {
                     .rounded(px(8.))
                     .text_sm()
                     .cursor_pointer()
-                    .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+                    .wash(c(theme::DIALOG_OVER))
                     .child(div().flex_1().min_w_0().truncate().child(title))
                     .children(on.then(|| mac::icon(IconName::Check, 16., theme::FG)))
                     .on_click(cx.listener(move |this, _, _, cx| {

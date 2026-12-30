@@ -2,6 +2,7 @@
 //! аккаунт: старый поток Telegram останавливается, а экран и всё его состояние создаются заново.
 //! Черновики переживают переключение здесь, а неоткрытые аккаунты слушает `tg::background`.
 
+use super::touch::Touch as _;
 use std::collections::HashMap;
 
 use crate::lang::tr;
@@ -410,7 +411,7 @@ fn account_row(id: (&'static str, usize)) -> Stateful<Div> {
         .text_size(theme::text(theme::T_SETTING))
         .rounded_full()
         .cursor_pointer()
-        .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+        .wash(c(theme::DIALOG_OVER))
 }
 
 impl Cielgram {

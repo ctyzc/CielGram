@@ -8,6 +8,7 @@ use crate::{
 };
 use std::{io::BufReader, path::Path, time::Duration};
 
+use crate::ui::touch::Touch as _;
 use gpui_kit::*;
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Source, buffer::SamplesBuffer};
 
@@ -310,7 +311,7 @@ pub fn card(
         .py_1()
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, click)
-        .child(div().size(px(40.)).flex_none().flex().items_center().justify_center().rounded_full().bg(ink).child(icon))
+        .child(div().size(px(40.)).flex_none().flex().items_center().justify_center().rounded_full().bg(ink).ink(0x808080).child(icon))
         .child(
             div()
                 .flex()

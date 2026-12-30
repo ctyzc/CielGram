@@ -1,6 +1,7 @@
 //! Как в Telegram: ответ с именем и миниатюрой, шапка закреплённого, кнопка пересылки у поста
 //! канала и догрузка сообщений, на которые отвечают.
 
+use super::touch::{self, Touch as _};
 use std::path::PathBuf;
 
 use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
@@ -54,6 +55,7 @@ pub(super) fn quote(q: Quoted, outgoing: bool, weak: &WeakEntity<Cielgram>) -> D
         .overflow_hidden()
         .map(|d| if outgoing && theme::out_dark() { d.bg(c(theme::OUT_QUOTE)) } else { d.bg(c(ink).opacity(0.13)) })
         .cursor_pointer()
+        .ink(0x808080)
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             // 0: сообщение из другого чата, прокручивать не к чему.
             if id != 0 {
@@ -89,12 +91,12 @@ pub(super) fn forward_button(chat: i64, id: i32, weak: &WeakEntity<Cielgram>) ->
         .justify_center()
         .bg(c(theme::IN_BG))
         .cursor_pointer()
-        .hover(|s| s.bg(c(theme::DIALOG_ACTIVE)))
+        .wash(c(theme::DIALOG_ACTIVE))
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             cx.stop_propagation();
             weak.update(cx, |this, cx| this.forward_post(chat, id, window, cx)).ok();
         })
-        .child(mac::icon(IconName::Forward, 16., theme::FG))
+        .child(touch::icon(IconName::Forward, 16., theme::FG))
         .into_any_element()
 }
 

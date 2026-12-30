@@ -1,5 +1,6 @@
 //! Настройки внешнего вида: язык, размер шрифта, цвет акцента. Шрифт и акцент показаны в «Кастомизации».
 
+use super::touch::Touch as _;
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
 use super::{Cielgram, mac};
@@ -57,6 +58,7 @@ impl Cielgram {
                     .bg(c(color))
                     .border_2()
                     .border_color(c(if usize::from(settings::accent()) == i { 0x7ab3ff } else { theme::PANEL }))
+                    .ink(0x000000)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         settings::set_accent(i as u8);
                         settings::save();
@@ -84,5 +86,6 @@ fn pill(id: (&'static str, usize), label: String, chosen: bool) -> Stateful<Div>
         .cursor_pointer()
         .text_color(c(theme::FG))
         .when(chosen, |d| d.bg(c(theme::DIALOG_ACTIVE)))
+        .wash(hsla(0., 0., 1., 0.06))
         .child(label)
 }

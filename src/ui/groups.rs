@@ -1,5 +1,6 @@
 //! Окно «Новая группа или канал», участники в профиле и подтверждение опасных действий.
 
+use super::touch::{self, Touch as _};
 use crate::lang::tr;
 use std::{
     collections::{HashMap, HashSet},
@@ -125,8 +126,8 @@ fn action(id: (&'static str, usize), label: &str) -> Stateful<Div> {
         .text_xs()
         .text_color(c(theme::SUB))
         .cursor_pointer()
-        .hover(|s| s.bg(c(theme::DIALOG_ACTIVE)).text_color(c(theme::FG)))
-        .child(label.to_string())
+        .wash(c(theme::DIALOG_ACTIVE))
+        .child(touch::tinted(theme::SUB, theme::FG, label.to_string()))
 }
 
 impl Cielgram {

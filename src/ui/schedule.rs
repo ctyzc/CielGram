@@ -1,5 +1,6 @@
 //! Меню кнопки отправки (без звука, позже), выбор времени и список запланированных.
 
+use super::touch::Touch as _;
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{
@@ -90,12 +91,12 @@ fn action(id: (&'static str, i32), text: &str, color: u32) -> Stateful<Div> {
         .text_xs()
         .text_color(c(color))
         .cursor_pointer()
-        .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+        .wash(c(theme::DIALOG_OVER))
         .child(text.to_string())
 }
 
 fn chip(id: &'static str, text: &str) -> Stateful<Div> {
-    mac::capsule().id(id).flex_1().py_1().flex().justify_center().text_xs().cursor_pointer().hover(|s| s.opacity(0.8)).child(text.to_string())
+    mac::capsule().id(id).flex_1().py_1().flex().justify_center().text_xs().cursor_pointer().ink(theme::FG).child(text.to_string())
 }
 
 impl Cielgram {
@@ -412,7 +413,7 @@ impl Cielgram {
                 row = row.child(if live {
                     d.id(("day", day as usize))
                         .cursor_pointer()
-                        .hover(|s| s.opacity(0.8))
+                        .ink(0x808080)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(p) = &mut this.schedule.picker {
                                 p.day = day;

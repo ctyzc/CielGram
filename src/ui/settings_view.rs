@@ -1,5 +1,6 @@
 //! Настройки, как в macOS: разделы в боковой панели, карточки с переключателями справа.
 
+use super::touch::Touch as _;
 use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
 
 use super::{Cielgram, account, mac};
@@ -51,7 +52,7 @@ impl Cielgram {
                 .cursor_pointer()
                 .text_color(c(ink))
                 .when(on, |d| d.bg(c(theme::ACCENT)).font_weight(FontWeight::MEDIUM))
-                .when(!on, |d| d.hover(|s| s.bg(c(theme::DIALOG_OVER))))
+                .when(!on, |d| d.wash(c(theme::DIALOG_OVER)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_section = i;
                     this.account.page = None;

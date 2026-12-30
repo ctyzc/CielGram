@@ -1,5 +1,6 @@
 //! Просмотр фото внутри окна: фото летит из пузыря, масштаб колесом, перетаскивание, листание по фото чата.
 
+use super::touch::Touch as _;
 use crate::lang::tr;
 use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
 
@@ -346,7 +347,7 @@ impl Cielgram {
                 .py_1()
                 .rounded(px(theme::R_MENU / 2.))
                 .cursor_pointer()
-                .hover(|s| s.bg(c(theme::MENU_OVER)))
+                .wash(c(theme::MENU_OVER))
                 .child(if copied { tr("Скопировано", "Copied") } else { tr("Копировать фото", "Copy photo") })
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                     window.prevent_default();

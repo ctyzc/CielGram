@@ -1,6 +1,7 @@
 //! Устройства, приватность и чёрный список: карточки в разделе «Конфиденциальность»,
 //! их страницы, кнопка в профиле и вопросы перед необратимым.
 
+use super::touch::Touch as _;
 use gpui_kit::{
     assets::IconName,
     component::input::InputState,
@@ -95,7 +96,7 @@ fn small(id: impl Into<ElementId>, text: &str, color: u32) -> Stateful<Div> {
         .text_sm()
         .text_color(c(color))
         .cursor_pointer()
-        .hover(|s| s.bg(c(theme::DIALOG_ACTIVE)))
+        .wash(c(theme::DIALOG_ACTIVE))
         .child(text.to_string())
 }
 

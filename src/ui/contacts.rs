@@ -1,5 +1,6 @@
 //! Вкладка «Контакты» в боковой панели.
 
+use super::touch::Touch as _;
 use gpui_kit::{prelude::FluentBuilder as _, *};
 
 use super::{Cielgram, mac, motion};
@@ -51,7 +52,7 @@ impl Cielgram {
                     .rounded(px(theme::R_BOX))
                     .cursor_pointer()
                     .when(active, |d| d.bg(c(theme::DIALOG_ACTIVE)))
-                    .hover(|s| s.bg(c(if active { theme::DIALOG_ACTIVE } else { theme::DIALOG_OVER })))
+                    .wash(c(if active { theme::DIALOG_ACTIVE } else { theme::DIALOG_OVER }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         // Переписка уже есть в списке — открываем её, иначе сперва заводим.
                         if this.chats.iter().any(|ch| ch.id == id) {
