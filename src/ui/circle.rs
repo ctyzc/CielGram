@@ -59,7 +59,7 @@ fn arc(part: f32, radius: f32) -> Vec<(f32, f32)> {
         .collect()
 }
 
-fn ring(part: f32, ink: u32) -> impl IntoElement {
+pub(super) fn ring(part: f32, ink: u32) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {

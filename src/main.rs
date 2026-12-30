@@ -14,6 +14,7 @@ mod calc;
 mod apart;
 mod call_log;
 mod calls;
+mod camera;
 mod cards;
 mod contact;
 mod clipboard_image;

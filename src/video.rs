@@ -69,7 +69,7 @@ struct RawFrame {
     data: Vec<u8>,
 }
 
-fn init_thread() -> anyhow::Result<()> {
+pub fn init_thread() -> anyhow::Result<()> {
     unsafe {
         // Повторный вызов на том же потоке безвреден.
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -234,7 +234,7 @@ fn next_sample(reader: &IMFSourceReader, stream: u32) -> anyhow::Result<Option<(
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const AUDIO: u32 = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
 
-struct VideoStream {
+pub struct VideoStream {
     reader: IMFSourceReader,
     w: u32,
     h: u32,
@@ -276,6 +276,33 @@ impl VideoStream {
             s.read_format()?;
             Ok(s)
         }
+    }
+
+    /// Камера: кадры выбранного режима (ширина, высота, кадров в секунду).
+    pub fn live(reader: IMFSourceReader, (w, h, fps): (u32, u32, u32)) -> anyhow::Result<Self> {
+        unsafe {
+            let out = MFCreateMediaType()?;
+            out.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
+            out.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
+            out.SetUINT64(&MF_MT_FRAME_SIZE, (w as u64) << 32 | h as u64)?;
+            out.SetUINT64(&MF_MT_FRAME_RATE, (fps as u64) << 32 | 1)?;
+            if reader.SetCurrentMediaType(VIDEO, None, &out).is_err() {
+                // Дробная частота вроде 29,97 не совпала с целой: пусть выберет сам.
+                out.DeleteItem(&MF_MT_FRAME_RATE)?;
+                if reader.SetCurrentMediaType(VIDEO, None, &out).is_err() {
+                    out.DeleteItem(&MF_MT_FRAME_SIZE)?;
+                    reader.SetCurrentMediaType(VIDEO, None, &out)?;
+                }
+            }
+            let mut s = Self { reader, w: 0, h: 0, stride: 0 };
+            s.read_format()?;
+            Ok(s)
+        }
+    }
+
+    /// Кадр как есть: ширина, высота, BGRA сверху вниз.
+    pub fn picture(&mut self) -> anyhow::Result<Option<(u32, u32, Vec<u8>)>> {
+        Ok(self.next()?.map(|f| (f.w, f.h, f.data)))
     }
 
     fn read_format(&mut self) -> anyhow::Result<()> {

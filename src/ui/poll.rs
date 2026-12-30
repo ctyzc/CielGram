@@ -497,9 +497,10 @@ impl Cielgram {
         let poll = polls.then(|| entry(IconName::ListChecks, tr("Опрос", "Poll"), |this, window, cx| this.open_poll_form(window, cx)));
         let todo = (self.todo_allowed && self.selected.is_some_and(|c| self.can_write(c)))
             .then(|| entry(IconName::CircleCheck, tr("Список задач", "Checklist"), |this, window, cx| this.open_todo(crate::todo::Goal::New, window, cx)));
+        let round = self.selected.is_some_and(|c| self.can_write(c)).then(|| entry(IconName::Video, tr("Видеосообщение", "Video message"), |this, _, cx| this.start_voice(true, false, cx)));
         let place = entry(IconName::MapPin, tr("Геопозиция", "Location"), |this, window, cx| this.open_place(window, cx));
         let person = entry(IconName::CircleUserRound, tr("Контакт", "Contact"), |this, window, cx| this.open_pick(window, cx));
-        vec![std::iter::once(file).chain(poll).chain(todo).chain([place, person]).collect()]
+        vec![std::iter::once(file).chain(round).chain(poll).chain(todo).chain([place, person]).collect()]
     }
 
     pub(super) fn attach_click(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {

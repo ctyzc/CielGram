@@ -673,7 +673,7 @@ pub struct Sticker {
     pub emoji: String,
 }
 
-/// Записанное и готовое к отправке голосовое.
+/// Записанное и готовое к отправке голосовое или видеосообщение.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Voice {
     /// Ogg/Opus во временной папке.
@@ -681,6 +681,8 @@ pub struct Voice {
     pub seconds: u32,
     /// Уровни громкости в упаковке Telegram.
     pub waveform: Vec<u8>,
+    /// Это кружок: файл — MP4, а здесь его обложка в JPEG.
+    pub round: Option<Vec<u8>>,
 }
 
 /// Сведения о чате для панели профиля.

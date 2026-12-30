@@ -289,6 +289,8 @@ pub struct Cielgram {
     sheet: Option<sheets::Sheet>,
     voice: Option<voice::Recording>,
     unsent_voice: Option<voice::Unsent>,
+    /// Последний кадр с камеры, пока пишется кружок.
+    lens: Option<std::sync::Arc<RenderImage>>,
     /// Идущая отправка файлов: чат и проценты.
     uploading: Option<(i64, u8)>,
     /// Выбранная цитата и номер сообщения, из которого она.
@@ -765,6 +767,7 @@ impl Cielgram {
             contacts_error: None,
             voice: None,
             unsent_voice: None,
+            lens: None,
             uploading: None,
             quote: None,
             picking: None,
@@ -4548,7 +4551,9 @@ impl Cielgram {
                     .on_click(cx.listener(|this, _, window, cx| this.submit(3, window, cx)))
                     .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &MouseDownEvent, _, cx| this.open_send_menu(ev.position, cx)))
             } else {
-                mac::round_button("mic", IconName::Mic, false).size(px(theme::CAPSULE)).on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.start_voice(cx)))
+                mac::round_button("mic", IconName::Mic, false).size(px(theme::CAPSULE)).on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.start_voice(false, true, cx)))
+                    // Правой кнопкой — видеосообщение.
+                    .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| this.start_voice(true, false, cx)))
             })
     }
 }

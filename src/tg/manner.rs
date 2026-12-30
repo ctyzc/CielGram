@@ -147,6 +147,7 @@ pub(super) async fn read(client: &Client, tx: &Tx, refs: &HashMap<i64, PeerRef>,
 pub(super) enum Doing {
     Typing,
     Voice,
+    Round,
     File,
 }
 
@@ -160,6 +161,7 @@ pub(super) async fn tell(client: &Client, refs: &HashMap<i64, PeerRef>, chat: i6
     let action = match doing {
         Doing::Typing => tl::enums::SendMessageAction::SendMessageTypingAction,
         Doing::Voice => tl::enums::SendMessageAction::SendMessageRecordAudioAction,
+        Doing::Round => tl::enums::SendMessageAction::SendMessageRecordRoundAction,
         Doing::File => tl::types::SendMessageUploadDocumentAction { progress: 0 }.into(),
     };
     let _ = client.invoke(&tl::functions::messages::SetTyping { peer: peer.into(), top_msg_id: topic, action }).await;

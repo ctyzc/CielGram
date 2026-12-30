@@ -2398,13 +2398,20 @@ async fn handle_cmd(
         }
         Cmd::SendVoice { chat, voice, reply_to } => {
             let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
-            let _telling = manner::Telling::new(client, refs, chat, manner::Doing::Voice);
+            let _telling = manner::Telling::new(client, refs, chat, if voice.round.is_some() { manner::Doing::Round } else { manner::Doing::Voice });
             let file = upload_path(client, &voice.path).await?;
-            let info = grammers_client::media::Attribute::Voice {
-                duration: std::time::Duration::from_secs(voice.seconds.into()),
-                waveform: Some(voice.waveform),
+            let duration = std::time::Duration::from_secs(voice.seconds.into());
+            let msg = grammers_client::message::InputMessage::new().document(file).reply_to(reply_to);
+            let msg = match voice.round {
+                Some(cover) => {
+                    let side = crate::camera::SIDE as i32;
+                    let size = cover.len();
+                    let cover = client.upload_stream(&mut std::io::Cursor::new(cover), size, "cover.jpg".to_string()).await?;
+                    let info = grammers_client::media::Attribute::Video { round_message: true, supports_streaming: true, duration, w: side, h: side };
+                    msg.mime_type("video/mp4").attribute(info).thumbnail(cover)
+                }
+                None => msg.mime_type("audio/ogg").attribute(grammers_client::media::Attribute::Voice { duration, waveform: Some(voice.waveform) }),
             };
-            let msg = grammers_client::message::InputMessage::new().document(file).mime_type("audio/ogg").attribute(info).reply_to(reply_to);
             let way = manner::Way::now(client).await?;
             let m = client.send_message(peer, way.apply(msg)).await?;
             let _ = std::fs::remove_file(&voice.path);
@@ -3910,13 +3917,21 @@ pub fn demo() -> Handle {
                         let _ = ev_tx.send(ready).await;
                     }
                     Cmd::SendVoice { chat, voice, reply_to } => {
-                        let media = demo_media(10).map(|mut m| {
+                        let media = demo_media(if voice.round.is_some() { 14 } else { 10 }).map(|mut m| {
                             m.duration = voice.seconds as i32;
+                            if voice.round.is_some() {
+                                (m.w, m.h, m.round) = (400, 400, true);
+                            }
                             m
+                        });
+                        // Обложка кружка: под Wine самого ролика может и не быть.
+                        let cover = voice.round.and_then(|jpeg| {
+                            let path = std::env::temp_dir().join("cielgram-rs-demo-round.jpg");
+                            std::fs::write(&path, jpeg).ok().map(|()| path)
                         });
                         let msg = Msg { id: 1001 + sent, chat_id: chat, outgoing: true, sender: String::new(), text: String::new(), date: now, reply_to, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false, forwards: 0, about: None };
                         sent += 1;
-                        let ready = Event::MediaReady { chat, id: msg.id, path: voice.path };
+                        let ready = Event::MediaReady { chat, id: msg.id, path: cover.unwrap_or(voice.path) };
                         let _ = ev_tx.send(Event::New(msg)).await;
                         let _ = ev_tx.send(ready).await;
                     }

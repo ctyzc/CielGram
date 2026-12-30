@@ -25,6 +25,7 @@ src/
   groups.rs, manage.rs       creating and editing groups and channels
   cards.rs, contact.rs, whereami.rs  contacts, places and dice in messages; own contacts; where this computer is
   call_log.rs, todo.rs       call history; checklists
+  camera.rs          round video messages: camera and microphone straight into an encrypted MP4 (Media Foundation)
   retouch.rs         crop, turn and drawing on a photo before it is sent
   apart.rs           a chat in its own window: which window gets which Event (ui/apart.rs shares state, ui/pip.rs is the small video window)
   inline.rs, lookup.rs       bots in the message field, GIF search, stickers for an emoji; pinned list, who read, message links
