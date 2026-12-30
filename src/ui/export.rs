@@ -88,7 +88,7 @@ impl ExportUi {
 
 fn default_folder() -> PathBuf {
     if std::env::var_os("CIEL_DEMO").is_some() {
-        return std::env::var_os("CIEL_DEMO_EXPORT_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("cielgram-rs-demo-export"));
+        return std::env::var_os("CIEL_DEMO_EXPORT_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("CielGram-demo-export"));
     }
     crate::options::downloads()
 }

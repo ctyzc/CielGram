@@ -19,6 +19,7 @@ mod cards;
 mod contact;
 mod clipboard_image;
 mod comments;
+mod datadir;
 mod desktop;
 mod emoji;
 mod errors;
@@ -95,12 +96,15 @@ use gpui_kit::*;
 /// Папка данных. Демо живёт во временной, чтобы не читать и не менять настоящие настройки и фильтры.
 fn data_dir() -> std::path::PathBuf {
     if std::env::var_os("CIEL_DEMO").is_some() {
-        return std::env::temp_dir().join("cielgram-rs-demo-data");
+        return std::env::temp_dir().join("CielGram-demo-data");
     }
-    std::env::var_os("APPDATA")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join("cielgram-rs")
+    static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let appdata = std::env::var_os("APPDATA").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("."));
+        // Тесты настоящую папку не переносят.
+        if cfg!(test) { appdata.join("CielGram") } else { datadir::settle(&appdata) }
+    })
+    .clone()
 }
 
 /// Просили перезапуститься (например, после смены прокси).
@@ -173,10 +177,14 @@ fn main() {
         }
     }
     vault::clear_opened();
+    // Временная папка под прежним именем: в ней только кэш и открытые копии.
+    if std::env::var_os("CIEL_DEMO").is_none() {
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("cielgram-rs"));
+    }
     // Кэш переписок. В демо только по просьбе и в своей временной папке.
     // Настоящим аккаунтам папку задаёт `ui::accounts::Shell`, у каждого свою.
     if std::env::var_os("CIEL_DEMO").is_some() && std::env::var_os("CIEL_DEMO_CACHE").is_some() {
-        history_cache::init(std::env::temp_dir().join("cielgram-rs-demo-cache"));
+        history_cache::init(std::env::temp_dir().join("CielGram-demo-cache"));
     }
     // CIEL_DEMO_LIGHT=1: светлая тема в демо, на диск не пишется.
     if std::env::var_os("CIEL_DEMO").is_some() && std::env::var_os("CIEL_DEMO_LIGHT").is_some() {

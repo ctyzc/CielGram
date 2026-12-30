@@ -223,7 +223,7 @@ pub fn download(release: &Release, done: &AtomicU64) -> Result<Verified> {
         bail!(tr("контрольная сумма в релизе неверная", "the checksum in the release is invalid"));
     }
 
-    let dir = std::env::temp_dir().join("cielgram-rs").join("update");
+    let dir = std::env::temp_dir().join("CielGram").join("update");
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(&name);
     let part = dir.join(format!("{name}.part"));

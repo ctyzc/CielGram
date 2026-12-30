@@ -126,7 +126,7 @@ pub async fn open(tx: &Tx, polls: &mut polls::Demo) {
 pub async fn avatars(tx: &Tx) {
     let files: Vec<PathBuf> = (0..12u8)
         .filter_map(|n| {
-            let path = std::env::temp_dir().join(format!("cielgram-rs-demo-avatar-{n}.png"));
+            let path = std::env::temp_dir().join(format!("CielGram-demo-avatar-{n}.png"));
             let pic = image::RgbImage::from_fn(160, 160, |x, y| image::Rgb([n * 20, x as u8, y as u8]));
             pic.save(&path).ok().map(|()| path)
         })

@@ -81,7 +81,7 @@ pub fn albums(files: Vec<(PathBuf, Kind)>) -> Vec<Vec<(PathBuf, Kind)>> {
 
 /// Папка временных картинок приложения.
 pub fn temp_media() -> PathBuf {
-    std::env::temp_dir().join("cielgram-rs").join("media")
+    std::env::temp_dir().join("CielGram").join("media")
 }
 
 /// Это картинка из буфера, которую мы сами сохранили: только такие можно стирать при отмене.

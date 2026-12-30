@@ -9,7 +9,7 @@ use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG
 use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId, SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_COPYDATA};
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const NAME: &str = "cielgram";
+const NAME: &str = "CielGram";
 const SCHEME: &str = r"Software\Classes\tg";
 /// С этим словом Windows запускает программу при входе.
 pub const AUTOSTART: &str = "--autostart";

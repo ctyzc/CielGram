@@ -3062,7 +3062,7 @@ fn demo_photo_size(n: i32) -> (i32, i32) {
 /// Крупный снимок с тонкими кольцами и штрихами: на них сразу видно, чётко ли уменьшена картинка.
 fn demo_photo(n: i32) -> Option<PathBuf> {
     let (w, h) = demo_photo_size(n);
-    let path = std::env::temp_dir().join(format!("cielgram-rs-demo-photo-{n}.png"));
+    let path = std::env::temp_dir().join(format!("CielGram-demo-photo-{n}.png"));
     let pic = image::RgbImage::from_fn(w as u32, h as u32, |x, y| {
         let sky = [40 + (n as u32 * 53 % 120) as u8, 70 + (y * 120 / h as u32) as u8, 150];
         let (dx, dy) = (i64::from(x) - i64::from(w) / 2, i64::from(y) - i64::from(h) / 3);
@@ -3152,7 +3152,7 @@ const DEMO_CIRCLES: [i32; 4] = [23, 24, 25, 30];
 /// Квадратный ролик из переменной среды как кружок: сам файл и первый кадр для миниатюры.
 fn demo_circle() -> Option<(PathBuf, PathBuf)> {
     let path = PathBuf::from(std::env::var_os("CIEL_DEMO_CIRCLES")?);
-    let cover = std::env::temp_dir().join("cielgram-rs-demo-circle.png");
+    let cover = std::env::temp_dir().join("CielGram-demo-circle.png");
     crate::video::poster(&path, &cover).ok()?;
     Some((path, cover))
 }
@@ -3794,12 +3794,12 @@ pub fn demo() -> Handle {
                             }
                         }
                         for n in (24..=27).filter(|_| album) {
-                            let pic = std::env::temp_dir().join(format!("cielgram-rs-demo-{n}.png"));
+                            let pic = std::env::temp_dir().join(format!("CielGram-demo-{n}.png"));
                             if image::RgbImage::from_fn(200, 150, |x, y| image::Rgb([(n * 40) as u8, x as u8, y as u8])).save(&pic).is_ok() {
                                 let _ = ev_tx.send(Event::MediaReady { chat: id, id: n, path: pic }).await;
                             }
                         }
-                        let pic = std::env::temp_dir().join("cielgram-rs-demo-link.png");
+                        let pic = std::env::temp_dir().join("CielGram-demo-link.png");
                         if image::RgbImage::from_fn(128, 128, |x, y| image::Rgb([90, x as u8, (y * 2) as u8])).save(&pic).is_ok() && !photos && !many {
                             let _ = ev_tx.send(Event::MediaReady { chat: id, id: 29, path: pic }).await;
                         }
@@ -3966,7 +3966,7 @@ pub fn demo() -> Handle {
                     }
                     Cmd::StickerThumbs { ids } => {
                         for id in ids {
-                            let path = std::env::temp_dir().join(format!("cielgram-rs-demo-thumb-{}.png", id % 7));
+                            let path = std::env::temp_dir().join(format!("CielGram-demo-thumb-{}.png", id % 7));
                             let k = (id % 7) as u8 * 36;
                             let pic = image::RgbaImage::from_fn(96, 96, |x, y| {
                                 let inside = (x as i32 - 48).pow(2) + (y as i32 - 48).pow(2) < 46 * 46;
@@ -3997,7 +3997,7 @@ pub fn demo() -> Handle {
                         });
                         // Обложка кружка: под Wine самого ролика может и не быть.
                         let cover = voice.round.and_then(|jpeg| {
-                            let path = std::env::temp_dir().join("cielgram-rs-demo-round.jpg");
+                            let path = std::env::temp_dir().join("CielGram-demo-round.jpg");
                             std::fs::write(&path, jpeg).ok().map(|()| path)
                         });
                         let msg = Msg { id: 1001 + sent, chat_id: chat, outgoing: true, sender: String::new(), text: String::new(), date: now, reply_to, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false, forwards: 0, about: None };

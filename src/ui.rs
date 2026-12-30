@@ -4727,7 +4727,7 @@ fn save_pasted(item: &ClipboardItem) -> Option<PathBuf> {
         ClipboardEntry::Image(i) => Some(i),
         _ => None,
     })?;
-    let dir = std::env::temp_dir().join("cielgram-rs").join("media");
+    let dir = std::env::temp_dir().join("CielGram").join("media");
     std::fs::create_dir_all(&dir).ok()?;
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
     // Снимки экрана часто лежат в буфере как BMP, а Telegram такое фото не принимает.
@@ -4755,7 +4755,7 @@ fn link_title(link: Link) -> Option<&'static str> {
 }
 
 fn demo_paste() -> Option<PathBuf> {
-    let path = std::env::temp_dir().join("cielgram-rs-demo-paste.png");
+    let path = std::env::temp_dir().join("CielGram-demo-paste.png");
     let pic = image::RgbImage::from_fn(192, 128, |x, y| image::Rgb([(x % 255) as u8, (y * 2 % 255) as u8, 160]));
     pic.save(&path).ok()?;
     Some(path)

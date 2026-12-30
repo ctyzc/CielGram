@@ -99,7 +99,7 @@ async fn load(client: &Client) -> anyhow::Result<(Profile, Option<tl::enums::Pho
 /// Во временную папку превью, которая чистится сама.
 async fn download(client: &Client, photo: tl::enums::Photo) -> Option<std::path::PathBuf> {
     let tl::enums::Photo::Photo(raw) = &photo else { return None };
-    let path = std::env::temp_dir().join("cielgram-rs").join("media").join(format!("me-{}.jpg", raw.id));
+    let path = std::env::temp_dir().join("CielGram").join("media").join(format!("me-{}.jpg", raw.id));
     if !path.exists() {
         let part = path.with_extension("part");
         super::save_sealed(client, &Photo::from_raw(photo.clone()), &part).await.ok()?;

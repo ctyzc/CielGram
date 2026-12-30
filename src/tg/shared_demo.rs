@@ -77,7 +77,7 @@ async fn preview(tx: &Tx, chat: i64, m: &Msg) {
         // Крупный снимок в отладочной сборке рисуется долго: готовый берётся с диска.
         Some(MediaKind::Photo) => {
             let n = 26 + m.id % 5;
-            let ready = std::env::temp_dir().join(format!("cielgram-rs-demo-photo-{n}.png"));
+            let ready = std::env::temp_dir().join(format!("CielGram-demo-photo-{n}.png"));
             if ready.exists() { Some(ready) } else { demo_photo(n) }
         }
         Some(MediaKind::Video) => demo_video().and_then(|v| {

@@ -13,7 +13,11 @@
   #define ExeSource "..\target\release\cielgram.exe"
 #endif
 #ifndef DataDir
-  #define DataDir "{userappdata}\cielgram-rs"
+  #define DataDir "{userappdata}\CielGram"
+#endif
+; The data folder of earlier builds: it is renamed to DataDir.
+#ifndef OldDataDir
+  #define OldDataDir "{userappdata}\cielgram-rs"
 #endif
 #ifndef ProgramsDir
   #define ProgramsDir "{autoprograms}"
@@ -49,10 +53,10 @@
 
 [Setup]
 AppId={{{#AppGuid}}
-AppName=cielgram
-UninstallDisplayName=cielgram
+AppName=CielGram
+UninstallDisplayName=CielGram
 AppVersion={#Version}
-AppPublisher=cielgram
+AppPublisher=CielGram
 AppPublisherURL=https://github.com/ctyzc/cielgram
 ; Per user, no administrator rights: the app can then update itself.
 PrivilegesRequired=lowest
@@ -64,11 +68,11 @@ ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=out
 OutputBaseFilename={#SetupName}
 SetupIconFile=..\assets\icon.ico
-UninstallDisplayIcon={app}\cielgram.exe
+UninstallDisplayIcon={app}\CielGram.exe
 CloseApplications=force
 RestartApplications=no
 ; The uninstaller looks for it: run beside Setup, it would leave the new files behind.
-SetupMutex=cielgram-rs-setup-{#AppGuid}
+SetupMutex=CielGram-setup-{#AppGuid}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
@@ -78,20 +82,22 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [CustomMessages]
-en.DeleteData=Also delete your cielgram data (the Telegram login, settings and cache)?%n%n%1%n%nA portable copy of cielgram on this computer uses the same folder. Choose "No" to keep it.
-ru.DeleteData=Удалить и ваши данные cielgram (вход в Telegram, настройки, кэш)?%n%n%1%n%nЭтой же папкой пользуется портативная копия cielgram на этом компьютере. «Нет» сохранит данные.
-en.OldLink=cielgram (old)
-ru.OldLink=cielgram (старый)
-en.CloseFirst=cielgram is still running. Quit it (also from the tray icon), then try again.
-ru.CloseFirst=cielgram ещё работает. Закройте его (и значок в трее тоже), затем повторите.
-en.SetupRunning=cielgram is being installed or updated right now. Wait for it to finish, then try again.
-ru.SetupRunning=Сейчас идёт установка или обновление cielgram. Дождитесь окончания и повторите.
+en.DeleteData=Also delete your CielGram data (the Telegram login, settings and cache)?%n%n%1%n%nA portable copy of CielGram on this computer uses the same folder. Choose "No" to keep it.
+ru.DeleteData=Удалить и ваши данные CielGram (вход в Telegram, настройки, кэш)?%n%n%1%n%nЭтой же папкой пользуется портативная копия CielGram на этом компьютере. «Нет» сохранит данные.
+en.OldLink=CielGram (old)
+ru.OldLink=CielGram (старый)
+en.CloseToMove=CielGram is still running and holds its data folder. Quit it (also from the tray icon), then run Setup again. Nothing was changed.
+ru.CloseToMove=CielGram ещё работает и держит папку с данными. Закройте его (и значок в трее тоже) и запустите установку снова. Ничего не изменено.
+en.CloseFirst=CielGram is still running. Quit it (also from the tray icon), then try again.
+ru.CloseFirst=CielGram ещё работает. Закройте его (и значок в трее тоже), затем повторите.
+en.SetupRunning=CielGram is being installed or updated right now. Wait for it to finish, then try again.
+ru.SetupRunning=Сейчас идёт установка или обновление CielGram. Дождитесь окончания и повторите.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 
 [Files]
-Source: "{#ExeSource}"; DestDir: "{app}"; DestName: "cielgram.exe"; Flags: ignoreversion
+Source: "{#ExeSource}"; DestDir: "{app}"; DestName: "CielGram.exe"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_LICENSES.txt"; DestDir: "{app}"; Flags: ignoreversion
@@ -103,19 +109,19 @@ Type: files; Name: "{#DesktopDir}\cielgram-rs.lnk"
 
 [UninstallDelete]
 ; Installers downloaded by the in-app update.
-Type: filesandordirs; Name: "{%TEMP}\cielgram-rs\update"
+Type: filesandordirs; Name: "{%TEMP}\CielGram\update"
 
 ; NoIcons: for installer tests, so no shortcut is left behind.
 #ifndef NoIcons
 [Icons]
-Name: "{#ProgramsDir}\cielgram"; Filename: "{app}\cielgram.exe"
-Name: "{#DesktopDir}\cielgram"; Filename: "{app}\cielgram.exe"; Tasks: desktopicon
+Name: "{#ProgramsDir}\CielGram"; Filename: "{app}\CielGram.exe"
+Name: "{#DesktopDir}\CielGram"; Filename: "{app}\CielGram.exe"; Tasks: desktopicon
 #endif
 
 [Run]
-Filename: "{app}\cielgram.exe"; Description: "{cm:LaunchProgram,cielgram}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\CielGram.exe"; Description: "{cm:LaunchProgram,CielGram}"; Flags: nowait postinstall skipifsilent
 ; The in-app update runs silently and passes /UPDATE=1: start the app again.
-Filename: "{app}\cielgram.exe"; Flags: nowait; Check: IsUpdate
+Filename: "{app}\CielGram.exe"; Flags: nowait; Check: IsUpdate
 
 [Code]
 function IsUpdate: Boolean;
@@ -168,7 +174,8 @@ var
   Chosen: String;
 begin
   Chosen := WizardForm.DirEdit.Text;
-  if SameDir(Chosen, ExpandConstant('{#LegacyDir}')) or SameDir(Chosen, ExpandConstant('{#PreviousDir}')) then
+  if SameDir(Chosen, ExpandConstant('{#LegacyDir}')) or SameDir(Chosen, ExpandConstant('{#PreviousDir}'))
+    or SameDir(Chosen, ExpandConstant('{#OldDataDir}')) then
     WizardForm.DirEdit.Text := ExpandConstant('{#HomeDir}');
 end;
 
@@ -217,20 +224,115 @@ begin
   Retarget(ExpandConstant('{#TaskbarDir}'), From, Dest);
 end;
 
+// Repoints a registry value that starts the old exe.
+procedure RepointValue(Key, Name, From, Dest: String);
+var
+  Value: String;
+  At: Integer;
+begin
+  if not RegQueryStringValue(HKCU, Key, Name, Value) then
+    Exit;
+  At := Pos(Lowercase(From), Lowercase(Value));
+  if At = 0 then
+    Exit;
+  Delete(Value, At, Length(From));
+  Insert(Dest, Value, At);
+  RegWriteStringValue(HKCU, Key, Name, Value);
+end;
+
+procedure RepointRegistry(From, Dest: String);
+begin
+  RepointValue('{#UserKeys}\Microsoft\Windows\CurrentVersion\Run', 'cielgram', From, Dest);
+  RepointValue('{#UserKeys}\Classes\tg\shell\open\command', '', From, Dest);
+  RepointValue('{#UserKeys}\Classes\tg\DefaultIcon', '', From, Dest);
+end;
+
+// Whether a folder holds anything besides the program's own files (the list is also in
+// src/datadir.rs).
+function HoldsData(Dir: String): Boolean;
+var
+  Found: TFindRec;
+  Name: String;
+begin
+  Result := False;
+  if not FindFirst(Dir + '\*', Found) then
+    Exit;
+  try
+    repeat
+      Name := Lowercase(Found.Name);
+      if (Name <> '.') and (Name <> '..') and (Name <> 'cielgram.exe') and (Name <> 'readme.md')
+        and (Name <> 'license') and (Name <> 'third_party_licenses.txt')
+        and (Pos('unins', Name) <> 1) and (Pos('cielgram.exe.', Name) <> 1) then
+        Result := True;
+    until Result or not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+// Renames the data folder of earlier builds, before anything is written into the new one.
+// One rename: it either moves everything or changes nothing.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Old, Data, Aside: String;
+  N, Tries: Integer;
+begin
+  Result := '';
+  Old := ExpandConstant('{#OldDataDir}');
+  Data := ExpandConstant('{#DataDir}');
+  if not DirExists(Old) then
+    Exit;
+  if DirExists(Data) then
+  begin
+    // Data in the new folder wins, and the old one stays as it is.
+    if HoldsData(Data) or not HoldsData(Old) then
+      Exit;
+    Aside := Data + '.empty';
+    N := 0;
+    while DirExists(Aside) do
+    begin
+      N := N + 1;
+      Aside := Data + '.empty' + IntToStr(N);
+    end;
+    if not RenameFile(Data, Aside) then
+    begin
+      Result := CustomMessage('CloseToMove');
+      Exit;
+    end;
+  end;
+  for Tries := 1 to 10 do
+  begin
+    if RenameFile(Old, Data) then
+    begin
+      RetargetAll(Old + '\cielgram.exe', Data + '\CielGram.exe');
+      RepointRegistry(Old + '\cielgram.exe', Data + '\CielGram.exe');
+      Exit;
+    end;
+    Sleep(500);
+  end;
+  Result := CustomMessage('CloseToMove');
+end;
+
+// Shortcuts written as "cielgram" keep that spelling when written over: rename them first.
+procedure Respell(Dir: String);
+begin
+  RenameFile(Dir + '\cielgram.lnk', Dir + '\CielGram.lnk');
+end;
+
 // Another program's "cielgram" shortcut is renamed, not overwritten.
 procedure KeepOtherLink(Dir: String);
 var
   Link, Kept: String;
   Shell, Shortcut: Variant;
 begin
-  Link := Dir + '\cielgram.lnk';
+  Link := Dir + '\CielGram.lnk';
   Kept := Dir + '\' + CustomMessage('OldLink') + '.lnk';
   if not FileExists(Link) or FileExists(Kept) then
     Exit;
   try
     Shell := CreateOleObject('WScript.Shell');
     Shortcut := Shell.CreateShortcut(Link);
-    if (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\cielgram.exe')) <> 0)
+    if (CompareText(Shortcut.TargetPath, ExpandConstant('{app}\CielGram.exe')) <> 0)
       and (CompareText(Shortcut.TargetPath, LegacyExe) <> 0)
       and (CompareText(Shortcut.TargetPath, PreviousExe) <> 0) then
       RenameFile(Link, Kept);
@@ -255,29 +357,6 @@ begin
     Sleep(500);
   end;
   Result := True;
-end;
-
-// Repoints a registry value that starts the old exe.
-procedure RepointValue(Key, Name, From, Dest: String);
-var
-  Value: String;
-  At: Integer;
-begin
-  if not RegQueryStringValue(HKCU, Key, Name, Value) then
-    Exit;
-  At := Pos(Lowercase(From), Lowercase(Value));
-  if At = 0 then
-    Exit;
-  Delete(Value, At, Length(From));
-  Insert(Dest, Value, At);
-  RegWriteStringValue(HKCU, Key, Name, Value);
-end;
-
-procedure RepointRegistry(From, Dest: String);
-begin
-  RepointValue('{#UserKeys}\Microsoft\Windows\CurrentVersion\Run', 'cielgram', From, Dest);
-  RepointValue('{#UserKeys}\Classes\tg\shell\open\command', '', From, Dest);
-  RepointValue('{#UserKeys}\Classes\tg\DefaultIcon', '', From, Dest);
 end;
 
 // An old folder's entry in the list of installed apps, left by an installer with another AppId.
@@ -311,7 +390,7 @@ begin
   DeleteFile(Dir + '\unins000.exe');
   DeleteFile(Dir + '\unins000.dat');
   RemoveDir(Dir);
-  Now := ExpandConstant('{app}\cielgram.exe');
+  Now := ExpandConstant('{app}\CielGram.exe');
   RetargetAll(Exe, Now);
   RepointRegistry(Exe, Now);
   ForgetEntry('6AEE068E-E575-4955-9752-F98E8021CA52', Dir);
@@ -321,6 +400,8 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then
   begin
+    Respell(ExpandConstant('{#ProgramsDir}'));
+    Respell(ExpandConstant('{#DesktopDir}'));
     KeepOtherLink(ExpandConstant('{#ProgramsDir}'));
     if WizardIsTaskSelected('desktopicon') then
       KeepOtherLink(ExpandConstant('{#DesktopDir}'));
@@ -335,13 +416,13 @@ end;
 
 function InUse: Boolean;
 begin
-  Result := StaysInUse(ExpandConstant('{app}\cielgram.exe'));
+  Result := StaysInUse(ExpandConstant('{app}\CielGram.exe'));
 end;
 
 function InitializeUninstall: Boolean;
 begin
   Result := True;
-  while Result and CheckForMutexes('cielgram-rs-setup-{#AppGuid}') do
+  while Result and CheckForMutexes('CielGram-setup-{#AppGuid}') do
     Result := SuppressibleMsgBox(CustomMessage('SetupRunning'), mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
   while Result and InUse do
     Result := SuppressibleMsgBox(CustomMessage('CloseFirst'), mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
@@ -353,7 +434,7 @@ procedure ForgetWindowsEntries;
 var
   Exe, Value: String;
 begin
-  Exe := Lowercase('"' + ExpandConstant('{app}\cielgram.exe') + '"');
+  Exe := Lowercase('"' + ExpandConstant('{app}\CielGram.exe') + '"');
   if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'cielgram', Value)
     and (Pos(Exe, Lowercase(Value)) = 1) then
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'cielgram');

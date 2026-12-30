@@ -84,7 +84,7 @@ impl Cielgram {
         // У каждого аккаунта свои входы на сайтах.
         let data = match crate::accounts::current_dir().or_else(crate::settings::dir) {
             Some(dir) => dir.join("webview"),
-            None => std::env::temp_dir().join("cielgram-rs").join("webview"),
+            None => std::env::temp_dir().join("CielGram").join("webview"),
         };
         let spec = miniapp::Spec {
             title: page.title.clone(),

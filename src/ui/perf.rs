@@ -111,7 +111,7 @@ pub(super) fn start(window: &mut Window, cx: &mut Context<Cielgram>) {
         // Картинки, доезжающие по одной, как при прокрутке настоящего чата.
         bench::record();
         let mut handled = Vec::new();
-        let path = std::env::temp_dir().join("cielgram-rs-demo-photo-26.png");
+        let path = std::env::temp_dir().join("CielGram-demo-photo-26.png");
         for i in 0..100 {
             let id = 20_000 - i * 15;
             let at = Instant::now();

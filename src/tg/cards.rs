@@ -265,7 +265,7 @@ async fn nearby(client: &Client, lat: f64, lon: f64, query: &str) -> anyhow::Res
 pub(super) fn demo_picture(card: &Card) -> Option<std::path::PathBuf> {
     match card {
         Card::Place { .. } => {
-            let path = std::env::temp_dir().join("cielgram-rs-demo-map.png");
+            let path = std::env::temp_dir().join("CielGram-demo-map.png");
             if path.exists() {
                 return Some(path);
             }
