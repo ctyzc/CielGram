@@ -8,7 +8,9 @@ use tokio::sync::mpsc;
 
 use super::{Refs, Tx};
 use crate::{
+    camera,
     calls::{
+        picture::{self, Face, Picture},
         Request, Stage, View,
         engine::{self, Agreed, Dh, Endpoint, Input, Peer, Server, Sound, Update, Why},
     },
@@ -108,13 +110,13 @@ impl Server for Telegram {
         }
     }
 
-    async fn request(&self, user: i64, g_a_hash: Vec<u8>, versions: Vec<String>) -> anyhow::Result<Peer> {
+    async fn request(&self, user: i64, video: bool, g_a_hash: Vec<u8>, versions: Vec<String>) -> anyhow::Result<Peer> {
         let peer = self.refs.lock().ok().and_then(|r| r.get(&user).copied());
         let peer = peer.ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
         let mut random = [0; 4];
         getrandom::fill(&mut random).map_err(|e| anyhow::anyhow!("{e}"))?;
         let call = tl::functions::phone::RequestCall {
-            video: false,
+            video,
             user_id: peer.into(),
             random_id: i32::from_le_bytes(random),
             g_a_hash,
@@ -286,17 +288,19 @@ mod exit_tests {
     }
 }
 
-/// Звонки демо-режима: ничего никуда не шлётся и устройства не открываются.
+/// Звонки демо-режима: ничего никуда не шлётся и устройства не открываются, обе камеры нарисованы.
 #[derive(Default)]
 pub(super) struct Demo {
     view: Option<View>,
     calls: u64,
+    near: Option<camera::Feed>,
+    far: Option<camera::Feed>,
 }
 
 impl Demo {
-    fn view(&mut self, user: i64, outgoing: bool, stage: Stage) -> View {
+    fn view(&mut self, user: i64, outgoing: bool, video: bool, stage: Stage) -> View {
         self.calls += 1;
-        View { call: self.calls, user, outgoing, video: false, stage, emojis: String::new(), muted: false, since: None, trouble: None, other: None }
+        View { call: self.calls, user, outgoing, video, camera: false, seen: false, screen: false, faces: Default::default(), stage, emojis: String::new(), muted: false, since: None, trouble: None, other: None }
     }
 
     async fn show(&self, tx: &Tx) {
@@ -305,28 +309,53 @@ impl Demo {
         }
     }
 
+    fn look(&mut self, on: bool) {
+        let Some(v) = &mut self.view else { return };
+        v.camera = on;
+        let faces = v.faces.clone();
+        self.near = on.then(|| camera::watch(true, move |w, h, data| faces.put(Face::Near, Picture { w, h, data: picture::mirrored(&data, w) }), |_| {}));
+    }
+
     async fn connect(&mut self, tx: &Tx) {
         let Some(v) = &mut self.view else { return };
+        if v.video {
+            v.seen = true;
+            let faces = v.faces.clone();
+            // Собеседник «держит телефон боком»: картинка стоит.
+            self.far = Some(camera::watch(true, move |w, h, data| {
+                if let Some(p) = picture::from_i420(w, h, &picture::to_i420(w, h, &data), 1) {
+                    faces.put(engine::far_face(false), p);
+                }
+            }, |_| {}));
+        }
         v.stage = Stage::Active;
         v.emojis = "🐳🍀🎈🚲".into();
         v.since = Some(std::time::Instant::now());
         self.show(tx).await;
     }
 
-    pub(super) async fn incoming(&mut self, tx: &Tx, user: i64) {
-        self.view = Some(self.view(user, false, Stage::Incoming));
+    pub(super) async fn incoming(&mut self, tx: &Tx, user: i64, video: bool) {
+        self.view = Some(self.view(user, false, video, Stage::Incoming));
         self.show(tx).await;
     }
 
     pub(super) async fn run(&mut self, tx: &Tx, r: Request) {
         match r {
-            Request::Start { user } => {
-                self.view = Some(self.view(user, true, Stage::Ringing));
+            Request::Start { user, video } => {
+                self.view = Some(self.view(user, true, video, Stage::Ringing));
+                self.look(video);
                 self.show(tx).await;
                 tokio::time::sleep(Duration::from_millis(1500)).await;
                 self.connect(tx).await;
             }
-            Request::Accept => self.connect(tx).await,
+            Request::Accept { video } => {
+                self.look(video);
+                self.connect(tx).await;
+            }
+            Request::Camera(on) => {
+                self.look(on);
+                self.show(tx).await;
+            }
             Request::Mute(on) => {
                 if let Some(v) = &mut self.view {
                     v.muted = on;
@@ -335,10 +364,12 @@ impl Demo {
             }
             Request::Hangup => {
                 if let Some(v) = &mut self.view {
+                    (v.camera, v.seen) = (false, false);
                     v.stage = Stage::Ended(tr("Звонок завершён", "Call ended").into());
                 }
                 self.show(tx).await;
                 self.view = None;
+                (self.near, self.far) = (None, None);
             }
             Request::Devices => {}
         }

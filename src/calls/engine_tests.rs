@@ -2,8 +2,10 @@
 //! настоящее соединение по своей сети, но без Telegram, аккаунтов и звуковых устройств.
 
 // Не `*`: вместе с ним пришёл бы макрос `test` из gpui.
+use super::far_face;
 use super::{Agreed, Dh, Input, Peer, Server, Sound, Update, Why, run};
 use crate::calls::audio::Heard;
+use crate::calls::picture::Face;
 use crate::calls::{Request, Stage, View};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -53,7 +55,7 @@ impl Server for Fake {
         getrandom::fill(&mut random).map_err(|e| anyhow::anyhow!("{e}"))?;
         Ok(Dh { g: 2, p, random })
     }
-    async fn request(&self, user: i64, g_a_hash: Vec<u8>, versions: Vec<String>) -> anyhow::Result<Peer> {
+    async fn request(&self, user: i64, video: bool, g_a_hash: Vec<u8>, versions: Vec<String>) -> anyhow::Result<Peer> {
         assert_eq!(user, self.other_id);
         assert!(!versions.is_empty());
         while self.shared.lock().unwrap().hold_request {
@@ -61,7 +63,7 @@ impl Server for Fake {
         }
         self.shared.lock().unwrap().g_a_hash = g_a_hash.clone();
         // Для другой стороны мы — собеседник с другим номером.
-        self.tell(Update::Requested { peer: CALL, user: 3 - self.other_id, g_a_hash, video: false, date: now() });
+        self.tell(Update::Requested { peer: CALL, user: 3 - self.other_id, g_a_hash, video, date: now() });
         Ok(CALL)
     }
     async fn received(&self, peer: Peer) -> anyhow::Result<()> {
@@ -200,11 +202,11 @@ fn pair_with(p2p: bool) -> (Side, Side, Arc<Mutex<Exchange>>) {
 #[test]
 fn a_call_is_answered_heard_and_hung_up() {
     let (a, b, shared) = pair();
-    a.ask(Request::Start { user: 2 });
+    a.ask(Request::Start { user: 2, video: false });
     let incoming = b.wait("incoming", |v| v.stage == Stage::Incoming);
     assert!(!incoming.outgoing && incoming.user == 1);
     a.wait("ringing", |v| v.stage == Stage::Ringing);
-    b.ask(Request::Accept);
+    b.ask(Request::Accept { video: false });
     let one = a.wait("caller active", |v| v.stage == Stage::Active);
     let two = b.wait("callee active", |v| v.stage == Stage::Active);
     assert!(!one.emojis.is_empty());
@@ -251,14 +253,14 @@ fn a_call_is_answered_heard_and_hung_up() {
 #[test]
 fn declined_cancelled_and_busy_calls_end() {
     let (a, b, shared) = pair();
-    a.ask(Request::Start { user: 2 });
+    a.ask(Request::Start { user: 2, video: false });
     b.wait("incoming", |v| v.stage == Stage::Incoming);
     b.ask(Request::Hangup);
     a.wait("caller sees decline", |v| matches!(v.stage, Stage::Ended(_)));
     b.wait("callee closed", |v| matches!(v.stage, Stage::Ended(_)));
     assert_eq!(told(&shared, 1), [(0, Why::Busy)]);
 
-    a.ask(Request::Start { user: 2 });
+    a.ask(Request::Start { user: 2, video: false });
     let second = b.wait("second incoming", |v| v.stage == Stage::Incoming);
     // Ещё один звонок, пока этот звонит: занято, окно не меняется.
     let other = Peer { id: 99, access_hash: 1 };
@@ -282,9 +284,9 @@ fn declined_cancelled_and_busy_calls_end() {
 #[test]
 fn without_p2p_nothing_connects_directly() {
     let (a, b, _) = pair_with(false);
-    a.ask(Request::Start { user: 2 });
+    a.ask(Request::Start { user: 2, video: false });
     b.wait("incoming", |v| v.stage == Stage::Incoming);
-    b.ask(Request::Accept);
+    b.ask(Request::Accept { video: false });
     a.wait("connecting", |v| v.stage == Stage::Connecting && !v.emojis.is_empty());
     std::thread::sleep(Duration::from_secs(5));
     for side in [&a, &b] {
@@ -307,9 +309,9 @@ fn told(shared: &Mutex<Exchange>, count: usize) -> Vec<(u32, Why)> {
 }
 
 fn talking(a: &Side, b: &Side) {
-    a.ask(Request::Start { user: 2 });
+    a.ask(Request::Start { user: 2, video: false });
     b.wait("incoming", |v| v.stage == Stage::Incoming);
-    b.ask(Request::Accept);
+    b.ask(Request::Accept { video: false });
     a.wait("caller active", |v| v.stage == Stage::Active);
     b.wait("callee active", |v| v.stage == Stage::Active);
 }
@@ -317,7 +319,7 @@ fn talking(a: &Side, b: &Side) {
 #[test]
 fn an_unanswered_call_ends_on_both_sides() {
     let (a, b, shared) = pair();
-    a.ask(Request::Start { user: 2 });
+    a.ask(Request::Start { user: 2, video: false });
     b.wait("incoming", |v| v.stage == Stage::Incoming);
     assert_eq!(a.ended(), "Нет ответа");
     b.ended();
@@ -328,13 +330,13 @@ fn an_unanswered_call_ends_on_both_sides() {
 fn a_silent_server_gives_a_message_and_a_late_call_is_cancelled() {
     let (a, _b, shared) = pair();
     shared.lock().unwrap().hold_request = true;
-    a.ask(Request::Start { user: 2 });
+    a.ask(Request::Start { user: 2, video: false });
     assert!(a.ended().contains("нет связи с Telegram"));
 
     // Трубку положили, пока запрос ещё шёл: окно закрывается сразу, а звонок,
     // который сервер всё же создал, отменяется.
     let first = a.last().unwrap().call;
-    a.ask(Request::Start { user: 2 });
+    a.ask(Request::Start { user: 2, video: false });
     a.wait("calling", |v| v.call != first && v.stage == Stage::Calling);
     a.ask(Request::Hangup);
     // Сервер всё ещё молчит. Жди окно его ответа, вышло бы «нет связи», а не «отменён».
@@ -387,4 +389,48 @@ fn a_vanished_peer_ends_the_call() {
     let over = a.wait_for(2 * PATIENCE, "given up", |v| matches!(v.stage, Stage::Ended(_)));
     assert_eq!(over.stage, Stage::Ended("Соединение оборвалось".into()));
     assert_eq!(told(&shared, 1).last().unwrap().1, Why::Disconnect);
+}
+
+/// Ждёт кадр этого лица и отдаёт его размер.
+fn frame(side: &Side, face: Face) -> (u32, u32) {
+    let faces = side.last().unwrap().faces;
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(p) = faces.take(face) {
+            assert_eq!(p.data.len(), (p.w * p.h * 4) as usize);
+            return (p.w, p.h);
+        }
+        assert!(started.elapsed() < Duration::from_secs(PATIENCE), "no frames of {face:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_video_call_shows_both_sides_and_the_camera_goes_off() {
+    let (a, b, _) = pair();
+    a.ask(Request::Start { user: 2, video: true });
+    assert!(b.wait("incoming", |v| v.stage == Stage::Incoming).video);
+    // Себя видно ещё до ответа.
+    a.wait("own camera", |v| v.camera);
+    frame(&a, Face::Near);
+    // Ответили голосом: видео идёт в одну сторону.
+    b.ask(Request::Accept { video: false });
+    a.wait("caller active", |v| v.stage == Stage::Active);
+    let talking = b.wait("callee sees the caller", |v| v.stage == Stage::Active && v.seen);
+    assert!(!talking.camera && !talking.screen);
+    let (w, h) = frame(&b, far_face(false));
+    // Первые кадры библиотека может прислать меньше, но той же формы.
+    assert!(w > h && w * 3 == h * 4, "{w}x{h}");
+    assert!(!a.last().unwrap().seen);
+
+    // Камера посреди разговора.
+    b.ask(Request::Camera(true));
+    a.wait("caller sees the callee", |v| v.seen);
+    frame(&a, far_face(false));
+    // И обратно: без камеры звонок продолжается.
+    a.ask(Request::Camera(false));
+    b.wait("the caller hid", |v| !v.seen && v.stage == Stage::Active);
+    assert!(!a.last().unwrap().camera);
+    a.ask(Request::Hangup);
+    b.wait("ended", |v| matches!(v.stage, Stage::Ended(_)) && !v.camera);
 }

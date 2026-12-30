@@ -127,8 +127,10 @@ impl Render for PipView {
         let playing = !v.paused() && !v.finished();
         let part = if v.total.is_zero() { 0. } else { (v.position().as_secs_f32() / v.total.as_secs_f32()).clamp(0., 1.) };
         let still = || host.video_key.and_then(|key| host.media.borrow().previews.get(&key).filter(|p| p.exists()).cloned()).map(|p| img(crate::photo::file(p)));
+        // Окно можно растянуть не по форме кадра: размер берём прямо у окна.
+        let all = window.viewport_size();
         // Пока первого кадра нет — миниатюра.
-        let picture = v.frame().map(|f| img(ImageSource::from(f))).or_else(still).map(|i| i.size_full().object_fit(ObjectFit::Contain));
+        let picture = v.frame().map(|f| viewer::whole(f, all).into_any_element()).or_else(|| still().map(|i| i.w(all.width).h(all.height).object_fit(ObjectFit::Contain).into_any_element()));
         let shown = self.over || !playing;
         let glyph = if playing { IconName::Pause } else { IconName::Play };
         div()

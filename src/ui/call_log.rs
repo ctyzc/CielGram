@@ -118,7 +118,8 @@ impl Cielgram {
         let ids = row.ids;
         vec![
             vec![
-                entry(IconName::Phone, tr("Позвонить", "Call"), move |this, _, cx| this.start_call(user, cx)),
+                entry(IconName::Phone, tr("Позвонить", "Call"), move |this, _, cx| this.start_call(user, false, cx)),
+                entry(IconName::Video, tr("Видеозвонок", "Video Call"), move |this, _, cx| this.start_call(user, true, cx)),
                 entry(IconName::MessageSquare, tr("Открыть чат", "Open Chat"), move |this, window, cx| this.open_caller(&last, window, cx)),
             ],
             vec![menu::danger(entry(IconName::Trash, tr("Удалить из истории", "Delete from History"), move |this, _, cx| {
@@ -183,7 +184,7 @@ impl Cielgram {
 
     fn call_log_row(&self, row: &Row, hide: bool, cx: &mut Context<Self>) -> AnyElement {
         let r = &row.last;
-        let (id, user) = (r.id, r.user);
+        let (id, user, video) = (r.id, r.user, r.video);
         let name = privacy::person(hide, user, &r.name);
         let picture = self.avatars.get(&user).filter(|_| !hide).cloned();
         let missed = r.kind == Kind::Missed;
@@ -240,7 +241,7 @@ impl Cielgram {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
-                        this.start_call(user, cx);
+                        this.start_call(user, video, cx);
                     })),
             );
         div().w_full().px_2().child(line).into_any_element()

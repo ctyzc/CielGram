@@ -34,6 +34,28 @@ pub(super) fn cover(frame: Bounds<Pixels>, ratio: f32) -> Bounds<Pixels> {
     Bounds::new(point((frame.size.width - w) / 2., (frame.size.height - h) / 2.), size(w, h))
 }
 
+/// Кадр целиком посреди места `all`; остальное место пустое.
+pub(super) fn whole(image: std::sync::Arc<RenderImage>, all: Size<Pixels>) -> Div {
+    let natural = image.size(0);
+    let (w, h) = inscribed((natural.width.0 as f32, natural.height.0 as f32), (f32::from(all.width), f32::from(all.height)));
+    div().w(all.width).h(all.height).flex().items_center().justify_center().child(img(ImageSource::from(image)).flex_none().w(px(w)).h(px(h)))
+}
+
+/// Размер картинки, вписанной в место без обрезки.
+fn inscribed((w, h): (f32, f32), (wide, high): (f32, f32)) -> (f32, f32) {
+    let k = (wide / w.max(1.)).min(high / h.max(1.));
+    (w * k, h * k)
+}
+
+#[cfg(test)]
+mod whole_tests {
+    #[test]
+    fn a_picture_is_never_cut() {
+        assert_eq!(super::inscribed((360., 480.), (760., 560.)), (420., 560.));
+        assert_eq!(super::inscribed((1920., 1080.), (400., 400.)), (400., 225.));
+    }
+}
+
 /// Картинка по дороге из пузыря (`grown` 0) на своё место `rest` (`grown` 1).
 /// Без места в ленте она просто чуть подрастает на свету.
 pub(super) fn flying(picture: impl IntoElement + Styled, ratio: f32, origin: Option<Bounds<Pixels>>, rest: Bounds<Pixels>, grown: f32) -> Div {

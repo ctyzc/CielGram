@@ -569,6 +569,9 @@ impl Cielgram {
             }));
         }
         let mut look = Vec::new();
+        if self.can_call(chat) {
+            look.push(entry(IconName::Video, tr("Видеозвонок", "Video Call"), move |this, _, cx| this.start_call(chat, true, cx)));
+        }
         if self.apart.is_none() {
             look.push(entry(IconName::AppWindow, tr("Открыть в отдельном окне", "Open in New Window"), move |this, window, cx| this.open_apart(chat, window, cx)));
             if self.selected != Some(chat) && !ch.forum {

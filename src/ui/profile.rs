@@ -40,8 +40,9 @@ impl Cielgram {
         };
         let picture = self.avatars.get(&chat).filter(|_| !privacy::on()).cloned();
 
-        let call = self.can_call(chat).then(|| action("profile-call", IconName::Phone, tr("звонок", "call")).on_click(cx.listener(move |this, _, _, cx| this.start_call(chat, cx))));
-        let mut actions = div().flex().justify_center().py_2().children(call).child(
+        let call = self.can_call(chat).then(|| action("profile-call", IconName::Phone, tr("звонок", "call")).on_click(cx.listener(move |this, _, _, cx| this.start_call(chat, false, cx))));
+        let video = self.can_call(chat).then(|| action("profile-video", IconName::Video, tr("видео", "video")).on_click(cx.listener(move |this, _, _, cx| this.start_call(chat, true, cx))));
+        let mut actions = div().flex().justify_center().py_2().children(call).children(video).child(
             action("profile-mute", if muted { IconName::BellOff } else { IconName::Bell }, if muted { tr("вкл. звук", "unmute") } else { tr("без звука", "mute") })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let _ = this.tg.cmds.send(Cmd::Mute { chat, on: !muted });

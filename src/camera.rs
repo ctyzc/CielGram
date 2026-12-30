@@ -19,10 +19,12 @@ use windows::{
     core::GUID,
 };
 
-use crate::{lang::tr, model::Voice, video, voice::Recorder};
+use crate::{calls::picture::mirrored, lang::tr, model::Voice, video, voice::Recorder};
 
 /// Сторона кружка, как у Telegram Desktop.
 pub const SIDE: u32 = 400;
+/// Короткая сторона кадра в видеозвонке.
+const CALL_SIDE: u32 = 720;
 /// Дольше Telegram кружки не принимает.
 pub const MAX: Duration = Duration::from_secs(60);
 const MIN: Duration = Duration::from_millis(700);
@@ -99,6 +101,43 @@ impl Drop for Camera {
     }
 }
 
+/// Камера видеозвонка, пока он её держит: выключается вместе с этим значением.
+pub struct Feed(Arc<AtomicBool>);
+
+impl Drop for Feed {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Отдаёт кадры (ширина, высота, BGRA) со своего потока. `failed` — камеры нет или она отвалилась.
+pub fn watch(synthetic: bool, mut got: impl FnMut(u32, u32, Vec<u8>) + Send + 'static, failed: impl FnOnce(String) + Send + 'static) -> Feed {
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = stop.clone();
+    std::thread::spawn(move || {
+        let mut run = || -> anyhow::Result<()> {
+            if !synthetic {
+                video::init_thread()?;
+            }
+            let mut lens = if synthetic { Lens::Drawn { n: 0 } } else { Lens::open(CALL_SIDE)? };
+            while !stopped.load(Ordering::Relaxed) {
+                let (w, h, data) = lens.next()?;
+                anyhow::ensure!(w.min(h) > 1 && data.len() >= (w * h * 4) as usize, tr("камера не отдаёт картинку", "the camera gives no picture"));
+                if !stopped.load(Ordering::Relaxed) {
+                    got(w, h, data);
+                }
+            }
+            Ok(())
+        };
+        if let Err(e) = run()
+            && !stopped.load(Ordering::Relaxed)
+        {
+            failed(e.to_string());
+        }
+    });
+    Feed(stop)
+}
+
 /// Откуда кадры.
 enum Lens {
     Real { source: IMFMediaSource, stream: video::VideoStream },
@@ -114,31 +153,63 @@ impl Drop for Lens {
     }
 }
 
+/// Все камеры с их именами.
+fn cameras() -> anyhow::Result<Vec<(String, IMFActivate)>> {
+    unsafe {
+        let mut wanted = None;
+        MFCreateAttributes(&mut wanted, 1)?;
+        let wanted = wanted.ok_or_else(|| anyhow::anyhow!("no attributes"))?;
+        wanted.SetGUID(&MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID)?;
+        let (mut list, mut count) = (std::ptr::null_mut::<Option<IMFActivate>>(), 0u32);
+        MFEnumDeviceSources(&wanted, &mut list, &mut count)?;
+        // Забираем все: каждую надо отпустить, а список освободить.
+        let found: Vec<IMFActivate> = (0..count as usize).filter_map(|i| (*list.add(i)).take()).collect();
+        CoTaskMemFree(Some(list as *const _));
+        Ok(found.into_iter().map(|c| (name_of(&c), c)).collect())
+    }
+}
+
+fn name_of(camera: &IMFActivate) -> String {
+    let mut name = vec![0u16; 256];
+    let mut len = 0;
+    match unsafe { camera.GetString(&MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, &mut name, Some(&mut len)) } {
+        Ok(()) => String::from_utf16_lossy(&name[..len as usize]),
+        Err(_) => String::new(),
+    }
+}
+
+/// Имена камер для выбора. В демо-режиме устройства не трогаем.
+pub fn names() -> Vec<String> {
+    if crate::desktop::demo() {
+        return vec!["FaceTime HD".into(), "OBS Virtual Camera".into()];
+    }
+    // Своим потоком: у окна другой способ работы с COM.
+    let found = std::thread::spawn(|| -> anyhow::Result<Vec<String>> {
+        video::init_thread()?;
+        Ok(cameras()?.into_iter().map(|(name, _)| name).filter(|n| !n.is_empty()).collect())
+    });
+    found.join().ok().and_then(Result::ok).unwrap_or_default()
+}
+
 impl Lens {
-    fn open() -> anyhow::Result<Self> {
-        unsafe {
-            let mut wanted = None;
-            MFCreateAttributes(&mut wanted, 1)?;
-            let wanted = wanted.ok_or_else(|| anyhow::anyhow!("no attributes"))?;
-            wanted.SetGUID(&MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID)?;
-            let (mut list, mut count) = (std::ptr::null_mut::<Option<IMFActivate>>(), 0u32);
-            MFEnumDeviceSources(&wanted, &mut list, &mut count)?;
-            // Забираем все: каждую надо отпустить, а список освободить.
-            let found: Vec<IMFActivate> = (0..count as usize).filter_map(|i| (*list.add(i)).take()).collect();
-            CoTaskMemFree(Some(list as *const _));
-            let first = found.first().ok_or_else(|| anyhow::anyhow!(tr("камера не найдена", "no camera found")))?;
-            let source: IMFMediaSource = first.ActivateObject()?;
-            match Self::stream(&source) {
-                Ok(stream) => Ok(Self::Real { source, stream }),
-                Err(e) => {
-                    let _ = source.Shutdown();
-                    Err(e)
-                }
+    /// `side` — какой короткой стороны кадра хватит.
+    fn open(side: u32) -> anyhow::Result<Self> {
+        let wanted = crate::settings::call_camera();
+        let mut found = cameras()?;
+        // Выбранной сейчас может не быть: тогда первая, а не отказ.
+        let at = found.iter().position(|(name, _)| !wanted.is_empty() && *name == wanted).unwrap_or(0);
+        anyhow::ensure!(!found.is_empty(), tr("камера не найдена", "no camera found"));
+        let source: IMFMediaSource = unsafe { found.swap_remove(at).1.ActivateObject()? };
+        match unsafe { Self::stream(&source, side) } {
+            Ok(stream) => Ok(Self::Real { source, stream }),
+            Err(e) => {
+                let _ = unsafe { source.Shutdown() };
+                Err(e)
             }
         }
     }
 
-    unsafe fn stream(source: &IMFMediaSource) -> anyhow::Result<video::VideoStream> {
+    unsafe fn stream(source: &IMFMediaSource, side: u32) -> anyhow::Result<video::VideoStream> {
         unsafe {
             let mut options = None;
             MFCreateAttributes(&mut options, 1)?;
@@ -152,7 +223,7 @@ impl Lens {
                 let (Ok(size), Ok(rate)) = (t.GetUINT64(&MF_MT_FRAME_SIZE), t.GetUINT64(&MF_MT_FRAME_RATE)) else { continue };
                 modes.push(((size >> 32) as u32, size as u32, (rate >> 32) as u32 / (rate as u32).max(1)));
             }
-            let mode = best(&modes).ok_or_else(|| anyhow::anyhow!(tr("камера не отдаёт картинку", "the camera gives no picture")))?;
+            let mode = best(&modes, side).ok_or_else(|| anyhow::anyhow!(tr("камера не отдаёт картинку", "the camera gives no picture")))?;
             video::VideoStream::live(reader, mode)
         }
     }
@@ -170,9 +241,9 @@ impl Lens {
     }
 }
 
-/// Самый маленький режим, которого хватает на кружок и который не дёргается; иначе самый крупный.
-fn best(modes: &[(u32, u32, u32)]) -> Option<(u32, u32, u32)> {
-    let enough = |m: &&(u32, u32, u32)| m.0.min(m.1) >= SIDE && m.2 >= 24;
+/// Самый маленький режим, которого хватает и который не дёргается; иначе самый крупный.
+fn best(modes: &[(u32, u32, u32)], side: u32) -> Option<(u32, u32, u32)> {
+    let enough = |m: &&(u32, u32, u32)| m.0.min(m.1) >= side && m.2 >= 24;
     let area = |m: &&(u32, u32, u32)| u64::from(m.0) * u64::from(m.1);
     modes.iter().filter(enough).min_by_key(area).or_else(|| modes.iter().max_by_key(area)).copied()
 }
@@ -218,10 +289,6 @@ fn square(w: u32, h: u32, data: &[u8], side: u32) -> Vec<u8> {
         }
     }
     out
-}
-
-fn mirrored(data: &[u8], side: u32) -> Vec<u8> {
-    data.chunks_exact(side as usize * 4).flat_map(|row| row.chunks_exact(4).rev().flatten().copied()).collect()
 }
 
 /// BGRA в NV12 (BT.601): его кодировщик Windows принимает без посредников.
@@ -385,7 +452,7 @@ fn record(synthetic: bool, shared: &Mutex<Shared>, stop: &AtomicBool, done: &mps
     if !synthetic {
         video::init_thread()?;
     }
-    let mut lens = if synthetic { Lens::Drawn { n: 0 } } else { Lens::open()? };
+    let mut lens = if synthetic { Lens::Drawn { n: 0 } } else { Lens::open(SIDE)? };
     let recorder = Recorder::start(synthetic);
     // Под демо кодировщика может не быть: запись всё равно должна показываться.
     let writer = if synthetic { video::init_thread().and_then(|()| Writer::new()).ok() } else { Some(Writer::new()?) };
@@ -456,10 +523,11 @@ mod tests {
     #[test]
     fn the_smallest_smooth_mode_that_fits_wins() {
         let modes = [(1920, 1080, 30), (640, 480, 30), (640, 480, 15), (320, 240, 30), (1280, 720, 60)];
-        assert_eq!(best(&modes), Some((640, 480, 30)));
+        assert_eq!(best(&modes, SIDE), Some((640, 480, 30)));
+        assert_eq!(best(&modes, CALL_SIDE), Some((1280, 720, 60)));
         // Ничего подходящего: берём самое крупное из того, что есть.
-        assert_eq!(best(&[(320, 240, 30), (352, 288, 15)]), Some((352, 288, 15)));
-        assert_eq!(best(&[]), None);
+        assert_eq!(best(&[(320, 240, 30), (352, 288, 15)], SIDE), Some((352, 288, 15)));
+        assert_eq!(best(&[], SIDE), None);
     }
 
     #[test]

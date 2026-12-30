@@ -3209,9 +3209,9 @@ pub fn demo() -> Handle {
             let mut forum_sent = 0;
             let mut comments_sent = 0;
             let mut demo_calls = calls::Demo::default();
-            // CIEL_DEMO_CALL=in: при запуске звонит первый чат.
-            if std::env::var("CIEL_DEMO_CALL").as_deref() == Ok("in") {
-                demo_calls.incoming(&ev_tx, 1).await;
+            // CIEL_DEMO_CALL=in: при запуске звонит первый чат, =video — по видео.
+            if let Some(video) = std::env::var("CIEL_DEMO_CALL").ok().and_then(|v| ["in", "video"].iter().position(|w| *w == v)) {
+                demo_calls.incoming(&ev_tx, 1, video == 1).await;
             }
             let mut demo_hits = 0usize;
             let mut demo_reactions = std::collections::HashMap::<(i64, i32), Vec<Reaction>>::new();

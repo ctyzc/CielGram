@@ -20,6 +20,7 @@ pub use bench::launched;
 mod bots;
 mod call;
 mod call_log;
+mod call_window;
 mod cards;
 mod comments;
 mod replies;
@@ -5377,7 +5378,7 @@ fn call_bubble(m: &Msg, mi: &crate::model::MediaInfo, picked: bool, weak: &WeakE
         note = format!("{note} {}", tr("удалено", "deleted")).trim().to_string();
     }
     let arrow = if m.outgoing { IconName::ArrowUpRight } else { IconName::ArrowDownLeft };
-    let (weak, chat) = (weak.clone(), m.chat_id);
+    let (weak, chat, video) = (weak.clone(), m.chat_id, mi.animated);
     let row = div().w_full().pl(px(14.)).pr(px(20.)).py(px(2.)).flex();
     let row = if m.outgoing { row.justify_end() } else { row.justify_start() };
     row.child(
@@ -5404,12 +5405,12 @@ fn call_bubble(m: &Msg, mi: &crate::model::MediaInfo, picked: bool, weak: &WeakE
             .on_click(move |_, _, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     if !this.selecting() {
-                        this.start_call(chat, cx);
+                        this.start_call(chat, video, cx);
                     }
                 });
             })
             // Трубка слева, как в macOS.
-            .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().child(mac::icon(IconName::Phone, 24., fg)))
+            .child(div().size(px(32.)).flex_none().flex().items_center().justify_center().child(mac::icon(if video { IconName::Video } else { IconName::Phone }, 24., fg)))
             .child(
                 div()
                     .flex_1()
