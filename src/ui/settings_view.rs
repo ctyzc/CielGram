@@ -44,6 +44,8 @@ pub(super) enum Sub {
     Tone(Option<Whose>),
     PickException(Scope),
     Popup,
+    /// Звук уведомлений этого компьютера.
+    Chime,
     Filters,
     Shadow,
     MessageMenu,

@@ -1,26 +1,63 @@
-//! Звук уведомления: системный звук Windows или свой файл, с выбранной громкостью.
+//! Звук уведомления: звук Windows, звук из набора программы или свой файл, с выбранной громкостью.
 
 use std::path::PathBuf;
+
+use crate::alerts::Chime;
 
 /// Дольше этого звук уведомления не играет.
 const LONGEST: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Играет в фоне. `None` — обычный звук уведомлений Windows.
+/// Что проиграть: файл или звук из набора.
+enum Source {
+    File(PathBuf),
+    Tune(&'static crate::tunes::Tune),
+    Windows,
+}
+
+/// Играет в фоне. `None` — звук, выбранный для этого компьютера.
 pub fn play(file: Option<PathBuf>, volume: u8) {
+    match file {
+        Some(path) => start(Source::File(path), volume),
+        None => preview(&crate::alerts::get().chime, volume),
+    }
+}
+
+/// Один из звуков на выбор. Пропавший свой файл и незнакомое имя — это звук Windows.
+pub fn preview(chime: &Chime, volume: u8) {
+    let source = match chime {
+        Chime::System => None,
+        Chime::Tune(id) => crate::tunes::find(id).map(Source::Tune),
+        Chime::File(name) => crate::alerts::sound_path(name).map(Source::File),
+    };
+    start(source.unwrap_or(Source::Windows), volume);
+}
+
+fn start(source: Source, volume: u8) {
     if volume == 0 {
         return;
     }
     let _ = std::thread::Builder::new().name("chime".into()).spawn(move || {
-        let Some(path) = file.or_else(windows_sound) else { return system() };
+        let played = match source {
+            Source::File(path) => crate::audio::open(&path).and_then(|clip| ring(clip, volume)),
+            Source::Tune(tune) => ring(clip(tune), volume),
+            Source::Windows => match windows_sound() {
+                Some(path) => crate::audio::open(&path).and_then(|clip| ring(clip, volume)),
+                None => return system(),
+            },
+        };
         // Файл не разобран или нет устройства: лучше системный звук, чем тишина.
-        if ring(&path, volume).is_err() {
+        if played.is_err() {
             system();
         }
     });
 }
 
-fn ring(path: &std::path::Path, volume: u8) -> anyhow::Result<()> {
-    let clip = crate::audio::open(path)?;
+fn clip(tune: &crate::tunes::Tune) -> crate::audio::Clip {
+    let rate = std::num::NonZero::new(crate::tunes::RATE).unwrap_or(std::num::NonZero::<u32>::MIN);
+    Box::new(rodio::buffer::SamplesBuffer::new(std::num::NonZero::<u16>::MIN, rate, tune.samples()))
+}
+
+fn ring(clip: crate::audio::Clip, volume: u8) -> anyhow::Result<()> {
     let mut device = rodio::DeviceSinkBuilder::open_default_sink()?;
     device.log_on_drop(false);
     let player = rodio::Player::connect_new(device.mixer());
@@ -58,6 +95,20 @@ fn system() {
 
 #[cfg(test)]
 mod tests {
+    /// Звуки из /System/Library/Sounds на Mac — это AIFF.
+    #[test]
+    fn a_sound_from_a_mac_opens() {
+        let mut file = b"FORM\0\0\0\x36AIFFCOMM\0\0\0\x12\0\x01\0\0\0\x04\0\x10".to_vec();
+        // 44100 в 80-битной записи с плавающей точкой.
+        file.extend_from_slice(&[0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0]);
+        file.extend_from_slice(b"SSND\0\0\0\x10\0\0\0\0\0\0\0\0\x10\0\x20\0\xf0\0\0\xe0\0");
+        let path = std::env::temp_dir().join(format!("cielgram-chime-{}.aiff", std::process::id()));
+        std::fs::write(&path, file).unwrap();
+        let samples = crate::audio::open(&path).map(|clip| clip.count());
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(samples.unwrap(), 4);
+    }
+
     #[test]
     fn the_slider_goes_from_silence_to_full() {
         assert!(super::gain(0) == 0. && super::gain(100) == 1. && super::gain(50) < 0.5);

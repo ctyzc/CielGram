@@ -41,12 +41,29 @@ pub enum Detail {
 
 pub const MAX_COUNT: u8 = 5;
 
+/// Чем звенит это уведомление, если у чата нет своего звука из Telegram.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Chime {
+    /// Звук уведомлений самой Windows.
+    #[default]
+    System,
+    /// Из набора программы: `tunes::Tune::id`.
+    Tune(String),
+    /// Свой файл: его имя в папке `sounds`.
+    File(String),
+}
+
+/// Свой звук тяжелее этого — уже не сигнал, а песня.
+const LARGEST_SOUND: u64 = 5 * 1024 * 1024;
+
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct Alerts {
     /// Уведомления неоткрытых аккаунтов.
     pub other_accounts: bool,
     pub sound: bool,
+    pub chime: Chime,
     /// Громкость, от 0 до 100.
     pub volume: u8,
     pub detail: Detail,
@@ -72,6 +89,7 @@ impl Default for Alerts {
         Self {
             other_accounts: true,
             sound: true,
+            chime: Chime::System,
             volume: 100,
             detail: Detail::NameAndText,
             corner: Corner::BottomRight,
@@ -129,6 +147,44 @@ pub fn change(edit: impl FnOnce(&mut Alerts)) {
     }
     if let Ok(mut current) = CURRENT.write() {
         *current = Some(now);
+    }
+}
+
+/// Куда копируются свои звуки: файл, выбранный пользователем, потом могут убрать.
+fn sounds() -> Option<PathBuf> {
+    Some(FILE.get()?.parent()?.join("sounds"))
+}
+
+pub fn sound_path(name: &str) -> Option<PathBuf> {
+    sounds().map(|dir| dir.join(name)).filter(|p| p.is_file())
+}
+
+/// Имена добавленных звуков по алфавиту.
+pub fn own_sounds() -> Vec<String> {
+    let list = sounds().and_then(|dir| std::fs::read_dir(dir).ok());
+    let mut names: Vec<String> = list.into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names
+}
+
+/// Проверяет, что файл играется, и кладёт его к своим звукам. Возвращает имя.
+pub fn add_sound(path: &Path) -> anyhow::Result<String> {
+    use crate::lang::tr;
+    let dir = sounds().ok_or_else(|| anyhow::anyhow!(tr("нет папки программы", "no program folder")))?;
+    anyhow::ensure!(std::fs::metadata(path)?.len() <= LARGEST_SOUND, tr("файл больше 5 МБ", "the file is over 5 MB"));
+    anyhow::ensure!(crate::audio::open(path).is_ok_and(|mut clip| clip.next().is_some()), tr("этот формат не проигрывается", "this format cannot be played"));
+    let name = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| anyhow::anyhow!(tr("у файла нет имени", "the file has no name")))?;
+    std::fs::create_dir_all(&dir)?;
+    std::fs::copy(path, dir.join(name))?;
+    Ok(name.to_string())
+}
+
+pub fn remove_sound(name: &str) {
+    if let Some(path) = sound_path(name) {
+        let _ = std::fs::remove_file(path);
+    }
+    if get().chime == Chime::File(name.to_string()) {
+        change(|a| a.chime = Chime::System);
     }
 }
 
@@ -264,5 +320,13 @@ mod tests {
         let read: Alerts = serde_json::from_str(r#"{"volume":40,"corner":"top_left"}"#).unwrap();
         assert_eq!(read, Alerts { volume: 40, corner: Corner::TopLeft, ..Default::default() });
         assert!(Corner::TopLeft.top() && Corner::TopLeft.left() && !Corner::default().top());
+    }
+
+    #[test]
+    fn the_chosen_sound_survives_a_restart() {
+        for chime in [Chime::System, Chime::Tune("drop".into()), Chime::File("Glass.aiff".into())] {
+            let bytes = serde_json::to_vec(&Alerts { chime: chime.clone(), ..Default::default() }).unwrap();
+            assert_eq!(serde_json::from_slice::<Alerts>(&bytes).unwrap().chime, chime);
+        }
     }
 }
