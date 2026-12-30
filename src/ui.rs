@@ -69,6 +69,7 @@ mod unread;
 mod veil;
 mod find;
 mod keys;
+mod secret;
 mod select;
 mod sticker_tab;
 mod stories;
@@ -318,6 +319,7 @@ pub struct Cielgram {
     bots: bots::Bots,
     call: call::CallUi,
     hall: hall::HallUi,
+    secret: secret::SecretUi,
     apps: miniapp::MiniApps,
     translations: Rc<RefCell<crate::translate::Translations>>,
     /// Состояние возможностей cielgram, см. `ui/extras.rs`.
@@ -788,6 +790,7 @@ impl Cielgram {
             bots: Default::default(),
             call: Default::default(),
             hall: Default::default(),
+            secret: Default::default(),
             apps: Default::default(),
             translations: Default::default(),
             extra: Default::default(),
@@ -1453,7 +1456,14 @@ impl Cielgram {
                 }
             },
             Event::Avatar { chat, path } => {
+                self.secret_avatar(chat, &path);
                 self.avatars.insert(chat, path);
+            }
+            Event::Secret(rows) => self.secret_rows(rows, window, cx),
+            Event::SecretOpen(chat) => {
+                if self.chats.iter().any(|c| c.id == chat) {
+                    self.open_chat(chat, window, cx);
+                }
             }
             Event::Room { chat, found } => self.room_changed(chat, found.map(|f| *f), cx),
             Event::Chats(mut chats) => {
@@ -1467,8 +1477,11 @@ impl Cielgram {
                 // Открытая пустая переписка с контактом переживает перечитывание списка.
                 let blank = self.selected.filter(|id| !chats.iter().any(|c| c.id == *id));
                 let blank = blank.and_then(|id| self.chats.iter().find(|c| c.id == id && c.last_date == 0).cloned());
+                let secret = self.secret_chats();
                 self.chats = chats;
-                self.chats.extend(blank);
+                self.chats.extend(blank.filter(|c| !crate::secret::is(c.id)));
+                crate::model::put_chats(&mut self.chats, secret);
+                self.secret_names();
                 if let Some(chat) = self.opening.filter(|id| self.chats.iter().any(|c| c.id == *id)) {
                     self.opening = None;
                     if !self.busy() && self.selected.is_none() {
@@ -1986,7 +1999,7 @@ impl Cielgram {
         let name = self.rang_in(m, name);
         let sender = self.chats.iter().any(|c| c.id == chat && c.kind == ChatKind::Group).then(|| m.sender.clone()).filter(|s| !s.is_empty() && !privacy::on());
         let line = m.line();
-        let body = if manner.hidden {
+        let body = if manner.hidden || crate::secret::is(chat) {
             tr("Новое сообщение", "New message").to_string()
         } else if line.is_empty() {
             tr("Вложение", "Attachment").to_string()
@@ -2080,6 +2093,11 @@ impl Cielgram {
     /// Пока мы не слушали, что-то могли удалить или изменить: при включённом сохранении
     /// это остаётся у нас, как и при изменениях на глазах.
     fn keeps(&self, chat: i64) -> bool {
+        // В секретном чате удалённое и истёкшее пропадает на самом деле.
+        !crate::secret::is(chat) && self.keeps_usual(chat)
+    }
+
+    fn keeps_usual(&self, chat: i64) -> bool {
         crate::extras::tweak(|t| t.keep_bots) || !self.chats.iter().any(|c| c.id == chat && c.kind == ChatKind::Bot)
     }
 
@@ -3435,6 +3453,7 @@ impl Cielgram {
                                     .gap_1()
                                     .line_height(theme::text(17.))
                                     .child(div().min_w_0().truncate().text_size(theme::text(theme::T_NAME)).font_weight(FontWeight::SEMIBOLD).text_color(c(theme::FG)).child(chat.name.clone()))
+                                    .children(secret::lock(id))
                                     .children(chat.muted.then(|| mac::icon(IconName::VolumeOff, 12., theme::SUB)))
                                     .child(div().flex_1())
                                     .children(ticks.map(|read| mac::icon(if read { IconName::CheckCheck } else { IconName::Check }, 14., theme::SUB)))
@@ -4165,7 +4184,7 @@ impl Cielgram {
                         _ if peeking => div(),
                         _ if self.selecting() => self.selection_bar(cx),
                         _ if self.outside.contains(&id) => self.join_bar(id, cx).unwrap_or_else(div),
-                        _ if self.readonly.contains(&id) => self.readonly_bar(id, cx),
+                        _ if self.readonly.contains(&id) => self.secret_bar(id, cx).unwrap_or_else(|| self.readonly_bar(id, cx)),
                         (Some(rec), _) => self.recording_bar(rec, cx),
                         (None, Some(start)) => start,
                         (None, None) => self.compose_bar(cx),
@@ -4322,7 +4341,7 @@ impl Cielgram {
         // В открытой теме в шапке её значок и название, группа — строкой ниже.
         let (topic_face, title, under_title) = match self.topic_title(id) {
             Some((icon, name)) => (Some(icon), name, Some(title)),
-            None => (None, title, under_title.or_else(|| self.topics_count(id))),
+            None => (None, title, under_title.or_else(|| self.topics_count(id)).or_else(|| self.secret_line(id).filter(|_| !typing))),
         };
         let picture = if in_comments { self.avatars.get(&face).filter(|_| !privacy::on()).cloned() } else { picture };
         let seen = self.seen_line(id).filter(|_| !typing);
@@ -4369,7 +4388,7 @@ impl Cielgram {
                         div()
                             .min_w_0()
                             .text_sm()
-                            .child(div().truncate().font_weight(FontWeight::SEMIBOLD).line_height(rems(1.15)).child(title))
+                            .child(div().flex().items_center().gap_1().children(secret::lock(id)).child(div().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).line_height(rems(1.15)).child(title)))
                             .children(under_title.map(|s| div().truncate().text_xs().line_height(rems(0.95)).text_color(c(theme::SUB)).child(s)))
                             .children(typing.then(typing_line))
                             .children(seen.map(|s| div().truncate().text_xs().line_height(rems(0.95)).text_color(c(theme::SUB)).child(s))),

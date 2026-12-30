@@ -101,6 +101,13 @@ pub(super) async fn upload(client: &grammers_client::Client, path: &Path, meter:
     client.upload_stream(&mut stream, size, name).await
 }
 
+/// То же для уже прочитанного файла: у секретных чатов он зашифрован в памяти.
+pub(super) async fn bytes(client: &grammers_client::Client, data: Vec<u8>, meter: &mut Meter) -> io::Result<grammers_client::media::Uploaded> {
+    let size = data.len();
+    let mut stream = Counted { inner: std::io::Cursor::new(data), meter };
+    client.upload_stream(&mut stream, size, "file".to_string()).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

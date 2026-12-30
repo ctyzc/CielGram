@@ -325,6 +325,9 @@ impl Cielgram {
         });
         let history = (!m.history.is_empty())
             .then(|| entry(IconName::Clock, tr("История изменений", "Edit history"), move |this, _, _| this.open_edit_history(id)));
+        if crate::secret::is(m.chat_id) {
+            return self.secret_message_entries(&m);
+        }
         if m.deleted {
             return vec![
                 std::iter::once(copy(m.text.clone())).chain(history).collect(),
@@ -407,7 +410,7 @@ impl Cielgram {
         vec![first, content, acts, self.extra_entries(&m), read.into_iter().chain(self.who_entry(id)).collect(), delete.into_iter().collect()]
     }
 
-    fn copy_photo_entry(&self, m: &Msg) -> Option<Entry> {
+    pub(super) fn copy_photo_entry(&self, m: &Msg) -> Option<Entry> {
         let info = m.media.as_ref().filter(|i| i.kind == MediaKind::Photo && i.once == 0)?;
         let key = (m.chat_id, m.id);
         let st = self.media.borrow();
@@ -469,7 +472,7 @@ impl Cielgram {
 
     /// «Сохранить»: единственный путь, которым фото попадает в папки пользователя. Картинка-файл,
     /// которую не показываем в ленте (GIF, HEIC, очень большая), после открытия тоже лежит в кэше.
-    fn save_entry(&self, m: &Msg) -> Option<Entry> {
+    pub(super) fn save_entry(&self, m: &Msg) -> Option<Entry> {
         let info = m.media.as_ref().filter(|i| i.once == 0)?;
         let key = (m.chat_id, m.id);
         let path = {
@@ -530,6 +533,9 @@ impl Cielgram {
 
     fn chat_entries(&self, chat: i64) -> Groups {
         let Some(ch) = self.chats.iter().find(|c| c.id == chat) else { return Vec::new() };
+        if crate::secret::is(chat) {
+            return self.secret_entries(ch);
+        }
         let unread = ch.unread > 0 || ch.unread_mark;
         let mut main = Vec::new();
         // Внутри папки закрепление своё и на общий список не влияет.
@@ -571,6 +577,9 @@ impl Cielgram {
         let mut look = Vec::new();
         if self.can_call(chat) {
             look.push(entry(IconName::Video, tr("Видеозвонок", "Video Call"), move |this, _, cx| this.start_call(chat, true, cx)));
+        }
+        if self.can_start_secret(chat) {
+            look.push(entry(IconName::Lock, tr("Начать секретный чат", "Start Secret Chat"), move |this, _, cx| this.start_secret(chat, cx)));
         }
         if self.can_start_hall(chat) {
             look.push(entry(IconName::AudioLines, tr("Начать голосовой чат", "Start Voice Chat"), move |this, _, cx| this.enter_hall(chat, true, cx)));

@@ -27,6 +27,9 @@ fn action(id: &'static str, icon: IconName, text: &str) -> Stateful<Div> {
 
 impl Cielgram {
     pub(super) fn profile_pane(&mut self, chat: i64, title: &str, cx: &mut Context<Self>) -> Div {
+        if let Some(pane) = self.secret_profile(chat, title, cx) {
+            return pane;
+        }
         let members = self.members_section(chat, cx);
         self.manage_probe(chat);
         let forum = self.shows_topics(chat);

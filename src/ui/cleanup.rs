@@ -45,6 +45,12 @@ impl Confirm {
     }
 
     fn question(&self, ch: &Chat, name: &str) -> String {
+        if crate::secret::is(ch.id) {
+            return match &self.what {
+                What::Messages(_) => tr("Удалить и здесь, и у собеседника? Вернуть будет нельзя.", "Delete here and for the other person? This cannot be undone.").into(),
+                _ => tr("Стереть всю переписку и здесь, и у собеседника? Вернуть её будет нельзя.", "Erase all messages here and for the other person? This cannot be undone.").into(),
+            };
+        }
         match &self.what {
             What::Messages(ids) => {
                 let count = ids.len();
@@ -65,6 +71,10 @@ impl Confirm {
 
     /// Подпись флажка, если удалить можно и у других.
     fn checkbox(&self, ch: &Chat, name: &str) -> Option<String> {
+        // В секретном чате удаляется всегда у обоих.
+        if crate::secret::is(ch.id) {
+            return None;
+        }
         let basic_group = ch.kind == ChatKind::Group && !channel_like(ch.id);
         if private(ch) || (basic_group && matches!(self.what, What::Messages(_))) {
             Some(match ch.kind {

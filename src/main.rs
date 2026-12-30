@@ -32,6 +32,7 @@ mod extras;
 mod rates;
 mod reactions;
 mod replies;
+mod secret;
 mod seen;
 mod alerts;
 mod chime;

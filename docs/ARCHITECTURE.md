@@ -16,6 +16,10 @@ src/
   vault.rs           the media cache is encrypted: write with vault::Writer, read with vault::open, show with photo::file
   calls/             voice and video calls: ntgcalls connection, audio devices, video frames (picture.rs),
                      voice chats of groups (group.rs)
+  secret.rs, secret/ secret chats: keys and encryption (crypt.rs), message format (wire.rs), one chat with its counters,
+                     resends, key changes and timers (talk.rs); requests and storage are in tg/secret.rs.
+                     Commands for a secret chat leave the usual path in secret::divert. tg/secret_demo.rs is
+                     a second participant for the demo mode (CIEL_DEMO_SECRET=1) and for tests
   migrated.rs        basic group upgraded to a supergroup: one history, two sets of message numbers
   markup.rs          formatting marks in the input field and drafts
   audio.rs, voice.rs, video.rs, photo.rs, outgoing.rs       media
@@ -36,7 +40,8 @@ src/
   update.rs, update_view.rs  new releases
   accounts.rs        several accounts: the list, their folders, what sign-out erases
   ui/accounts.rs     the switcher in the settings sidebar and the window shell that changes the open account
-  tg/background.rs   listens to the other accounts (through the same proxy): notifications and unread counts only
+  tg/background.rs   listens to the other accounts (through the same proxy): notifications and unread counts only;
+                     messages of secret chats come once, so it also decrypts and stores them
   tg/mod.rs          the network thread: tokio + grammers; handles Cmd, produces Event; demo mode
   tg/                one file per feature: account, bots, cleanup, download, emoji, export, forum, groups,
                      manage, me, migrated, polls, qr, schedule, shared, stickers, stories, translate;

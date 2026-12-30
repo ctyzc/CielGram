@@ -31,6 +31,10 @@ impl Cielgram {
     }
 
     pub(super) fn translate_click(&mut self, chat: i64, id: i32, text: &str, cx: &mut Context<Self>) {
+        // Перевод идёт через серверы: из секретного чата туда ничего не уходит.
+        if crate::secret::is(chat) {
+            return self.toast(crate::secret::refusal().into(), cx);
+        }
         if self.translations.borrow_mut().click(chat, id, text) {
             let lang = crate::settings::language();
             let own = crate::extras::tweak(|t| t.translator) == crate::tweaks::Translator::Telegram;

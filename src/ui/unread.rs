@@ -169,7 +169,9 @@ impl Cielgram {
         let Some(msgs) = self.msgs.get(&chat) else { return };
         let mut mark = self.reading.mark(chat);
         if mark == 0 {
-            mark = guess_mark(msgs, unread);
+            // В секретном чате служебные строки в счёт не идут.
+            let counted: Vec<Msg> = if crate::secret::is(chat) { msgs.iter().filter(|m| m.service.is_none()).cloned().collect() } else { Vec::new() };
+            mark = guess_mark(if counted.is_empty() { msgs } else { &counted }, unread);
             self.reading.advance(chat, mark);
         }
         // Начало непрочитанного старше загруженного: берём окно вокруг отметки.

@@ -484,7 +484,8 @@ impl Cielgram {
     /// Кнопка в поле ввода: только если включена и есть что переводить.
     pub(super) fn translate_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let empty = self.compose.read(cx).value().trim().is_empty();
-        if !extras::get().translate_button || empty || self.editing.is_some() || !self.staged.is_empty() {
+        // Перевод идёт через серверы: из секретного чата туда ничего не уходит.
+        if !extras::get().translate_button || self.selected.is_some_and(crate::secret::is) || empty || self.editing.is_some() || !self.staged.is_empty() {
             return None;
         }
         Some(mac::icon_button("draft-translate", IconName::Languages).on_click(cx.listener(|this, _, _, cx| {
@@ -635,6 +636,7 @@ impl Cielgram {
     /// Спрашивает состояние собеседника в личном чате.
     pub(super) fn ask_seen(&self, chat: i64) {
         let person = self.chats.iter().any(|c| c.id == chat && matches!(c.kind, ChatKind::Contact | ChatKind::NonContact));
+        let chat = self.secret_user(chat).unwrap_or(chat);
         if person && extras::get().last_seen {
             let _ = self.tg.cmds.send(Cmd::Seen { chat });
         }
@@ -653,7 +655,8 @@ impl Cielgram {
             return None;
         }
         let person = self.chats.iter().any(|c| c.id == chat && matches!(c.kind, ChatKind::Contact | ChatKind::NonContact));
-        let seen = *self.extra.seen.get(&chat).filter(|_| person)?;
+        let who = self.secret_user(chat).unwrap_or(chat);
+        let seen = *self.extra.seen.get(&who).filter(|_| person)?;
         Some(crate::seen::label(seen, now(), crate::model::local_offset_secs()))
     }
 }

@@ -55,6 +55,8 @@ mod replies;
 mod rights;
 mod safety;
 mod schedule;
+mod secret;
+mod secret_demo;
 mod shared;
 mod shared_demo;
 mod stickers;
@@ -295,6 +297,11 @@ fn to_msg(m: &grammers_client::message::Message) -> Msg {
 /// Имена собеседников и каналов из списка чатов: по ним подписываются пересланные сообщения.
 static NAMES: std::sync::LazyLock<std::sync::Mutex<HashMap<i64, String>>> = std::sync::LazyLock::new(Default::default);
 
+/// Имя человека, если оно уже встречалось.
+fn name_known(user: i64) -> String {
+    NAMES.lock().ok().and_then(|n| n.get(&user).cloned()).unwrap_or_else(|| tr("Собеседник", "Someone").to_string())
+}
+
 fn forwarded_from(m: &grammers_client::message::Message) -> Option<String> {
     use grammers_client::tl::enums as e;
     use grammers_session::types::PeerId;
@@ -342,7 +349,7 @@ fn formatted(source: &str) -> grammers_client::message::InputMessage {
     grammers_client::message::InputMessage::new().text(text).fmt_entities(entities)
 }
 
-fn entities(text: &str, spans: &[Span]) -> Vec<grammers_client::tl::enums::MessageEntity> {
+pub(crate) fn entities(text: &str, spans: &[Span]) -> Vec<grammers_client::tl::enums::MessageEntity> {
     use grammers_client::tl::types as t;
     spans
         .iter()
@@ -891,7 +898,7 @@ fn reaction_list(results: &[grammers_client::tl::enums::ReactionCount]) -> Vec<R
 }
 
 /// Переводит сущности Telegram (смещения в UTF-16) в байтовые участки текста.
-fn spans(text: &str, ents: Option<&Vec<grammers_client::tl::enums::MessageEntity>>) -> Vec<Span> {
+pub(crate) fn spans(text: &str, ents: Option<&Vec<grammers_client::tl::enums::MessageEntity>>) -> Vec<Span> {
     use grammers_client::tl::enums::MessageEntity as E;
     let Some(ents) = ents else { return Vec::new() };
     let range = |o: i32, l: i32| crate::model::utf16_range(text, o, l);
@@ -1136,6 +1143,10 @@ async fn run(
         login(qr).await?;
         // Вход заново — возможно, в другой аккаунт: чужие переписки из кэша не показываем.
         crate::history_cache::clear();
+        // Секретные чаты кончились вместе с прежним входом: их ключи больше ни к чему не подходят.
+        if let Some(account) = data() {
+            let _ = std::fs::remove_dir_all(account.join("secret"));
+        }
     }
     let me = client.get_me().await?;
     let _ = tx
@@ -1228,6 +1239,10 @@ async fn run(
     if let Some(call) = take_call(&dir) {
         calls.update(call);
     }
+    let (secrets, posting) = secret::Secrets::spawn(secret::Server::Telegram { client: client.clone(), refs: refs.clone() }, tx.clone(), Some(&dir), false);
+    watchers.spawn(async move {
+        let _ = posting.await;
+    });
 
     // grammers сам не запоминает, какие обновления уже получены: без этого после запуска
     // старые сообщения приходят заново.
@@ -1248,6 +1263,22 @@ async fn run(
                     _ => {}
                 }
                 while farewell.try_join_next().is_some() {}
+                // Уже не в очереди окна: дальше сообщение ждёт на диске, вместе с ключами чата.
+                let _taken = cmd.as_ref().filter(|c| c.chat().is_some_and(crate::secret::is)).map(unsent::Guard::of);
+                let cmd = match cmd.map(crate::secret::divert) {
+                    Some(crate::secret::Way::Usual(cmd)) => Some(cmd),
+                    Some(crate::secret::Way::Secret(ask)) => {
+                        secrets.take(ask).await;
+                        continue;
+                    }
+                    Some(crate::secret::Way::Nowhere(told)) => {
+                        if told {
+                            let _ = tx.send(Event::Done(crate::secret::refusal().into())).await;
+                        }
+                        continue;
+                    }
+                    None => None,
+                };
                 let Some(cmd) = cmd else {
                     drop(texts);
                     let _ = texts_done.await;
@@ -1442,6 +1473,9 @@ async fn run(
                             let _ = tx.send(Event::Muted(changed)).await;
                             let _ = tx.send(Event::Alerts(crate::alerts::Reply::Changed)).await;
                             live::save_notify();
+                        } else if let Some(u) = secret::update(&r.raw) {
+                            // Ждём здесь же: пока сообщение не на диске, полученным его считать нельзя.
+                            secrets.arrive(u).await;
                         } else if let Some(u) = calls::update(&r.raw) {
                             calls.update(u);
                         } else if let Some(news) = group_calls::update(&r.raw) {
@@ -3245,7 +3279,23 @@ pub fn demo() -> Handle {
                     let _ = tx.send(Event::Net(Link::Online)).await;
                 });
             }
+            // CIEL_DEMO_SECRET=1: один секретный чат уже идёт, второй предлагают.
+            let secrets = secret_demo::Demo::spawn(&ev_tx, std::env::var_os("CIEL_DEMO_SECRET").is_some());
             while let Some(cmd) = cmd_rx.recv().await {
+                let _taken = Some(&cmd).filter(|c| c.chat().is_some_and(crate::secret::is)).map(unsent::Guard::of);
+                let cmd = match crate::secret::divert(cmd) {
+                    crate::secret::Way::Usual(cmd) => cmd,
+                    crate::secret::Way::Secret(ask) => {
+                        secrets.take(ask).await;
+                        continue;
+                    }
+                    crate::secret::Way::Nowhere(told) => {
+                        if told {
+                            let _ = ev_tx.send(Event::Done(crate::secret::refusal().into())).await;
+                        }
+                        continue;
+                    }
+                };
                 let _sent = unsent::Guard::of(&cmd);
                 // Отправка файлов понарошку: полоска с процентами и отмена, в сеть ничего не идёт.
                 match &cmd {

@@ -24,6 +24,10 @@ vello_cpu = { version = "0.5", default-features = false, features = ["std", "u8_
 flate2 = "1"
 ureq = { version = "3", features = ["socks-proxy"] }
 sha2 = "0.11"
+# Секретные чаты (src/secret)
+sha1 = "0.11"
+md-5 = "0.11"
+num-bigint = "0.5"
 # MTProxy (src/mtproxy.rs)
 aes = "0.9"
 ctr = "0.10"

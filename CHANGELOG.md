@@ -7,6 +7,7 @@
 - **Обрезка, поворот и рисование** на фото прямо в окне отправки.
 - **Чат в отдельном окне** и **предпросмотр** без отметки о прочтении: оба пункта в меню чата.
 - **Картинка в картинке:** видео можно вынести в маленькое окно поверх остальных (кнопка в просмотре или клавиша P).
+- **Секретные чаты:** начать можно из меню чата, предложенный чат открывается только после «Принять». Сквозное шифрование с регулярной сменой ключа, картинка ключа для сверки, исчезающие сообщения, фото, файлы до 200 МБ, голосовые и видеосообщения. Удалённое и истёкшее пропадает у обоих на самом деле, в уведомлениях текста нет. Пересылки, правки, реакций и отправки стикеров в них нет.
 - **Голосовые чаты групп:** плашка под шапкой, отдельное окно с участниками, их камерами и экранами, громкость каждого, поднятая рука; администратор может начать чат, заглушить участника и закончить для всех. Вход всегда с вопросом и с выключенным микрофоном. Большие трансляции пока не воспроизводятся.
 - **Видеозвонки:** видео в обе стороны в отдельном окне, камеру можно включить и выключить посреди разговора и выбрать в настройках звонка. Сама камера не включается никогда.
 - **Запись видеосообщений:** «Видеосообщение» в меню скрепки или правой кнопкой по микрофону, до минуты.
@@ -54,6 +55,7 @@
 - **Crop, rotate and draw** on photos right in the send window.
 - **A chat in its own window** and a **preview** that does not mark it as read: both are in the chat menu.
 - **Picture in picture:** a video can move to a small window on top of the others (a button in the viewer or the P key).
+- **Secret chats:** start one from the chat menu; an offered chat opens only after you press “Accept”. End-to-end encryption with regular key changes, a key picture to compare, self-destructing messages, photos, files up to 200 MB, voice and video messages. Deleted and expired messages really disappear for both sides, and notifications never show the text. There is no forwarding, editing, reactions or sending of stickers in them.
 - **Voice chats in groups:** a bar under the header, a window with the participants, their cameras and screens, a volume for each and a raised hand; admins can start a chat, mute people and end it for everyone. Joining always asks first and starts muted. Large broadcasts cannot be played yet.
 - **Video calls:** video both ways in a window of its own; the camera can be switched on and off during the call and picked in the call settings. It never turns on by itself.
 - **Recording video messages:** Video message in the paperclip menu or a right click on the microphone, up to a minute.

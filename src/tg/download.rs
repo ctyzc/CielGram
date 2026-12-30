@@ -44,7 +44,7 @@ impl Ticket {
         Self { key, cancelled }
     }
 
-    fn cancelled(&self) -> bool {
+    pub(super) fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
     }
 }

@@ -492,6 +492,12 @@ impl Cielgram {
     /// Меню скрепки.
     pub(super) fn attach_entries(&self) -> Vec<Vec<super::menu::Entry>> {
         use super::menu::entry;
+        if self.selected.is_some_and(crate::secret::is) {
+            return vec![vec![
+                entry(IconName::Image, tr("Фото или файл", "Photo or file"), |this, window, cx| this.pick_files(window, cx)),
+                entry(IconName::Video, tr("Видеосообщение", "Video message"), |this, _, cx| this.start_voice(true, false, cx)),
+            ]];
+        }
         let polls = self.selected.and_then(|c| self.polls.can.get(&c)).is_some_and(|c| c.0);
         let file = entry(IconName::Image, tr("Фото или файл", "Photo or file"), |this, window, cx| this.pick_files(window, cx));
         let poll = polls.then(|| entry(IconName::ListChecks, tr("Опрос", "Poll"), |this, window, cx| this.open_poll_form(window, cx)));

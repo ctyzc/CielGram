@@ -653,10 +653,46 @@ pub enum Cmd {
     /// Голосовой чат группы, см. `calls/group.rs`.
     Hall(crate::calls::group::Ask),
     CallLog(crate::call_log::Request),
+    /// Секретные чаты, см. `secret.rs`.
+    Secret(crate::secret::Ask),
     /// Обсуждение поста канала, см. `comments.rs`.
     Comments(crate::comments::Request),
     /// Чат «Ответы», см. `replies.rs`.
     Replies(crate::replies::Request),
+}
+
+impl Cmd {
+    /// К какому чату команда относится, если к одному.
+    pub fn chat(&self) -> Option<i64> {
+        use crate::{bots::Request as Bot, cards::Request as Card, contact::Request as Contact, inline::Request as Inline, lookup::Request as Lookup, schedule::Request as Later, shared::Request as Shared};
+        Some(match *self {
+            Cmd::OpenChat(chat) => chat,
+            Cmd::Unread { chat, .. } | Cmd::Newer { chat, .. } | Cmd::ReadUpTo { chat, .. } | Cmd::Topics { chat, .. } | Cmd::TopicSound { chat, .. }
+            | Cmd::TopicNewer { chat, .. } | Cmd::ReadTopics { chat, .. } | Cmd::OpenTopic { chat, .. } | Cmd::TopicOlder { chat, .. }
+            | Cmd::ReadTopic { chat, .. } | Cmd::LoadOlder { chat, .. } | Cmd::Send { chat, .. } | Cmd::Edit { chat, .. } | Cmd::React { chat, .. }
+            | Cmd::ReactionsFor { chat, .. } | Cmd::MarkRead { chat, .. } | Cmd::ReadContents { chat, .. } | Cmd::ReadMentions { chat, .. }
+            | Cmd::SaveDraft { chat, .. } | Cmd::Mute { chat, .. } | Cmd::MuteFor { chat, .. } | Cmd::PinChat { chat, .. }
+            | Cmd::PinInFolder { chat, .. } | Cmd::FolderChat { chat, .. } | Cmd::ReadDate { chat, .. } | Cmd::Join { chat, .. }
+            | Cmd::Archive { chat, .. } | Cmd::MarkUnread { chat, .. } | Cmd::CancelDownload { chat, .. } | Cmd::VideoFrame { chat, .. }
+            | Cmd::Repeat { chat, .. } | Cmd::ReadNow { chat, .. } | Cmd::Typing { chat, .. } | Cmd::Info { chat, .. } | Cmd::Preview { chat, .. }
+            | Cmd::Download { chat, .. } | Cmd::Stream { chat, .. } | Cmd::SendFiles { chat, .. } | Cmd::Search { chat, .. }
+            | Cmd::SearchFrom { chat, .. } | Cmd::Discuss { chat, .. } | Cmd::Jump { chat, .. } | Cmd::Pin { chat, .. } | Cmd::KeepMedia { chat, .. }
+            | Cmd::Replied { chat, .. } | Cmd::SendSticker { chat, .. } | Cmd::SendVoice { chat, .. } | Cmd::DeleteMany { chat, .. }
+            | Cmd::ClearHistory { chat, .. } | Cmd::DeleteChat { chat, .. } | Cmd::Mentions { chat, .. } | Cmd::Manage { chat, .. }
+            | Cmd::Translate { chat, .. } | Cmd::Seen { chat, .. } => chat,
+            // Из секретного чата не пересылают, и в него тоже.
+            Cmd::Forward { from, to, .. } | Cmd::ForwardMany { from, to, .. } => if crate::secret::is(from) { from } else { to },
+            Cmd::Scheduled(Later::Text { chat, .. } | Later::Files { chat, .. } | Later::List { chat } | Later::Edit { chat, .. } | Later::Move { chat, .. } | Later::SendNow { chat, .. } | Later::Delete { chat, .. }) => chat,
+            Cmd::Lookup(Lookup::Pins { chat, .. } | Lookup::UnpinAll { chat, .. } | Lookup::Who { chat, .. }) => chat,
+            Cmd::Inline(Inline::Ask { chat, .. } | Inline::Send { chat, .. }) => chat,
+            Cmd::Card(Card::Contact { chat, .. } | Card::Place { chat, .. } | Card::Dice { chat, .. }) => chat,
+            Cmd::Bot(Bot::Callback { chat, .. } | Bot::Info { chat } | Bot::Start { chat, .. }) => chat,
+            Cmd::Shared(Shared::Counts { chat } | Shared::Page { chat, .. }) => chat,
+            Cmd::Contact(Contact::Bar { chat } | Contact::Spam { chat, .. } | Contact::Hide { chat }) => chat,
+            Cmd::Hall(crate::calls::group::Ask::Look { chat } | crate::calls::group::Ask::Join { chat } | crate::calls::group::Ask::Create { chat }) => chat,
+            _ => return None,
+        })
+    }
 }
 
 /// Участник, которого можно упомянуть.
@@ -845,6 +881,10 @@ pub enum Event {
     /// Идёт ли в чате голосовой чат.
     Hall { chat: i64, hall: Option<crate::calls::group::Brief> },
     CallLog(crate::call_log::Reply),
+    /// Все секретные чаты разом.
+    Secret(Vec<crate::secret::Row>),
+    /// Секретный чат, который только что предложили: показать его.
+    SecretOpen(i64),
     Translated { chat: i64, id: i32, result: Result<String, String> },
     TextTranslated { ticket: u64, result: Result<String, String> },
     Seen { chat: i64, seen: crate::seen::Seen },
@@ -985,6 +1025,15 @@ pub fn keep_newer(old: &[Chat], new: &mut Vec<Chat>, live: impl Fn(i64, i32) -> 
         (c.top, c.last_text, c.last_date, c.last_out, c.unread) = (o.top, o.last_text.clone(), o.last_date, o.last_out, o.unread);
         let to = if c.pinned { at } else { place(new, c.archived, c.last_date) };
         new.insert(to, c);
+    }
+}
+
+/// Ставит на свои места чаты, которых нет в списке Telegram (секретные); прежние их строки уходят.
+pub fn put_chats(chats: &mut Vec<Chat>, own: Vec<Chat>) {
+    chats.retain(|c| !own.iter().any(|o| o.id == c.id));
+    for c in own {
+        let to = if c.pinned { 0 } else { place(chats, c.archived, c.last_date) };
+        chats.insert(to, c);
     }
 }
 

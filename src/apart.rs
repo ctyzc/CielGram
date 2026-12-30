@@ -47,6 +47,7 @@ pub fn to(ev: &Event) -> To {
         Event::Phase(_)
         | Event::SignedOut
         | Event::Open { .. }
+        | Event::SecretOpen(_)
         | Event::Invite(_)
         | Event::Call(_)
         | Event::Talk(_)

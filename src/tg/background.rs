@@ -111,6 +111,35 @@ impl Counter {
     }
 }
 
+/// Секретные чаты неоткрытого аккаунта.
+#[derive(Default)]
+struct Secret {
+    rows: Option<HashMap<i64, crate::secret::Row>>,
+    unread: u32,
+}
+
+impl Secret {
+    /// Текст в уведомление не попадает: только то, что он есть.
+    fn news(&mut self, event: Event, now: i64) -> Option<Watch> {
+        let about = |row: &crate::secret::Row, text: &str, silent| Watch::Message { id: row.chat.id, chat: row.chat.name.clone(), text: text.to_string(), silent, tone: None };
+        match event {
+            Event::New(m) if !m.outgoing && m.service.is_none() && now - m.date < FRESH => {
+                let row = self.rows.as_ref()?.get(&m.chat_id).filter(|r| !r.chat.muted)?;
+                Some(about(row, tr("Новое сообщение", "New message"), m.silent))
+            }
+            Event::Secret(rows) => {
+                let alerts = crate::alerts::get();
+                let one = |n: i32| if alerts.count_messages { n.max(0) as u32 } else { u32::from(n > 0) };
+                self.unread = rows.iter().filter(|r| alerts.count_muted || !r.chat.muted).map(|r| one(r.chat.unread)).sum();
+                let before = self.rows.replace(rows.iter().map(|r| (r.chat.id, r.clone())).collect())?;
+                let offer = rows.iter().find(|r| r.stage == crate::secret::Stage::Asked && !before.contains_key(&r.chat.id))?;
+                Some(about(offer, tr("Предлагает секретный чат", "Offers a secret chat"), false))
+            }
+            _ => None,
+        }
+    }
+}
+
 /// Слушает аккаунт из папки `dir`. Поток кончается по `Stopper` или если аккаунт не открыть.
 pub fn watch(root: PathBuf, dir: PathBuf) -> (async_channel::Receiver<Watch>, Stopper) {
     let (tx, rx) = async_channel::unbounded();
@@ -175,6 +204,10 @@ async fn listen(root: PathBuf, dir: PathBuf, tx: async_channel::Sender<Watch>, m
         });
     }
     let Ok(mut stream) = client.stream_updates(updates, UpdatesConfiguration { catch_up: true }).await else { return };
+    // Сообщения секретных чатов сервер отдаёт один раз: их надо расшифровать и записать сразу.
+    let (news_tx, news) = async_channel::unbounded();
+    let (secrets, _work) = super::secret::Secrets::spawn(super::secret::Server::Telegram { client: client.clone(), refs: Default::default() }, news_tx, Some(&dir), true);
+    let mut secret = Secret::default();
     let mut filters = Filters::load(Some(root.join("filters.json")));
     let mut save = tokio::time::interval(Duration::from_secs(3));
     save.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -189,6 +222,15 @@ async fn listen(root: PathBuf, dir: PathBuf, tx: async_channel::Sender<Watch>, m
         tokio::select! {
             biased;
             _ = &mut stop => break,
+            Ok(event) = news.recv() => {
+                let before = secret.unread;
+                if let Some(told) = secret.news(event, now_secs()) {
+                    let _ = tx.send(told).await;
+                }
+                if secret.unread != before {
+                    let _ = tx.send(Watch::Unread(counter.total() + secret.unread)).await;
+                }
+            }
             update = stream.next() => {
                 let before = counter.total();
                 counter.mute(&rules.changes(now_secs()));
@@ -237,6 +279,9 @@ async fn listen(root: PathBuf, dir: PathBuf, tx: async_channel::Sender<Watch>, m
                         }
                     }
                     Ok(Update::Raw(r)) => {
+                        if let Some(u) = super::secret::update(&r.raw) {
+                            secrets.arrive(u).await;
+                        }
                         let caller = |user| counter.0.get(&user).map(|c| c.name.clone()).unwrap_or_default();
                         if let Some(news) = super::calls::update(&r.raw).and_then(|u| call_news(u, now_secs(), caller)) {
                             let _ = tx.send(news).await;
@@ -255,14 +300,14 @@ async fn listen(root: PathBuf, dir: PathBuf, tx: async_channel::Sender<Watch>, m
                     Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
                 }
                 if counter.total() != before {
-                    let _ = tx.send(Watch::Unread(counter.total())).await;
+                    let _ = tx.send(Watch::Unread(counter.total() + secret.unread)).await;
                 }
             }
             _ = save.tick() => {
                 let before = counter.total();
                 counter.mute(&rules.changes(now_secs()));
                 if counter.total() != before {
-                    let _ = tx.send(Watch::Unread(counter.total())).await;
+                    let _ = tx.send(Watch::Unread(counter.total() + secret.unread)).await;
                 }
                 let _ = stream.sync_update_state().await;
             }
@@ -271,7 +316,7 @@ async fn listen(root: PathBuf, dir: PathBuf, tx: async_channel::Sender<Watch>, m
     let _ = stream.sync_update_state().await;
 }
 
-fn now_secs() -> i64 {
+pub(super) fn now_secs() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 

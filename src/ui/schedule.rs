@@ -170,7 +170,7 @@ impl Cielgram {
 
     /// Правый щелчок по кнопке отправки.
     pub(super) fn open_send_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let Some(chat) = self.selected.filter(|_| self.editing.is_none()) else { return };
+        let Some(chat) = self.selected.filter(|c| self.editing.is_none() && !crate::secret::is(*c)) else { return };
         if self.staged.is_empty() && self.compose.read(cx).value().trim().is_empty() {
             return;
         }

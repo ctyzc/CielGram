@@ -53,7 +53,8 @@ pub fn load(chat: i64) -> Option<Vec<Msg>> {
 
 /// Запоминает хвост переписки. Пишет отдельный поток, чтобы окно не ждало диск.
 pub fn save(chat: i64, msgs: &[Msg]) {
-    if current().is_none() {
+    // Переписка секретных чатов хранится отдельно, рядом с их ключами.
+    if current().is_none() || crate::secret::is(chat) {
         return;
     }
     let writer = WRITER.get_or_init(|| {
