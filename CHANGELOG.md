@@ -2,6 +2,8 @@
 
 ## Не выпущено / Unreleased
 
+- **Видно, какая сборка открыта:** версия и номер сборки стоят на экране без открытого чата, под разделами настроек и на экране входа.
+- **О новой версии напоминает строка над списком чатов** вместо окошка поверх переписки; проверка идёт раз в час, ставится обновление по-прежнему только после нажатия.
 - **Поиск по настройкам:** поле над разделами ищет параметры и страницы на русском и английском; нажатие открывает нужное место и подсвечивает строку.
 - **Звук сообщения на выбор:** 15 звуков из Ubuntu Touch и Ubuntu или свои файлы и целые папки (в том числе звуки с Mac), с прослушиванием — в «Уведомлениях».
 - **Программа теперь называется CielGram** в окне, трее, уведомлениях и текстах.
@@ -54,6 +56,8 @@
 - Скачанные программы и скрипты не запускаются щелчком, а показываются в папке.
 - Слишком большие и вытянутые картинки отправляются файлом.
 - Значок в трее возвращается после перезапуска Проводника, развёрнутое окно остаётся развёрнутым.
+- **You can see which build is open:** the version and build number are on the screen with no chat open, under the settings sections and on the sign-in screen.
+- **A line above the chat list tells you about a new version** instead of a card over the chat; the check runs once an hour, and an update is still installed only after you click.
 - **A light theme:** pick it in Customization, where “As in Windows” is too. Photos, videos and stories still open on dark.
 - **A Calls tab:** call history with everyone and missed calls on their own, with a button to call back in every row.
 - **Crop, rotate and draw** on photos right in the send window.

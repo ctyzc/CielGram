@@ -81,7 +81,7 @@ pub(super) const ITEMS: &[Item] = &[
     item(GENERAL, HERE, "Истории", "Stories", "сторис"),
     item(GENERAL, HERE, "Язык интерфейса", "Interface language", "русский английский russian english"),
     item(GENERAL, HERE, "Переводить на", "Translate into", "язык перевода translation language"),
-    item(GENERAL, HERE, "Проверять обновления", "Check for updates", "версия version"),
+    item(GENERAL, HERE, "Проверять обновления", "Check for updates", "версия сборка version build"),
     item(GENERAL, HERE, "Анимации интерфейса", "Interface animations", ""),
     item(GENERAL, HERE, "Анимированные стикеры", "Animated stickers", ""),
     item(GENERAL, HERE, "Анимированные эмодзи", "Animated emoji", "смайлы"),

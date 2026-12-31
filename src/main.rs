@@ -88,6 +88,7 @@ mod ui;
 mod update;
 mod update_view;
 mod vault;
+mod version;
 mod video;
 mod voice;
 mod vp9;

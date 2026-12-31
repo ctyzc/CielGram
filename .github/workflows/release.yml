@@ -37,6 +37,8 @@ jobs:
         env:
           CIEL_API_ID: ${{ secrets.CIEL_API_ID }}
           CIEL_API_HASH: ${{ secrets.CIEL_API_HASH }}
+          # Shown in the app beside the version.
+          CIEL_BUILD: ${{ github.run_number }}
       - name: Third-party licences
         shell: pwsh
         run: |

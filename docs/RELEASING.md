@@ -26,7 +26,7 @@ The workflow downloads the calls library (ntgcalls) itself and checks its SHA-25
 
 ## In-app update / Обновление из программы
 
-An installed copy asks GitHub for the latest release once a day (it can be turned off in Settings). If it is newer and has both the installer and its `.sha256`, the app offers it, and after a click downloads it, checks the SHA-256 and runs it. A portable copy only gets a link to the release page. Drafts and pre-releases are not offered.
+An installed copy asks GitHub for the latest release at start and once an hour (it can be turned off in Settings). If it is newer and has both the installer and its `.sha256`, the app shows a line above the chat list, and after a click downloads it, checks the SHA-256 and runs it. A portable copy only gets a link to the release page. Drafts and pre-releases are not offered.
 
 The checksum catches a broken or swapped download. It does not protect against someone who can publish releases in this repository; the files are not code-signed, so Windows SmartScreen may warn about a manually downloaded installer.
 

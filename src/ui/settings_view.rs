@@ -145,10 +145,10 @@ impl Cielgram {
                     .min_h_0()
                     .overflow_y_scroll()
                     .flex()
-                    .flex_col()
-                    // Список кончается над нижней панелью: под ней строки просвечивали и читались кашей.
-                    .mb(px(66.)),
+                    .flex_col(),
             )
+            // Список кончается над номером сборки и нижней панелью: под ней строки просвечивали и читались кашей.
+            .child(super::fresh::build_label().pt(px(6.)).mb(px(70.)))
     }
 
     /// Свой профиль, аккаунты и разделы.
@@ -345,14 +345,14 @@ impl Cielgram {
                 self.language_setting(cx),
                 mac::section_title(tr("Обновления", "Updates")).into_any_element(),
                 mac::card(vec![
-                    self.toggle_row("set-updates", tr("Проверять обновления", "Check for updates"), tr("Раз в сутки спрашивает GitHub о новой версии, ставит только после нажатия", "Asks GitHub for a new version once a day, installs only after you click"), settings::check_updates(), settings::set_check_updates, cx),
+                    self.toggle_row("set-updates", tr("Проверять обновления", "Check for updates"), tr("Раз в час спрашивает GitHub о новой версии, ставит только после нажатия", "Asks GitHub for a new version once an hour, installs only after you click"), settings::check_updates(), settings::set_check_updates, cx),
                     mac::row()
                         .id("check-updates")
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.updates.update(cx, |u, cx| u.check(true, cx));
                         }))
-                        .child(mac::label(&tf!("Проверить сейчас (версия {})", "Check now (version {})", crate::update::CURRENT), ""))
+                        .child(mac::label(tr("Проверить сейчас", "Check now"), &tf!("У вас {}", "You have {}", crate::version::text())))
                         .child(mac::icon(IconName::ChevronRight, 15., theme::SUB))
                         .into_any_element(),
                 ])

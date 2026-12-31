@@ -6,6 +6,7 @@ mod options;
 mod shot;
 mod safety;
 mod folders;
+mod fresh;
 mod lock;
 mod album;
 mod alerts;
@@ -941,6 +942,8 @@ impl Cielgram {
             stories: stories::Stories::new(window, cx),
             schedule: Default::default(),
         };
+        // Строка о новой версии живёт в этом окне, а узнаёт о ней `Updates`.
+        cx.observe(&this.updates, |_, _, cx| cx.notify()).detach();
         for event in cached {
             this.on_event(event, window, cx);
         }
@@ -3843,6 +3846,7 @@ impl Cielgram {
                 }
             });
         let sidebar = sidebar
+            .children(self.update_bar(cx))
             .child(motion::enter(body, ("sidebar", side), theme::TAB, move |el, t| el.opacity(if still { 1.0 } else { t })))
             .child(self.bottom_bar(cx));
 
@@ -4131,7 +4135,8 @@ impl Cielgram {
                 .child(mac::capsule().px_4().py_1().text_sm().text_color(c(theme::DIALOG_TEXT)).child(tr(
                     "Выберите чат, чтобы начать переписку",
                     "Select a chat to start messaging",
-                ))),
+                )))
+                .child(fresh::build_label().absolute().bottom(px(14.)).left_0().w_full()),
             Some(id) if self.info_open && self.manage.open(id) => self.manage_pane(id, cx),
             Some(id) if self.info_open => {
                 let title = self.chats.iter().find(|ch| ch.id == id).map(|ch| privacy::chat_name(privacy::on(), ch)).unwrap_or_default();
@@ -5573,6 +5578,7 @@ impl Render for Cielgram {
                 cx.notify();
             }))
         });
+        let corner = before_login.then(|| self.update_corner(cx));
         let settings = (before_login && self.settings_open).then(|| self.settings_view(cx));
         let viewer = self.video_overlay(window, cx);
         // Плавно сменяются только шаги входа и главное окно: смену чатов ведёт сама панель.
@@ -5611,6 +5617,7 @@ impl Render for Cielgram {
         .children(self.hall_card(cx))
         .children(self.leave_view(cx))
         .children(proxy_button)
+        .children(corner)
         .children(settings)
         .child(self.updates.clone())
         .children(bench::frame_end())
