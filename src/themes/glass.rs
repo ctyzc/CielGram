@@ -50,12 +50,25 @@ pub const VARIANTS: [Variant; 13] = [
 ];
 
 /// Фон окна под стеклом.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Paper {
     pub top: u32,
     pub bottom: u32,
     pub glow: u32,
     pub strength: f32,
+}
+
+impl Paper {
+    /// Цвет фона в точке окна; `x` и `y` — доли ширины и высоты.
+    pub fn at(&self, x: f32, y: f32) -> [u8; 3] {
+        let base = mix(self.top, self.bottom, y);
+        // Свечение из левого верхнего угла и послабее из правого нижнего.
+        let along = 0.4 * x + 0.6 * y;
+        let fade = |t: f32, reach: f32| (1. - t / reach).clamp(0., 1.);
+        let lit = mix(base, self.glow, self.strength * fade(along, 0.65));
+        let lit = mix(lit, self.glow, self.strength * 0.6 * fade(1. - along, 0.5));
+        [(lit >> 16) as u8, (lit >> 8) as u8, lit as u8]
+    }
 }
 
 pub fn variant(name: &str) -> Option<&'static Variant> {
@@ -138,6 +151,14 @@ impl Variant {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_paper_glows_from_the_corners() {
+        let p = VARIANTS[0].theme().paper.unwrap();
+        let sum = |c: [u8; 3]| c.iter().map(|&v| u32::from(v)).sum::<u32>();
+        assert!(sum(p.at(0., 0.)) > sum(p.at(0.5, 0.5)));
+        assert!(sum(p.at(0.5, 0.2)) > sum(p.at(0.5, 0.8)), "сверху светлее");
+    }
 
     #[test]
     fn every_glass_colour_keeps_text_readable() {

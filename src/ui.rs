@@ -5633,7 +5633,8 @@ impl Render for Cielgram {
             Phase::Ready { .. } => 6,
         };
         let first = self.screen_gen == 0;
-        div().relative().size_full().bg(c(theme::BACKDROP)).text_color(c(theme::FG))
+        // Под стеклом сплошную заливку закрыла бы картинка фона: лишний проход по всему окну.
+        div().relative().size_full().when(crate::themes::paper().is_none(), |d| d.bg(c(theme::BACKDROP))).text_color(c(theme::FG))
         // Первым: колесо перехватывается раньше всех прочих слушателей.
         .child(motion::smooth_wheel())
         .children(themes::paper())
