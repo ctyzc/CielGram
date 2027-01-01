@@ -71,15 +71,17 @@ fn sky(t: f32) -> impl IntoElement {
         |_, _, _| {},
         move |bounds, _, window, _| {
             let at = |(x, y): (f32, f32)| bounds.origin + point(px(x), px(y));
-            // Цвет ссылок: он всегда голубой по умолчанию и меняется вместе с темой.
-            let blue = c(theme::link(false));
+            // Цвет выбранного значка, заметный на фоне окна.
+            let back = Rgba::from(c(theme::BACKDROP));
+            let back = 255. * (0.299 * back.r + 0.587 * back.g + 0.114 * back.b);
+            let tint: Hsla = rgb(crate::appicon::color(crate::appicon::chosen(), back)).into();
             // Круги расходятся от значка, когда он долетел.
             for ring in 0..2 {
                 let p = part(t, ARRIVES - 0.15 + ring as f32 * 0.18, 0.9);
                 if p > 0. && p < 1. {
                     let r = LOGO / 2. + 44. * (1. - (1. - p) * (1. - p));
                     let circle = Bounds::centered_at(at((WIDTH / 2., MIDDLE)), size(px(r * 2.), px(r * 2.)));
-                    window.paint_quad(quad(circle, px(r), gpui_kit::transparent_black(), px(1.5), blue.opacity(0.55 * (1. - p)), BorderStyle::default()));
+                    window.paint_quad(quad(circle, px(r), gpui_kit::transparent_black(), px(1.5), tint.opacity(0.55 * (1. - p)), BorderStyle::default()));
                 }
             }
             // Самолётики по три в каждую сторону, с пунктиром следа.
@@ -93,12 +95,12 @@ fn sky(t: f32) -> impl IntoElement {
                     for step in 1..7 {
                         let back = p - step as f32 * 0.045;
                         if back > 0. {
-                            dot(window, at(flight(side, lane, back)), 1.3, blue.opacity(seen * 0.5 * (1. - step as f32 / 7.)));
+                            dot(window, at(flight(side, lane, back)), 1.3, tint.opacity(seen * 0.5 * (1. - step as f32 / 7.)));
                         }
                     }
                     let (x, y) = flight(side, lane, p);
                     let (nx, ny) = flight(side, lane, p + 0.01);
-                    plane(window, at((x, y)), (ny - y).atan2(nx - x), 6. + 3. * p, blue.opacity(seen));
+                    plane(window, at((x, y)), (ny - y).atan2(nx - x), 6. + 3. * p, tint.opacity(seen));
                 }
             }
             // След прилетающего значка.
@@ -107,7 +109,7 @@ fn sky(t: f32) -> impl IntoElement {
                 let back = p - step as f32 * 0.06;
                 if back > 0. && p < 1. {
                     let (x, y) = arrival(back);
-                    dot(window, at((WIDTH / 2. + x, MIDDLE + y)), 3. - step as f32 * 0.25, blue.opacity((1. - p) * 0.9));
+                    dot(window, at((WIDTH / 2. + x, MIDDLE + y)), 3. - step as f32 * 0.25, tint.opacity((1. - p) * 0.9));
                 }
             }
         },

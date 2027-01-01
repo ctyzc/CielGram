@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Номер нынешних текстов.
-pub const ISSUE: u32 = 1;
+pub const ISSUE: u32 = 2;
 /// Где лежит номер последних показанных.
 const FILE: &str = "news.txt";
 
@@ -19,24 +19,21 @@ pub struct Item {
 
 pub const ITEMS: &[Item] = &[
     Item {
-        title: ("12 значков на выбор", "12 icons to choose from"),
+        title: ("Видно, как качается обновление", "See the update downloading"),
+        text: ("В карточке обновления появилась полоска загрузки.", "The update card now has a progress bar."),
+    },
+    Item {
+        title: ("Обновление без окна установщика", "Updates without the installer window"),
         text: (
-            "«Кастомизация» в настройках. Значок меняется сразу, и на панели задач тоже.",
-            "“Customisation” in Settings. The icon changes at once, on the taskbar too.",
+            "CielGram закроется, обновится и откроется сам.",
+            "CielGram closes, updates and opens again by itself.",
         ),
     },
     Item {
-        title: ("Уведомления как в Telegram", "Notifications like in Telegram"),
+        title: ("Самолётики под значок", "Planes that match your icon"),
         text: (
-            "Наведите курсор на окошко и ответьте прямо из него. Если окошек несколько, есть «Скрыть все».",
-            "Point at a popup and reply right from it. With several popups there is “Hide all”.",
-        ),
-    },
-    Item {
-        title: ("Темы как в Telegram", "Themes like in Telegram"),
-        text: (
-            "Готовые карточки, Liquid Glass из CielMusic и свой цвет в «Кастомизации». Тему Telegram Desktop можно загрузить из файла, чата или по ссылке.",
-            "Ready-made cards, Liquid Glass from CielMusic and your own colour in “Customisation”. A Telegram Desktop theme can be loaded from a file, a chat or a link.",
+            "В этом окне они теперь того же цвета, что и выбранный значок.",
+            "In this window they now have the colour of the icon you chose.",
         ),
     },
 ];

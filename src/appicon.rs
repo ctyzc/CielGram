@@ -43,6 +43,22 @@ pub const LOOKS: [Look; 12] = [
 /// Серый рисунок: свой на каждый размер.
 const GRAY: &[u8] = include_bytes!("../assets/icon-gray.ico");
 
+/// Цвет значка, видный на фоне яркостью `back` (0–255). Круг, а если он сливается
+/// с фоном — самый яркий цвет знака.
+pub fn color(look: usize, back: f32) -> u32 {
+    let Look { body, ink, .. } = &LOOKS[look.min(LOOKS.len() - 1)];
+    let channels = |color: u32| [16, 8, 0].map(|at| ((color >> at) & 0xff) as f32);
+    let far = |color: &u32| {
+        let [r, g, b] = channels(*color);
+        (0.299 * r + 0.587 * g + 0.114 * b - back).abs() >= 70.
+    };
+    let chroma = |color: &u32| {
+        let [r, g, b] = channels(*color);
+        (r.max(g).max(b) - r.min(g).min(b)) as u32
+    };
+    [body.0, body.1].into_iter().find(far).or_else(|| [ink.0, ink.1].into_iter().filter(far).max_by_key(chroma)).unwrap_or(body.0)
+}
+
 pub fn chosen() -> usize {
     usize::from(crate::extras::tweak(|t| t.icon_look)).min(LOOKS.len() - 1)
 }
@@ -158,6 +174,22 @@ mod tests {
         assert_ne!(p.get_pixel(0, 0).0, [200, 200, 200, 255]);
         assert_eq!(p.get_pixel(1, 0).0, [255, 255, 255, 128]);
         assert_eq!(p.get_pixel(2, 0).0, [250, 60, 60, 255]);
+    }
+
+    #[test]
+    fn the_colour_of_a_look_stands_out_on_both_themes() {
+        // Обычный: серебро круга на тёмном и его тёмный край на светлом.
+        assert_eq!((color(0, 17.), color(0, 255.)), (0xd2d2d6, 0xa9a9ae));
+        // «Тёмная» и «Классика»: круг не виден на тёмном, берётся цвет знака.
+        assert_eq!((color(1, 17.), color(5, 17.)), (0xff8f6b, 0x1ed760));
+        assert_eq!(color(6, 17.), 0x58b4ff);
+        for look in 0..LOOKS.len() {
+            for back in [17., 255.] {
+                let c = color(look, back);
+                let y = 0.299 * ((c >> 16) & 0xff) as f32 + 0.587 * ((c >> 8) & 0xff) as f32 + 0.114 * (c & 0xff) as f32;
+                assert!((y - back).abs() >= 70., "{look} на {back}: {c:06x}");
+            }
+        }
     }
 
     #[test]
