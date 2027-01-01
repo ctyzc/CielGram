@@ -47,6 +47,7 @@ mod me;
 mod menu;
 mod manage;
 mod motion;
+mod news;
 mod perf;
 mod pip;
 mod photo_viewer;
@@ -476,6 +477,8 @@ pub struct Cielgram {
     confirm_cleanup: Option<cleanup::Confirm>,
     /// Поверх переписки открыто окно: Enter не должен отправлять набранное за ним.
     covered: bool,
+    /// Когда открылось окно «Что нового»: от этого идёт его движение.
+    news_since: Option<std::time::Instant>,
     forum: forum::Forum,
     /// Открытые комментарии к посту, см. `ui/comments.rs`.
     comments: comments::State,
@@ -702,6 +705,10 @@ impl Cielgram {
                 if ev.keystroke.key == "escape" {
                     this.close_peek();
                     cx.notify();
+                }
+            } else if this.apart.is_none() && crate::news::pending() && matches!(this.phase, Phase::Ready { .. }) {
+                if matches!(ev.keystroke.key.as_str(), "escape" | "enter") {
+                    this.close_news(cx);
                 }
             } else if this.retouch.open.is_some() {
                 this.retouch_key(&ev.keystroke, window, cx);
@@ -934,6 +941,7 @@ impl Cielgram {
             selection: Default::default(),
             confirm_cleanup: None,
             covered: false,
+            news_since: None,
             forum: Default::default(),
             comments: Default::default(),
             replies: Default::default(),
@@ -4320,6 +4328,11 @@ impl Cielgram {
         // Подсказки @ и : для подписи показывает окно отправки, а не строка под ним.
         let hints = self.selected.filter(|_| !self.staged.is_empty()).and_then(|chat| self.suggestion_list(chat, cx));
         let send_window = self.staged_window(hints, window, cx);
+        let due = self.apart.is_none() && !peeking && crate::news::pending();
+        let news = self.motion.news.sample("news", due.then_some(()), theme::BOX, window, cx).map(|((), shown, open)| {
+            let view = self.news_view(shown, window, cx);
+            motion::layer(view, open)
+        });
         // Меню и свёрнутый экспорт переписку не закрывают.
         self.covered = forward.is_some()
             || send_window.is_some()
@@ -4339,6 +4352,7 @@ impl Cielgram {
             || peek.is_some()
             || retouch.is_some()
             || cleanup.is_some()
+            || news.is_some()
             || !polls.is_empty()
             || !scheduled.is_empty()
             || self.export.sheet_open();
@@ -4347,7 +4361,7 @@ impl Cielgram {
         // Профиль и список тем в отдельном окне: кнопок окна в их шапках нет, они встают полосой сверху.
         let lone = self.apart.is_some();
         let strip = lone && !peeking && (self.info_open || self.selected.is_some_and(|id| self.shows_topics(id)));
-        let root = div().size_full().relative().flex().gap_1().p_2().map(|d| if lone { d } else { d.child(sidebar) }).child(pane).children(send_window).children(menu).children(forward).children(kept_sheet).children(new_chat).children(new_story).children(confirm).children(manage_confirm).children(account_confirm).children(me_confirm).children(leave_confirm).children(export).children(polls).children(scheduled).children(bot_dialog).children(invite).children(link).children(cleanup).children(proxy_confirm).children(sheet).children(retouch).children(peek);
+        let root = div().size_full().relative().flex().gap_1().p_2().map(|d| if lone { d } else { d.child(sidebar) }).child(pane).children(send_window).children(menu).children(forward).children(kept_sheet).children(new_chat).children(new_story).children(confirm).children(manage_confirm).children(account_confirm).children(me_confirm).children(leave_confirm).children(export).children(polls).children(scheduled).children(bot_dialog).children(invite).children(link).children(cleanup).children(proxy_confirm).children(sheet).children(retouch).children(peek).children(news);
         root.when(strip, |d| {
             d.pt(px(34.)).child(div().absolute().top_0().left_0().right_0().h(px(34.)).pl(px(20.)).flex().items_center().window_control_area(WindowControlArea::Drag).child(mac::traffic_lights()))
         })

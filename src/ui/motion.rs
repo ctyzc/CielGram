@@ -508,6 +508,7 @@ pub(super) struct State {
     pub poll_form: Leaving<super::poll::Form>,
     pub poll_voters: Leaving<super::poll::Voters>,
     pub poll_stop: Leaving<(i64, i32)>,
+    pub news: Leaving<()>,
     pub chats: Reorder,
     /// Открытый раздел боковой панели и откуда он въехал.
     side: Option<(usize, f32)>,
