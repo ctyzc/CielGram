@@ -141,7 +141,7 @@ pub(super) fn surface() -> Div {
         spread_radius: px(0.),
         inset: false,
     };
-    div().bg(c(theme::MENU_BG)).border_1().border_color(c(theme::MENU_EDGE)).shadow(vec![shadow])
+    div().bg(c(theme::MENU_BG)).border_1().border_color(if crate::extras::glass() { theme::glow(0.16) } else { c(theme::MENU_EDGE) }).shadow(vec![shadow])
 }
 
 /// Меню растёт целиком, вместе с буквами: всё внутри задано в `rem`, а он здесь уменьшен.

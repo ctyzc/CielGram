@@ -118,11 +118,11 @@ pub(super) fn line() -> Div {
 
 /// Следит, побывала ли строка на экране: видеть надо её низ (не под шапкой высотой `header`),
 /// а окно должно быть активным.
-pub(super) fn watch(row: AnyElement, chat: i64, id: i32, header: f32, this: WeakEntity<Cielgram>) -> AnyElement {
+pub(super) fn watch(row: AnyElement, chat: i64, id: i32, header: f32, dock: f32, this: WeakEntity<Cielgram>) -> AnyElement {
     let probe = canvas(
         move |bounds, window, _| {
             let view = window.content_mask().bounds;
-            if bounds.bottom() <= view.bottom() + px(8.) && bounds.bottom() > view.top() + px(header + 8.) {
+            if bounds.bottom() <= view.bottom() - px(dock) + px(8.) && bounds.bottom() > view.top() + px(header + 8.) {
                 let this = this.clone();
                 window.on_next_frame(move |_, cx| {
                     this.update(cx, |this, cx| this.saw(chat, id, cx)).ok();
@@ -337,6 +337,7 @@ impl Cielgram {
     /// Лента с круглой кнопкой вниз, когда внизу что-то осталось.
     pub(super) fn with_down_button(&self, chat: i64, list: AnyElement, cx: &mut Context<Self>) -> AnyElement {
         let away = self.detached.contains(&chat) || self.scroller.read(cx).is_scrolled_up();
+        let dock = self.scroller.read(cx).bottom();
         let unread = self.chats.iter().find(|c| c.id == chat && !self.comments.on(chat)).map_or(0, |c| c.unread);
         let button = motion::Fade::new("to-bottom-shown", away, {
             let click = cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
@@ -351,7 +352,7 @@ impl Cielgram {
             move |shown| div()
                 .absolute()
                 .right(px(16.))
-                .bottom(px(10. - (1. - shown) * 12.))
+                .bottom(px(dock + 10. - (1. - shown) * 12.))
                 .opacity(shown.clamp(0., 1.))
                 .child(mac::capsule()
                 .id("to-bottom")

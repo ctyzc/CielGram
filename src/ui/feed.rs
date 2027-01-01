@@ -15,6 +15,8 @@ pub(super) struct FeedState {
     list: ListState,
     /// Высота шапки, под которую уходит лента.
     top: f32,
+    /// Высота полос поверх низа ленты.
+    bottom: f32,
     /// На сколько сдвинуть ленту после ближайшей раскладки: высоты строк выше известны только тогда.
     shift: f32,
     /// Сколько кадров ещё плавно едем вниз; 0 — не едем.
@@ -56,7 +58,7 @@ impl FeedState {
                 Self::tell(&weak, cx);
             });
         });
-        Self { list, top: 0., shift: 0., glide: 0, told: Cell::new(None) }
+        Self { list, top: 0., bottom: 0., shift: 0., glide: 0, told: Cell::new(None) }
     }
 
     /// Сообщает наблюдателям, только когда прокрутка что-то сменила: иначе окно
@@ -81,6 +83,21 @@ impl FeedState {
                 self.list.remeasure_items(0..1);
             }
         }
+    }
+
+    /// Высота полос поверх низа ленты.
+    pub(super) fn over(&mut self, bottom: f32) {
+        if self.bottom != bottom {
+            self.bottom = bottom;
+            let n = self.list.item_count();
+            if n > 0 {
+                self.list.remeasure_items(n - 1..n);
+            }
+        }
+    }
+
+    pub(super) fn bottom(&self) -> f32 {
+        self.bottom
     }
 
     pub(super) fn is_scrolled_up(&self) -> bool {
@@ -213,13 +230,13 @@ impl FeedState {
 
 /// Полоса прокрутки начинается под шапкой, поэтому и ход у неё короче, чем у списка.
 #[derive(Clone)]
-struct BelowHeader(ListState, Pixels);
+struct BelowHeader(ListState, Pixels, Pixels);
 
 impl ScrollbarHandle for BelowHeader {
     fn viewport_bounds(&self) -> Bounds<Pixels> {
         let mut bounds = self.0.viewport_bounds();
         bounds.origin.y += self.1;
-        bounds.size.height -= self.1;
+        bounds.size.height -= self.1 + self.2;
         bounds
     }
 
@@ -246,9 +263,9 @@ impl ScrollbarHandle for BelowHeader {
 
 /// Сама лента. `row` рисует строку по номеру.
 pub(super) fn feed(state: &Entity<FeedState>, mut row: impl FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static, window: &mut Window, cx: &mut App) -> AnyElement {
-    let (list_state, top) = {
+    let (list_state, top, bottom) = {
         let s = state.read(cx);
-        (s.list.clone(), s.top)
+        (s.list.clone(), s.top, s.bottom)
     };
     if state.read(cx).shift != 0. {
         // Строки над окном уже измерены этой раскладкой, теперь сдвиг попадёт точно.
@@ -272,7 +289,7 @@ pub(super) fn feed(state: &Entity<FeedState>, mut row: impl FnMut(usize, &mut Wi
         div()
             .w_full()
             .when(ix == 0, |d| d.pt(px(top + EDGE)))
-            .when(ix + 1 == count, |d| d.pb(px(EDGE)))
+            .when(ix + 1 == count, |d| d.pb(px(bottom + EDGE)))
             .child(div().w_full().min_w_0().px_3().child(row(ix, window, cx)))
             .into_any_element()
     })
@@ -287,7 +304,7 @@ pub(super) fn feed(state: &Entity<FeedState>, mut row: impl FnMut(usize, &mut Wi
         .min_h_0()
         .min_w_0()
         .child(ScrollBounce::new("history-bounce", &list_state, rows).on_scroll(move |_, cx| FeedState::tell(&weak, cx)))
-        .child(div().absolute().top(px(top)).left_0().right_0().bottom_0().vertical_scrollbar(&BelowHeader(list_state, px(top))))
+        .child(div().absolute().top(px(top)).left_0().right_0().bottom(px(bottom)).vertical_scrollbar(&BelowHeader(list_state, px(top), px(bottom))))
         .into_any_element()
 }
 

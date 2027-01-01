@@ -1,4 +1,4 @@
-//! Тема Liquid Glass из CielMusic с её цветами: панели из прозрачного стекла над цветным фоном.
+//! Тема «Аврора» — Liquid Glass из CielMusic с её цветами: панели из прозрачного стекла над цветным фоном.
 //!
 //! Цвета перенесены из <https://github.com/ctyzc/CielMusic> (папка `themes` и `crates/imusic`), MIT:
 //! Copyright (c) 2026 Rustify contributors, Copyright (c) 2026 imusic contributors.
@@ -34,7 +34,7 @@ macro_rules! variant {
 
 /// Первый — собственные цвета Liquid Glass, остальные — цветовые темы CielMusic.
 pub const VARIANTS: [Variant; 13] = [
-    variant!("default", "Liquid Glass", 0x211c38 0x090911, 0xc0adff 0.22, 0xc0adff 0xffffff 0xb9b7cb 0x9896af 0x1b1033),
+    variant!("default", "Аврора", 0x211c38 0x090911, 0xc0adff 0.22, 0xc0adff 0xffffff 0xb9b7cb 0x9896af 0x1b1033),
     variant!("catppuccin-mocha", "Catppuccin Mocha", 0x181825 0x11111b, 0xcba6f7 0.2, 0xcba6f7 0xcdd6f4 0xa6adc8 0x7f849c 0x11111b),
     variant!("deep-sea", "Deep Sea", 0x062a3c 0x030f1a, 0x3cdcd2 0.2, 0x4fe0d0 0xe6fbff 0x9cc3cd 0x6d949f 0x04202c),
     variant!("dracula", "Dracula", 0x282a36 0x1b1c25, 0xbd93f9 0.2, 0xbd93f9 0xf8f8f2 0xb4b9d2 0x8088b0 0x1b1c25),
