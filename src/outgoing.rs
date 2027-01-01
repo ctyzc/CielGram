@@ -7,6 +7,20 @@ pub const ALBUM_MAX: usize = 10;
 /// Картинку тяжелее этого Telegram как фото не принимает.
 const PHOTO_MAX: u64 = 10 * 1024 * 1024;
 
+/// Как закрыть отправляемые фото и видео.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Veil {
+    /// Под спойлером: открывается щелчком.
+    pub spoiler: bool,
+    /// На один просмотр.
+    pub once: bool,
+}
+
+/// Исчезающим бывает одно фото или видео, и только в личной переписке.
+pub fn may_vanish(kinds: &[Kind], private: bool) -> bool {
+    private && matches!(kinds, [Kind::Photo | Kind::Video])
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Photo,
@@ -23,6 +37,19 @@ pub fn kind_of(path: &Path, size: u64) -> Kind {
         "mp3" | "m4a" | "flac" | "ogg" | "wav" => Kind::Audio,
         _ => Kind::File,
     }
+}
+
+/// Слишком большие и слишком вытянутые картинки Telegram как фото не принимает: их отправляем файлом.
+pub fn fitting(path: &Path, kind: Kind) -> Kind {
+    let size = (kind == Kind::Photo).then(|| crate::photo::dimensions(path)).flatten();
+    match size {
+        Some((w, h)) if !photo_size(w, h) => Kind::File,
+        _ => kind,
+    }
+}
+
+fn photo_size(w: u32, h: u32) -> bool {
+    u64::from(w) + u64::from(h) <= 10_000 && u64::from(w.max(h)) <= 20 * u64::from(w.min(h))
 }
 
 /// Фото и видео идут вместе, музыка и прочие файлы — отдельными альбомами.
@@ -54,7 +81,7 @@ pub fn albums(files: Vec<(PathBuf, Kind)>) -> Vec<Vec<(PathBuf, Kind)>> {
 
 /// Папка временных картинок приложения.
 pub fn temp_media() -> PathBuf {
-    std::env::temp_dir().join("cielgram-rs").join("media")
+    std::env::temp_dir().join("CielGram").join("media")
 }
 
 /// Это картинка из буфера, которую мы сами сохранили: только такие можно стирать при отмене.
@@ -76,6 +103,18 @@ mod tests {
 
     fn file(name: &str) -> (PathBuf, Kind) {
         (PathBuf::from(name), kind_of(Path::new(name), 100))
+    }
+
+    #[test]
+    fn only_one_photo_or_video_in_a_private_chat_vanishes() {
+        assert!(may_vanish(&[Kind::Photo], true) && may_vanish(&[Kind::Video], true));
+        assert!(!may_vanish(&[Kind::Photo], false) && !may_vanish(&[Kind::File], true) && !may_vanish(&[Kind::Photo, Kind::Photo], true));
+    }
+
+    #[test]
+    fn a_long_screenshot_is_not_a_photo() {
+        assert!(photo_size(1920, 1080) && photo_size(100, 2000));
+        assert!(!photo_size(1080, 30_000) && !photo_size(50, 2000) && !photo_size(8000, 8000));
     }
 
     #[test]

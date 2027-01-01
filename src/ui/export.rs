@@ -88,9 +88,9 @@ impl ExportUi {
 
 fn default_folder() -> PathBuf {
     if std::env::var_os("CIEL_DEMO").is_some() {
-        return std::env::var_os("CIEL_DEMO_EXPORT_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("cielgram-rs-demo-export"));
+        return std::env::var_os("CIEL_DEMO_EXPORT_DIR").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("CielGram-demo-export"));
     }
-    std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads")).unwrap_or_else(|| PathBuf::from("."))
+    crate::options::downloads()
 }
 
 fn size_line(stat: &Stat) -> String {
@@ -125,23 +125,10 @@ impl Cielgram {
         let _ = self.tg.cmds.send(Cmd::Export(request));
     }
 
-    /// Пункт меню чата.
-    pub(super) fn export_menu_item(&self, chat: i64, cx: &mut Context<Self>) -> Stateful<Div> {
-        div()
-            .id("chat-export")
-            .px_4()
-            .py_2()
-            .cursor_pointer()
-            .text_color(c(theme::FG))
-            .hover(|s| s.bg(c(theme::DIALOG_OVER)))
-            .child(tr("Экспорт чата", "Export chat"))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.chat_menu = None;
-                this.open_export(chat, cx);
-            }))
-    }
-
     pub(super) fn open_export(&mut self, chat: i64, cx: &mut Context<Self>) {
+        if self.at_home(cx, move |main, _, cx| main.open_export(chat, cx)) {
+            return;
+        }
         let Some(ch) = self.chats.iter().find(|c| c.id == chat) else { return };
         let title = crate::privacy::chat_name(crate::privacy::on(), ch);
         self.export.error = None;
@@ -395,8 +382,8 @@ impl Cielgram {
     }
 
     fn export_sheet(&self, job: &Job, shown: f32, cx: &mut Context<Self>) -> AnyElement {
-        let close = mac::icon_button("export-close", IconName::Close).on_click(cx.listener(|this, _, _, cx| this.close_export(cx)));
-        let mut card = mac::sheet(400.)
+        let close = mac::close_button("export-close").on_click(cx.listener(|this, _, _, cx| this.close_export(cx)));
+        let mut card = mac::sheet(theme::DIALOG)
             .child(mac::sheet_header(tr("Экспорт чата", "Export chat"), close))
             .child(div().w_full().text_center().truncate().text_sm().text_color(c(theme::SUB)).child(job.title.clone()));
         card = match &job.state {

@@ -1,6 +1,7 @@
 //! Вкладка «Контакты» в боковой панели.
 
-use gpui_kit::{component::input::Input, assets::IconName, prelude::FluentBuilder as _, *};
+use super::touch::Touch as _;
+use gpui_kit::{prelude::FluentBuilder as _, *};
 
 use super::{Cielgram, mac, motion};
 use crate::groups::{Person, Request};
@@ -12,6 +13,7 @@ use crate::theme::{self, c};
 impl Cielgram {
     pub(super) fn open_contacts(&mut self, cx: &mut Context<Self>) {
         self.settings_open = false;
+        self.show_chats();
         self.contacts_open = true;
         self.contacts_error = None;
         let _ = self.tg.cmds.send(Cmd::Group(Request::Contacts));
@@ -19,7 +21,7 @@ impl Cielgram {
     }
 
     /// Поиск и список контактов.
-    pub(super) fn contacts_sidebar(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn contacts_sidebar(&self, room: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let find = self.contacts_search.read(cx).value().to_lowercase();
         let hide = privacy::on();
         let all = self.groups.contacts();
@@ -51,7 +53,7 @@ impl Cielgram {
                     .rounded(px(theme::R_BOX))
                     .cursor_pointer()
                     .when(active, |d| d.bg(c(theme::DIALOG_ACTIVE)))
-                    .hover(|s| s.bg(c(if active { theme::DIALOG_ACTIVE } else { theme::DIALOG_OVER })))
+                    .wash(c(if active { theme::DIALOG_ACTIVE } else { theme::DIALOG_OVER }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         // Переписка уже есть в списке — открываем её, иначе сперва заводим.
                         if this.chats.iter().any(|ch| ch.id == id) {
@@ -61,7 +63,7 @@ impl Cielgram {
                         }
                     }))
                     .child(mac::avatar(id, &name, picture, 36.))
-                    .child(div().flex_1().min_w_0().truncate().child(name));
+                    .child(div().flex_1().min_w_0().truncate().text_size(theme::text(theme::T_NAME)).font_weight(FontWeight::SEMIBOLD).child(name));
                 // Отступ по бокам у обёртки: у строк списка внешние поля не работают.
                 div().w_full().px_2().child(row).into_any_element()
                 })
@@ -71,20 +73,7 @@ impl Cielgram {
         .min_h_0()
         .pt_1()
         .pb(px(70.));
-        let search = div()
-            .mx_3()
-            .mb_1()
-            .pl_3()
-            .py_1()
-            .flex()
-            .items_center()
-            .gap_1()
-            .rounded_full()
-            .bg(c(theme::SEARCH_BG))
-            .border_1()
-            .border_color(c(theme::BORDER))
-            .child(mac::icon(IconName::Search, 15., theme::SUB))
-            .child(div().flex_1().child(Input::new(&self.contacts_search).appearance(false).bordered(false)));
+        let search = self.search_pill(&self.contacts_search.clone(), tr("Поиск по контактам", "Search contacts"), room, window, cx).mt(px(4.)).mb(px(4.));
         div()
             .flex_1()
             .min_h_0()

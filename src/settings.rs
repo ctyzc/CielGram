@@ -8,7 +8,6 @@ use std::sync::{Mutex, OnceLock};
 static NOTIFY: AtomicBool = AtomicBool::new(true);
 static FLASH: AtomicBool = AtomicBool::new(true);
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(false);
-static GHOST: AtomicBool = AtomicBool::new(false);
 static KEEP_DELETED: AtomicBool = AtomicBool::new(false);
 static KEEP_EDITS: AtomicBool = AtomicBool::new(false);
 static FADE_DELETED: AtomicBool = AtomicBool::new(false);
@@ -20,11 +19,11 @@ static ENGLISH: AtomicBool = AtomicBool::new(false);
 static FONT: AtomicU8 = AtomicU8::new(16);
 static ACCENT: AtomicU8 = AtomicU8::new(0);
 static STORIES: AtomicBool = AtomicBool::new(true);
-static ARCHIVE_COLLAPSED: AtomicBool = AtomicBool::new(false);
+static ARCHIVE_EXPANDED: AtomicBool = AtomicBool::new(false);
 /// Скорость голосовых в десятых долях.
 static VOICE_SPEED: AtomicU8 = AtomicU8::new(10);
 /// Микрофон и динамики для звонков; пусто — какие по умолчанию.
-static CALL_DEVICES: Mutex<(String, String)> = Mutex::new((String::new(), String::new()));
+static CALL_DEVICES: Mutex<(String, String, String)> = Mutex::new((String::new(), String::new(), String::new()));
 static FILE: OnceLock<PathBuf> = OnceLock::new();
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -65,9 +64,11 @@ struct Stored {
     #[serde(default)]
     call_speaker: String,
     #[serde(default)]
+    call_camera: String,
+    #[serde(default)]
     voice_speed: u8,
     #[serde(default)]
-    archive_collapsed: bool,
+    archive_expanded: bool,
 }
 
 fn normal_font() -> u8 {
@@ -84,7 +85,6 @@ pub fn load(dir: &Path) {
         NOTIFY.store(s.notify, Ordering::Relaxed);
         FLASH.store(s.flash, Ordering::Relaxed);
         CLOSE_TO_TRAY.store(s.close_to_tray, Ordering::Relaxed);
-        GHOST.store(s.ghost, Ordering::Relaxed);
         KEEP_DELETED.store(s.keep_deleted, Ordering::Relaxed);
         KEEP_EDITS.store(s.keep_edits.unwrap_or(s.keep_deleted), Ordering::Relaxed);
         FADE_DELETED.store(s.fade_deleted, Ordering::Relaxed);
@@ -98,15 +98,35 @@ pub fn load(dir: &Path) {
         set_stories(s.stories);
         set_call_mic(s.call_mic);
         set_call_speaker(s.call_speaker);
+        set_call_camera(s.call_camera);
         set_voice_speed(s.voice_speed);
-        set_archive_collapsed(s.archive_collapsed);
+        set_archive_expanded(s.archive_expanded);
     }
     let _ = FILE.set(file);
+    crate::ghost::load(dir, old_ghost(dir));
+}
+
+/// Всё, кроме языка, прокси и устройств звонков, как после установки.
+pub fn reset() {
+    NOTIFY.store(true, Ordering::Relaxed);
+    FLASH.store(true, Ordering::Relaxed);
+    CLOSE_TO_TRAY.store(false, Ordering::Relaxed);
+    KEEP_DELETED.store(false, Ordering::Relaxed);
+    KEEP_EDITS.store(false, Ordering::Relaxed);
+    FADE_DELETED.store(false, Ordering::Relaxed);
+    CHECK_UPDATES.store(true, Ordering::Relaxed);
+    STREAMER.store(false, Ordering::Relaxed);
+    set_font_size(normal_font());
+    set_accent(0);
+    set_stories(true);
+    set_voice_speed(0);
+    set_archive_expanded(false);
+    save();
 }
 
 pub fn save() {
     let Some(file) = FILE.get() else { return };
-    let s = Stored { notify: notify(), flash: flash(), close_to_tray: close_to_tray(), ghost: ghost(), keep_deleted: keep_deleted(), keep_edits: Some(keep_edits()), fade_deleted: fade_deleted(), proxy: proxy(), check_updates: check_updates(), streamer: streamer(), language: language().into(), english: english(), font_size: FONT.load(Ordering::Relaxed), accent: accent(), stories: stories(), call_mic: call_mic(), call_speaker: call_speaker(), voice_speed: voice_speed(), archive_collapsed: archive_collapsed() };
+    let s = Stored { notify: notify(), flash: flash(), close_to_tray: close_to_tray(), ghost: crate::ghost::reads(), keep_deleted: keep_deleted(), keep_edits: Some(keep_edits()), fade_deleted: fade_deleted(), proxy: proxy(), check_updates: check_updates(), streamer: streamer(), language: language().into(), english: english(), font_size: FONT.load(Ordering::Relaxed), accent: accent(), stories: stories(), call_mic: call_mic(), call_speaker: call_speaker(), call_camera: call_camera(), voice_speed: voice_speed(), archive_expanded: archive_expanded() };
     if let Ok(bytes) = serde_json::to_vec_pretty(&s) {
         if let Some(parent) = file.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -201,11 +221,11 @@ pub fn set_accent(v: u8) {
 }
 
 /// Строка архива в списке свёрнута в узкую.
-pub fn archive_collapsed() -> bool {
-    ARCHIVE_COLLAPSED.load(Ordering::Relaxed)
+pub fn archive_expanded() -> bool {
+    ARCHIVE_EXPANDED.load(Ordering::Relaxed)
 }
-pub fn set_archive_collapsed(v: bool) {
-    ARCHIVE_COLLAPSED.store(v, Ordering::Relaxed);
+pub fn set_archive_expanded(v: bool) {
+    ARCHIVE_EXPANDED.store(v, Ordering::Relaxed);
 }
 
 pub fn voice_speed() -> u8 {
@@ -219,12 +239,9 @@ pub fn set_voice_speed(tenths: u8) {
 pub fn dir() -> Option<PathBuf> {
     FILE.get().and_then(|f| f.parent()).map(Path::to_path_buf)
 }
-/// Режим призрака: не отправлять отметки о прочтении.
-pub fn ghost() -> bool {
-    GHOST.load(Ordering::Relaxed)
-}
-pub fn set_ghost(v: bool) {
-    GHOST.store(v, Ordering::Relaxed);
+/// Прежний единственный переключатель призрака: из него `ghost` один раз берёт свои настройки.
+fn old_ghost(dir: &Path) -> bool {
+    std::fs::read(dir.join("settings.json")).ok().and_then(|b| serde_json::from_slice::<Stored>(&b).ok()).is_some_and(|s| s.ghost)
 }
 pub fn keep_deleted() -> bool {
     KEEP_DELETED.load(Ordering::Relaxed)
@@ -282,6 +299,14 @@ pub fn call_speaker() -> String {
 pub fn set_call_speaker(v: String) {
     if let Ok(mut d) = CALL_DEVICES.lock() {
         d.1 = v;
+    }
+}
+pub fn call_camera() -> String {
+    CALL_DEVICES.lock().map(|d| d.2.clone()).unwrap_or_default()
+}
+pub fn set_call_camera(v: String) {
+    if let Ok(mut d) = CALL_DEVICES.lock() {
+        d.2 = v;
     }
 }
 /// Режим стримера, см. `privacy`.

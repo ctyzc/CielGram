@@ -32,19 +32,20 @@ impl Replies {
 #[derive(Debug)]
 pub enum Request {
     /// Открыть обсуждение поста. Повтор для уже открытого освежает его.
-    Open { channel: i64, post: i32 },
+    /// `upto` — комментарий, до которого надо дочитать ветку (0 — хватит последних).
+    Open { channel: i64, post: i32, upto: i32 },
     /// Комментарии старше `before_id` в ветке `root` группы `chat`.
     Older { chat: i64, root: i32, before_id: i32 },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Reply {
     Opened(Box<Opened>),
     Older { chat: i64, root: i32, msgs: Vec<Msg> },
     Failed { channel: i64, post: i32, error: String },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Opened {
     pub channel: i64,
     pub post: i32,

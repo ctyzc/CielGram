@@ -41,7 +41,7 @@ fn judge(error: &InvocationError) -> Verdict {
 }
 
 /// Номер отправленного сообщения из ответа сервера.
-fn sent_id(updates: &tl::enums::Updates, random: i64) -> Option<i32> {
+pub(super) fn sent_id(updates: &tl::enums::Updates, random: i64) -> Option<i32> {
     use tl::enums::{Update, Updates};
     let list = match updates {
         Updates::UpdateShortSentMessage(u) => return Some(u.id),
@@ -94,10 +94,11 @@ pub(super) fn request(
     text: String,
     entities: Vec<tl::enums::MessageEntity>,
     reply_to: Option<tl::enums::InputReplyTo>,
+    way: super::manner::Way,
 ) -> tl::functions::messages::SendMessage {
     tl::functions::messages::SendMessage {
         no_webpage: false,
-        silent: false,
+        silent: way.silent,
         background: false,
         clear_draft: false,
         peer: peer.into(),
@@ -106,7 +107,7 @@ pub(super) fn request(
         random_id: random_id(),
         reply_markup: None,
         entities: (!entities.is_empty()).then_some(entities),
-        schedule_date: None,
+        schedule_date: way.at,
         schedule_repeat_period: None,
         send_as: None,
         noforwards: false,

@@ -1,37 +1,165 @@
 //! Настройки, как в macOS: разделы в боковой панели, карточки с переключателями справа.
 
-use gpui_kit::{assets::IconName, component::input::Input, prelude::FluentBuilder as _, *};
+use super::touch::Touch as _;
+use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
 
 use super::{Cielgram, account, mac, motion};
 use crate::{
+    alerts::Whose,
     lang::tr,
+    notify::Scope,
     privacy, settings,
     theme::{self, c},
 };
 
 /// Плитки значков серые, как в macOS.
-const TILE: u32 = 0x636366;
+const TILE: u32 = 0x8e8e93;
 
 /// Разделы настроек: значок, цвет плитки, названия.
-const SECTIONS: [(IconName, u32, &str, &str); 7] = [
+pub(super) const SECTIONS: [(IconName, u32, &str, &str); 9] = [
     (IconName::Settings, TILE, "Основные", "General"),
     (IconName::Bell, TILE, "Уведомления", "Notifications"),
     (IconName::Lock, TILE, "Конфиденциальность", "Privacy"),
     (IconName::HardDrive, TILE, "Данные и память", "Data and Storage"),
     (IconName::Globe, TILE, "Прокси", "Proxy"),
-    (IconName::Sparkles, TILE, "cielgram", "cielgram"),
+    (IconName::Sparkles, TILE, "CielGram", "CielGram"),
     (IconName::Brush, TILE, "Кастомизация", "Customisation"),
+    (IconName::MessageCircle, TILE, "Чаты", "Chats"),
+    (IconName::Folder, TILE, "Папки", "Folders"),
 ];
 
+/// Порядок разделов на экране: номера в `SECTIONS` постоянные.
+const ORDER: [usize; SECTIONS.len()] = [0, 1, 2, 7, 8, 3, 4, 5, 6];
+
+
+/// Подстраница раздела. Открытые лежат стопкой: «назад» возвращает на предыдущую.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Sub {
+    Ghost,
+    Scope(Scope),
+    /// Уведомления одного чата или темы.
+    Own(Whose),
+    Reactions,
+    /// Выбор звука; `None` — звук реакций.
+    Tone(Option<Whose>),
+    PickException(Scope),
+    Popup,
+    /// Звук уведомлений этого компьютера.
+    Chime,
+    Filters,
+    Shadow,
+    MessageMenu,
+    Field,
+    Quick,
+    Marks,
+    /// Что скачивается само.
+    Auto(super::options::Kind),
+    Cache,
+    Reaction,
+    /// Правка папки и выбор чатов в неё (`true`) или мимо неё.
+    Folder,
+    FolderChats(bool),
+    History,
+    AccountDays,
+    Sites,
+    Password,
+    /// Код-пароль.
+    Lock,
+}
+
 impl Cielgram {
+    pub(super) fn open_sub(&mut self, sub: Sub, cx: &mut Context<Self>) {
+        self.settings_sub.push(sub);
+        // Прокрутка у подстраниц общая: новая открывается сверху.
+        self.settings_scroll[1].set_offset(Point::default());
+        self.sub_opened(sub);
+        cx.notify();
+    }
+
+    /// Подстраница прямо из чата: «назад» закрывает настройки.
+    pub(super) fn jump_to_sub(&mut self, section: usize, sub: Sub, cx: &mut Context<Self>) {
+        self.settings_open = true;
+        self.settings_section = section;
+        self.settings_jumped = true;
+        self.account.page = None;
+        self.me.open = false;
+        self.settings_sub.clear();
+        self.open_sub(sub, cx);
+    }
+
+    /// Шаг назад. `false` — открыт сам раздел.
+    pub(super) fn close_sub(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.settings_sub.pop().is_none() {
+            return false;
+        }
+        self.settings_scroll[1].set_offset(Point::default());
+        if self.settings_sub.is_empty() && std::mem::take(&mut self.settings_jumped) {
+            self.settings_open = false;
+        }
+        cx.notify();
+        true
+    }
+
+    /// Esc на подстранице возвращает на шаг назад.
+    pub(super) fn sub_escape(&mut self, cx: &mut Context<Self>) -> bool {
+        let used = self.settings_open && !self.settings_sub.is_empty();
+        if used {
+            self.close_sub(cx);
+        }
+        used
+    }
+
+    fn sub_page(&mut self, sub: Sub, cx: &mut Context<Self>) -> (String, Vec<AnyElement>) {
+        match sub {
+            Sub::Ghost => (tr("Режим призрака", "Ghost mode").into(), self.ghost_page(cx)),
+            Sub::Filters => (tr("Фильтры сообщений", "Message filters").into(), self.filters_page(cx)),
+            Sub::Shadow => (tr("Скрытые люди", "Hidden people").into(), self.shadow_page(cx)),
+            Sub::MessageMenu | Sub::Field | Sub::Quick | Sub::Marks => self.tweaks_page(sub, cx),
+            Sub::Auto(kind) => self.auto_page(kind, cx),
+            Sub::Cache => (tr("Кэш вложений", "Media cache").into(), self.cache_page(cx)),
+            Sub::Reaction => (tr("Быстрая реакция", "Quick reaction").into(), self.reaction_page(cx)),
+            Sub::Folder | Sub::FolderChats(_) => self.folder_page(sub, cx),
+            Sub::History | Sub::AccountDays | Sub::Sites | Sub::Password | Sub::Lock => self.safety_page(sub, cx),
+            _ => self.alerts_page(sub, cx),
+        }
+    }
+
     /// Список разделов вместо списка чатов.
-    pub(super) fn settings_sidebar(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn settings_sidebar(&mut self, room: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let input = self.finder.input.clone();
+        let query = input.read(cx).value().to_string();
+        let search = self.search_pill(&input, tr("Поиск настроек", "Search settings"), room, window, cx).mt(px(4.)).mb(px(4.));
+        let list = if query.trim().is_empty() {
+            self.section_list(cx)
+        } else {
+            div().id("settings-found").pt_1().children(self.setting_rows(&query, cx))
+        };
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(search)
+            .child(
+                list.flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col(),
+            )
+            // Список кончается над номером сборки и нижней панелью: под ней строки просвечивали и читались кашей.
+            .child(super::fresh::build_label().pt(px(6.)).mb(px(70.)))
+    }
+
+    /// Свой профиль, аккаунты и разделы.
+    fn section_list(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         let me = self.me_row(cx);
-        let rows = SECTIONS.iter().enumerate().map(|(i, (icon, tile, ru, en))| {
+        let rows = ORDER.into_iter().map(|i| (i, &SECTIONS[i])).map(|(i, (icon, tile, ru, en))| {
             let on = self.settings_section == i && !self.me.open;
-            let ink = if on { theme::OUT_FG } else { theme::FG };
+            let ink = if on { theme::ON_ACCENT } else { theme::FG };
             // Цветной акцент красит плитку значка; на выбранной (светлой) строке — сам значок.
             let (tile_bg, tile_ink) = match (theme::tinted(), on) {
+                (_, true) if theme::light() => (*tile, 0xffffff),
                 (true, false) => (theme::out_bg(), theme::OUT_FG),
                 (true, true) => (theme::OUT_FG, theme::out_bg()),
                 (false, false) => (*tile, 0xffffff),
@@ -39,52 +167,51 @@ impl Cielgram {
             };
             div()
                 .id(("section", i))
-                .mx_2()
-                .px_3()
-                .py_2()
+                .mx(px(12.))
+                .px(px(12.))
+                .h(px(theme::SETTING_ROW))
+                .flex_none()
                 .flex()
                 .items_center()
-                .gap_3()
-                .rounded(px(theme::R_BOX))
+                .gap(px(12.))
+                .text_size(theme::text(theme::T_SETTING))
+                .rounded_full()
                 .cursor_pointer()
                 .text_color(c(ink))
-                .when(on, |d| d.bg(c(0xe6e6e6)))
-                .when(!on, |d| d.hover(|s| s.bg(c(theme::DIALOG_OVER))))
+                .when(on, |d| d.bg(c(theme::ACCENT)).font_weight(FontWeight::MEDIUM))
+                .when(!on, |d| d.wash(c(theme::DIALOG_OVER)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.settings_section = i;
+                    this.settings_sub.clear();
+                    this.settings_jumped = false;
                     this.account.page = None;
                     this.me.open = false;
+                    this.spot = None;
+                    this.settings_scroll[0].set_offset(Point::default());
                     cx.notify();
                 }))
                 .child(
                     div()
-                        .size(px(26.))
+                        .size(px(24.))
                         .flex_none()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(7.))
+                        .rounded(px(6.))
                         .bg(c(tile_bg))
                         .child(mac::icon(*icon, 16., tile_ink)),
                 )
                 .child(div().flex_1().min_w_0().truncate().child(tr(ru, en)))
-                .child(mac::icon(IconName::ChevronRight, 15., if on { theme::OUT_FG } else { theme::SUB }))
+                .child(mac::icon(IconName::ChevronRight, 15., if on { theme::ON_ACCENT } else { theme::SUB }))
         }).collect::<Vec<_>>();
         div()
             .id("settings-sections")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .gap_1()
             .pt_2()
-            // Отступ внизу, чтобы последняя строка не пряталась под панелью.
-            .pb(px(70.))
-            .child(self.account_profile(cx))
             .children(me)
+            .child(self.account_profile(cx))
+            // Разделы отделены от аккаунтов промежутком, как в macOS.
+            .child(div().h(px(20.)).flex_none())
             .children(rows)
-            .child(self.account_leave(cx))
     }
 
     /// Правая часть: кнопка назад, заголовок и карточки раздела.
@@ -93,13 +220,31 @@ impl Cielgram {
             return self.me_pane(cx);
         }
         let section = self.settings_section.min(SECTIONS.len() - 1);
+        if let Some(sub) = self.settings_sub.last().copied() {
+            let page = self.settings_scroll[1].clone();
+            let (title, content) = mac::looking(self.spot.clone(), &page, || self.sub_page(sub, cx));
+            return div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .child(mac::page_header(
+                    &title,
+                    mac::back_button("sub-back").on_click(cx.listener(|this, _, _, cx| {
+                        this.close_sub(cx);
+                    })),
+                ))
+                .child(motion::slide_in(mac::settings_page("sub-page", content, &page), ElementId::Name(format!("sub-{sub:?}").into())));
+        }
         if section == account::SECTION {
             if let Some(page) = self.account.page {
                 return self.account_pane(page, cx);
             }
         }
         let (.., ru, en) = SECTIONS[section];
-        let content = self.settings_cards(section, cx);
+        let page = self.settings_scroll[0].clone();
+        let content = mac::looking(self.spot.clone(), &page, || self.settings_cards(section, cx));
         div()
             .flex_1()
             .min_w_0()
@@ -108,21 +253,21 @@ impl Cielgram {
             .flex_col()
             .child(mac::page_header(
                 tr(ru, en),
-                mac::round_button("settings-close", IconName::ChevronLeft, false)
-                    .occlude()
+                mac::back_button("settings-close")
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.settings_open = false;
                         cx.notify();
                     })),
             ))
-            // Другой раздел проявляется, а не подменяется рывком.
-            .child(motion::enter(mac::page("settings-page", content), ("settings-section", section), theme::FADE, |el, t| el.opacity(t)))
+            // Как в macOS: переход внутри настроек мгновенный.
+            .child(mac::settings_page("settings-page", content, &page))
     }
 
     /// До входа главного окна нет: те же карточки всех разделов в окне поверх.
     pub(super) fn settings_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let mut all = Vec::new();
-        for (i, (.., ru, en)) in SECTIONS.iter().enumerate() {
+        for i in ORDER {
+            let (.., ru, en) = SECTIONS[i];
             all.push(mac::section_title(tr(ru, en)).into_any_element());
             all.extend(self.settings_cards(i, cx));
         }
@@ -132,7 +277,7 @@ impl Cielgram {
             .items_center()
             .pb_2()
             .child(div().text_lg().child(tr("Настройки", "Settings")))
-            .child(mac::icon_button("settings-close", IconName::Close).on_click(cx.listener(|this, _, _, cx| {
+            .child(mac::close_button("settings-close").on_click(cx.listener(|this, _, _, cx| {
                 this.settings_open = false;
                 cx.notify();
             })));
@@ -170,7 +315,7 @@ impl Cielgram {
     }
 
     /// Строка с переключателем.
-    fn toggle_row(&self, key: &'static str, label: &str, hint: &str, on: bool, set: fn(bool), cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn toggle_row(&self, key: &'static str, label: &str, hint: &str, on: bool, set: fn(bool), cx: &mut Context<Self>) -> AnyElement {
         mac::row()
             .id(key)
             .cursor_pointer()
@@ -186,37 +331,43 @@ impl Cielgram {
 
     fn settings_cards(&mut self, section: usize, cx: &mut Context<Self>) -> Vec<AnyElement> {
         match section {
-            0 => vec![
+            0 => {
+                let mut list = self.window_cards(cx);
+                list.extend([
                 mac::card(vec![
-                    self.toggle_row("set-tray", tr("Сворачивать в трей", "Close to tray"), tr("Крестик прячет окно в трей, выйти можно из меню значка", "The close button hides the window in the tray; quit from the icon menu"), settings::close_to_tray(), settings::set_close_to_tray, cx),
                     self.toggle_row("set-stories", tr("Истории", "Stories"), tr("Ряд над списком чатов и кольца вокруг аватаров", "A row above the chat list and rings around avatars"), settings::stories(), settings::set_stories, cx),
                 ])
                 .into_any_element(),
-                mac::section_title(tr("Язык", "Language")).into_any_element(),
-                mac::card(vec![self.interface_language(cx), self.language_setting(cx).into_any_element()]).into_any_element(),
+                mac::section_title(tr("Язык интерфейса", "Interface language")).into_any_element(),
+                self.interface_language(cx),
+                mac::note(tr("Часть надписей сменится после перезапуска.", "Some labels change after a restart.")).into_any_element(),
+                mac::section_title(tr("Переводить на", "Translate into")).into_any_element(),
+                self.language_setting(cx),
                 mac::section_title(tr("Обновления", "Updates")).into_any_element(),
                 mac::card(vec![
-                    self.toggle_row("set-updates", tr("Проверять обновления", "Check for updates"), tr("Раз в сутки спрашивает GitHub о новой версии, ставит только после нажатия", "Asks GitHub for a new version once a day, installs only after you click"), settings::check_updates(), settings::set_check_updates, cx),
+                    self.toggle_row("set-updates", tr("Проверять обновления", "Check for updates"), tr("Раз в час спрашивает GitHub о новой версии, ставит только после нажатия", "Asks GitHub for a new version once an hour, installs only after you click"), settings::check_updates(), settings::set_check_updates, cx),
                     mac::row()
                         .id("check-updates")
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.updates.update(cx, |u, cx| u.check(true, cx));
                         }))
-                        .child(mac::label(&tf!("Проверить сейчас (версия {})", "Check now (version {})", crate::update::CURRENT), ""))
+                        .child(mac::label(tr("Проверить сейчас", "Check now"), &tf!("У вас {}", "You have {}", crate::version::text())))
                         .child(mac::icon(IconName::ChevronRight, 15., theme::SUB))
                         .into_any_element(),
                 ])
                 .into_any_element(),
-            ],
-            1 => vec![mac::card(vec![
-                self.toggle_row("set-notify", tr("Уведомления", "Notifications"), tr("Всплывающее окно о новом сообщении, когда окно не в фокусе", "A popup for a new message while the window is not focused"), settings::notify(), settings::set_notify, cx),
-                self.toggle_row("set-flash", tr("Мигание на панели задач", "Taskbar flashing"), tr("Кнопка окна мигает при новом сообщении", "The window button flashes on a new message"), settings::flash(), settings::set_flash, cx),
-            ])
-            .into_any_element()],
+                ]);
+                list.extend(self.motion_cards(cx));
+                list.push(self.reset_card(cx));
+                list
+            }
+            1 => self.alerts_cards(cx),
             2 => {
                 let mut list = vec![mac::card(vec![
-                    self.toggle_row("set-ghost", tr("Режим призрака", "Ghost mode"), tr("Собеседник не видит, что вы прочитали", "Others do not see that you have read their messages"), settings::ghost(), settings::set_ghost, cx),
+                    account::chevron_row("set-ghost", tr("Режим призрака", "Ghost mode"), super::ghost_view::summary())
+                        .on_click(cx.listener(|this, _, _, cx| this.open_sub(Sub::Ghost, cx)))
+                        .into_any_element(),
                     self.toggle_row("set-streamer", tr("Режим стримера", "Streamer mode"), tr("Окно не видно в демонстрации экрана, записи и на снимках. На самом экране всё остаётся как есть", "The window is not visible in screen sharing, recordings and screenshots. On your screen nothing changes"), settings::streamer(), settings::set_streamer, cx),
                     mac::row()
                         .id("open-filters")
@@ -230,12 +381,21 @@ impl Cielgram {
                 if !privacy::apply_capture() {
                     list.push(div().px_3().text_xs().text_color(c(theme::RED)).child(tr("Windows не дала убрать окно из захвата экрана", "Windows did not allow removing the window from screen capture")).into_any_element());
                 }
+                list.extend(self.security_cards(cx));
                 list.extend(self.account_cards(cx));
+                list.extend(self.data_cards(cx));
                 list
             }
-            3 => vec![
+            3 => {
+                if self.cache_usage.is_none() {
+                    self.count_cache(false, cx);
+                }
+                let mut list = self.load_cards(cx);
+                list.push(mac::section_title(tr("Удалённое и изменённое", "Deleted and edited")).into_any_element());
+                list.extend([
                 mac::card(vec![
                     self.toggle_row("set-keep", tr("Сохранять удалённые сообщения", "Keep deleted messages"), tr("Удалённые собеседником остаются у вас с пометкой корзины", "Messages deleted by others stay with you, marked with a bin"), settings::keep_deleted(), settings::set_keep_deleted, cx),
+                    self.extra_toggle("x-keep-bots", tr("Сохранять и в чатах с ботами", "Keep them in chats with bots too"), "", crate::extras::tweak(|t| t.keep_bots), |e, v| e.tweaks.keep_bots = v, cx),
                     self.toggle_row("set-keep-edits", tr("Сохранять историю изменений", "Keep edit history"), tr("Прежние тексты открываются из меню изменённого сообщения", "Old texts open from the menu of an edited message"), settings::keep_edits(), settings::set_keep_edits, cx),
                     self.toggle_row("set-fade-deleted", tr("Полупрозрачные удалённые", "Translucent deleted messages"), "", settings::fade_deleted(), settings::set_fade_deleted, cx),
                 ])
@@ -257,14 +417,18 @@ impl Cielgram {
                     "The latest messages of opened chats are stored encrypted on this computer, so chats open at once. Kept deleted messages are not part of it.",
                 ))
                 .into_any_element(),
-            ],
+                ]);
+                list
+            }
+            7 => self.chat_cards(cx),
+            8 => self.folder_cards(cx),
             5 => self.extras_cards(cx),
             6 => self.custom_cards(cx),
             _ => {
                 let mut list = vec![
                     mac::section_title("SOCKS5 · MTProxy").into_any_element(),
                     mac::card(vec![
-                        div().px_3().py_2().child(Input::new(&self.proxy_input).appearance(false).bordered(false)).into_any_element(),
+                        mac::row_input(&self.proxy_input).into_any_element(),
                         mac::row()
                             .id("proxy-save")
                             .cursor_pointer()

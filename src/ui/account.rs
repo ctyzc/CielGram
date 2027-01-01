@@ -1,9 +1,10 @@
 //! Устройства, приватность и чёрный список: карточки в разделе «Конфиденциальность»,
 //! их страницы, кнопка в профиле и вопросы перед необратимым.
 
+use super::touch::Touch as _;
 use gpui_kit::{
     assets::IconName,
-    component::input::{Input, InputState},
+    component::input::InputState,
     *,
 };
 
@@ -32,8 +33,14 @@ pub(super) enum Page {
 struct Confirm {
     text: String,
     button: &'static str,
-    request: Request,
+    run: Answer,
+    /// Второй ответ вместо «Отмены». Вопрос с ним — не о необратимом.
+    other: Option<(&'static str, Answer)>,
+    /// Вопрос о том, что легко отменить: кнопка не красная.
+    calm: bool,
 }
+
+type Answer = std::rc::Rc<dyn Fn(&mut Cielgram, &mut Window, &mut Context<Cielgram>)>;
 
 pub(super) struct Account {
     pub state: State,
@@ -43,7 +50,7 @@ pub(super) struct Account {
     leaving: motion::Leaving<Confirm>,
     /// Значения уже спрошены, пока настройки открыты.
     asked: bool,
-    search: Entity<InputState>,
+    pub(super) search: Entity<InputState>,
 }
 
 impl Account {
@@ -69,7 +76,7 @@ impl Account {
     }
 }
 
-fn chevron_row(id: impl Into<ElementId>, title: &str, value: String) -> Stateful<Div> {
+pub(super) fn chevron_row(id: impl Into<ElementId>, title: &str, value: String) -> Stateful<Div> {
     mac::row()
         .id(id)
         .cursor_pointer()
@@ -86,7 +93,7 @@ fn chevron_row(id: impl Into<ElementId>, title: &str, value: String) -> Stateful
 }
 
 /// Маленькое действие справа в строке.
-fn small(id: impl Into<ElementId>, text: &str, color: u32) -> Stateful<Div> {
+pub(super) fn small(id: impl Into<ElementId>, text: &str, color: u32) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
@@ -95,7 +102,7 @@ fn small(id: impl Into<ElementId>, text: &str, color: u32) -> Stateful<Div> {
         .text_sm()
         .text_color(c(color))
         .cursor_pointer()
-        .hover(|s| s.bg(c(theme::DIALOG_ACTIVE)))
+        .wash(c(theme::DIALOG_ACTIVE))
         .child(text.to_string())
 }
 
@@ -119,7 +126,7 @@ fn refusal(state: &State, area: Area) -> Option<AnyElement> {
 }
 
 impl Cielgram {
-    fn account_request(&mut self, request: Request) {
+    pub(super) fn account_request(&mut self, request: Request) {
         let state = &mut self.account.state;
         let area = match &request {
             Request::Sessions => Area::Sessions,
@@ -141,6 +148,14 @@ impl Cielgram {
     }
 
     fn open_account(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(page, Page::Pick(..)) {
+            self.account.search.update(cx, |s, cx| s.set_value("", window, cx));
+        }
+        self.load_account_page(page, cx);
+    }
+
+    /// Открывает страницу и спрашивает для неё значения.
+    pub(super) fn load_account_page(&mut self, page: Page, cx: &mut Context<Self>) {
         self.account.page = Some(page);
         match page {
             Page::Devices => self.account_request(Request::Sessions),
@@ -150,17 +165,37 @@ impl Cielgram {
                     self.account_request(Request::Privacy { key: Key::FindByPhone });
                 }
             }
-            Page::Pick(..) => {
-                self.account.search.update(cx, |s, cx| s.set_value("", window, cx));
-                self.account_request(Request::Contacts);
-            }
+            Page::Pick(..) => self.account_request(Request::Contacts),
             Page::Blocked => self.account_request(Request::Blocked),
         }
         cx.notify();
     }
 
     fn ask(&mut self, text: String, button: &'static str, request: Request, cx: &mut Context<Self>) {
-        self.account.confirm = Some(Confirm { text, button, request });
+        self.ask_do(text, button, move |this, _, _| this.account_request(request.clone()), cx);
+    }
+
+    /// Вопрос, после которого делается `run`.
+    pub(super) fn ask_do(&mut self, text: String, button: &'static str, run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
+        self.account.confirm = Some(Confirm { text, button, run: std::rc::Rc::new(run), other: None, calm: false });
+        cx.notify();
+    }
+
+    /// То же о том, что можно тут же отменить.
+    pub(super) fn ask_calm(&mut self, text: String, button: &'static str, run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static, cx: &mut Context<Self>) {
+        self.ask_do(text, button, run, cx);
+        self.account.confirm.iter_mut().for_each(|c| c.calm = true);
+    }
+
+    /// Вопрос с двумя ответами: делаются оба, но по-разному. Esc — ничего не делать.
+    pub(super) fn ask_either(
+        &mut self,
+        text: String,
+        (button, run): (&'static str, impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static),
+        (other, instead): (&'static str, impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static),
+        cx: &mut Context<Self>,
+    ) {
+        self.account.confirm = Some(Confirm { text, button, run: std::rc::Rc::new(run), other: Some((other, std::rc::Rc::new(instead))), calm: true });
         cx.notify();
     }
 
@@ -208,7 +243,12 @@ impl Cielgram {
     /// Страница поверх раздела настроек.
     pub(super) fn account_pane(&mut self, page: Page, cx: &mut Context<Self>) -> Div {
         let (title, content) = match page {
-            Page::Devices => (tr("Устройства", "Devices"), self.devices_page(cx)),
+            Page::Devices => {
+                let mut list = self.devices_page(cx);
+                list.extend(self.session_days_card(cx));
+                list.extend(self.safety_note());
+                (tr("Устройства", "Devices"), list)
+            }
             Page::Key(key) => (key.title(), self.key_page(key, cx)),
             Page::Pick(key, allow) => (
                 if allow { tr("Всегда разрешать", "Always allow") } else { tr("Никогда не разрешать", "Never allow") },
@@ -228,13 +268,12 @@ impl Cielgram {
             .flex_col()
             .child(mac::page_header(
                 title,
-                mac::round_button("account-back", IconName::ChevronLeft, false).occlude().on_click(cx.listener(move |this, _, _, cx| {
+                mac::back_button("account-back").on_click(cx.listener(move |this, _, _, cx| {
                     this.account.page = back;
                     cx.notify();
                 })),
             ))
-            // Другая страница проявляется, как и разделы настроек.
-            .child(motion::enter(mac::page("account-page", content), ElementId::Name(format!("account-{page:?}").into()), theme::FADE, |el, t| el.opacity(t)))
+            .child(motion::slide_in(mac::page("account-page", content), ElementId::Name(format!("account-{page:?}").into())))
     }
 
     fn devices_page(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -414,7 +453,7 @@ impl Cielgram {
         let people = state.contacts.iter().flatten().map(|p| (Who::User(p.id), p.name.clone()));
         let taken = if allow { &rules.allow } else { &rules.deny };
         let found: Vec<(Who, String)> = people.chain(groups).filter(|(who, name)| !taken.contains(who) && name.to_lowercase().contains(&query)).take(200).collect();
-        out.push(mac::capsule().px_3().py_1().child(Input::new(&self.account.search).appearance(false).bordered(false)).into_any_element());
+        out.push(mac::capsule().px_3().py_1().child(mac::plain(&self.account.search)).into_any_element());
         if state.contacts.is_none() && out.len() == 1 {
             out.push(loading());
         }
@@ -492,6 +531,19 @@ impl Cielgram {
             self.account_request(Request::Status { chat });
         }
         let mut out = Vec::new();
+        // Тихо: человек об этом не узнаёт, его сообщения пропадают только здесь.
+        let hidden = self.filters.list.borrow().shadowed(chat);
+        let who = title.to_string();
+        out.push(
+            mac::card(vec![mac::row()
+                .id("profile-shadow")
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.set_shadow(chat, &who, !hidden, cx)))
+                .child(mac::label(tr("Скрывать сообщения", "Hide messages"), tr("Во всех группах, только у вас. Человек не узнает", "In all groups, only for you. The person will not know")))
+                .child(mac::switch(hidden))
+                .into_any_element()])
+            .into_any_element(),
+        );
         if let Some(Some(Some(blocked))) = self.account.state.status.get(&chat).copied() {
             let text = if blocked { tr("Разблокировать", "Unblock") } else { tr("Заблокировать", "Block") };
             let name = title.to_string();
@@ -523,21 +575,24 @@ impl Cielgram {
     /// Вопрос перед завершением сеанса и блокировкой.
     pub(super) fn account_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let now = self.account.confirm.clone();
-        let (confirm, shown, open) = self.account.leaving.sample("account-confirm", now, theme::BOX, window, cx)?;
-        let (text, button) = (confirm.text, confirm.button);
-        let lines = text.lines().map(|l| div().child(l.to_string()));
-        let card = mac::sheet(380.)
-            .child(div().w_full().flex().flex_col().gap_1().text_center().children(lines))
-            .child(mac::primary("acc-confirm-yes", button).on_click(cx.listener(|this, _, _, cx| {
+        let (confirm, shown, open) = self.account.leaving.sample("account-confirm", now, theme::CONFIRM_IN, window, cx)?;
+        let (text, button, calm, other) = (confirm.text, confirm.button, confirm.calm, confirm.other.map(|(label, _)| label));
+        let card = mac::confirm(
+            &text,
+            if calm { mac::primary("acc-confirm-yes", button) } else { mac::danger("acc-confirm-yes", button) }.on_click(cx.listener(|this, _, window, cx| {
                 if let Some(confirm) = this.account.confirm.take() {
-                    this.account_request(confirm.request);
+                    (confirm.run)(this, window, cx);
                 }
                 cx.notify();
-            })))
-            .child(mac::link("acc-confirm-no", tr("Отмена", "Cancel")).on_click(cx.listener(|this, _, _, cx| {
-                this.account.dismiss();
+            })),
+            mac::cancel("acc-confirm-no", other.unwrap_or(tr("Отмена", "Cancel"))).on_click(cx.listener(|this, _, window, cx| {
+                if let Some((_, instead)) = this.account.confirm.take().and_then(|c| c.other) {
+                    instead(this, window, cx);
+                }
                 cx.notify();
-            })));
+            })),
+            shown,
+        );
         let dialog = deferred(mac::overlay_at(card, shown)).with_priority(8).into_any_element();
         Some(motion::layer(dialog, open))
     }

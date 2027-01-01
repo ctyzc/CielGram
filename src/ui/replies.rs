@@ -1,5 +1,6 @@
 //! Чат «Ответы» в окне: название группы в цитате и кнопка «Посмотреть в чате».
 
+use super::touch::Touch as _;
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{assets::IconName, *};
@@ -33,7 +34,7 @@ pub(super) fn bar(id: i32, weak: &WeakEntity<Cielgram>) -> AnyElement {
         .text_sm()
         .text_color(c(theme::DIALOG_TEXT))
         .cursor_pointer()
-        .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+        .wash(c(theme::DIALOG_OVER))
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             cx.stop_propagation();
             weak.update(cx, |this, cx| this.view_in_chat(id, cx)).ok();
@@ -78,7 +79,12 @@ impl Cielgram {
                     self.scroller.update(cx, |s, cx| s.remeasure(cx));
                 }
             }
-            Reply::Open { found, msg, topic } => {
+            Reply::Open { found, msg, topic, post } => {
+                // Комментарий открывается под постом канала, остальное — в самой группе.
+                let (found, post) = match post {
+                    Some((channel, post)) => (channel, Some(post)),
+                    None => (found, None),
+                };
                 let id = found.chat.id;
                 self.add_found(*found);
                 // Ответ мог опоздать: пока его ждали, ушли в другой чат или открыли окно.
@@ -86,8 +92,11 @@ impl Cielgram {
                 if !super::find::answer_wanted(self.asked.take(), self.selected, busy) {
                     return;
                 }
-                self.contacts_open = false;
-                if self.is_forum(id) {
+                self.show_chats();
+                if let Some(post) = post {
+                    self.open_chat(id, window, cx);
+                    self.open_comment(id, post, msg, window, cx);
+                } else if self.is_forum(id) {
                     self.open_chat(id, window, cx);
                     self.jump_to_topic(id, topic, msg, window, cx);
                 } else {

@@ -4,6 +4,63 @@ use crate::lang::tr;
 use crate::model::{MediaInfo, MediaKind};
 use grammers_client::tl::enums::{MessageAction as A, MessageMedia as M, PhoneCallDiscardReason as R};
 
+/// Сведения для «Подробностей» и фильтров; `None` — рассказать нечего.
+pub(super) fn about(message: &grammers_client::tl::enums::Message) -> Option<Box<crate::model::About>> {
+    use grammers_client::tl::enums as e;
+    if let e::Message::Service(raw) = message {
+        let happened = match raw.action {
+            A::PinMessage => crate::model::Happened::Pinned,
+            A::ContactSignUp => crate::model::Happened::SignedUp,
+            _ => return None,
+        };
+        return Some(Box::new(crate::model::About { happened: Some(happened), ..Default::default() }));
+    }
+    let e::Message::Message(raw) = message else { return None };
+    let mut a = crate::model::About { edited_at: raw.edit_date.filter(|_| !raw.edit_hide).map_or(0, i64::from), ..Default::default() };
+    if let Some(e::MessageFwdHeader::Header(h)) = &raw.fwd_from {
+        a.origin = h.from_id.as_ref().map_or(0, |p| super::faces::peer_id(p).bot_api_dialog_id_unchecked());
+        a.origin_at = i64::from(h.date);
+    }
+    match &raw.media {
+        Some(e::MessageMedia::Photo(m)) => {
+            if let Some(e::Photo::Photo(p)) = &m.photo {
+                a.dc = p.dc_id;
+                a.mime = "image/jpeg".into();
+                for s in &p.sizes {
+                    let (w, h, size) = match s {
+                        e::PhotoSize::Size(x) => (x.w, x.h, x.size),
+                        e::PhotoSize::Progressive(x) => (x.w, x.h, x.sizes.iter().copied().max().unwrap_or(0)),
+                        _ => continue,
+                    };
+                    if i64::from(w) * i64::from(h) > i64::from(a.w) * i64::from(a.h) {
+                        (a.w, a.h, a.size) = (w, h, i64::from(size));
+                    }
+                }
+            }
+        }
+        Some(e::MessageMedia::Document(m)) => {
+            if let Some(e::Document::Document(d)) = &m.document {
+                (a.dc, a.mime, a.size) = (d.dc_id, d.mime_type.clone(), d.size);
+                let mut seconds = 0.;
+                for x in &d.attributes {
+                    match x {
+                        e::DocumentAttribute::Filename(x) => a.file = x.file_name.clone(),
+                        e::DocumentAttribute::Video(x) => (a.w, a.h, seconds) = (x.w, x.h, x.duration),
+                        e::DocumentAttribute::ImageSize(x) => (a.w, a.h) = (x.w, x.h),
+                        e::DocumentAttribute::Audio(x) => seconds = f64::from(x.duration),
+                        _ => {}
+                    }
+                }
+                if seconds > 0. {
+                    a.bitrate = (d.size as f64 * 8. / seconds) as i64;
+                }
+            }
+        }
+        _ => {}
+    }
+    (a != crate::model::About::default()).then(|| Box::new(a))
+}
+
 /// Что написать вместо вложения, которое не умеем показать. `None` — показывать нечего:
 /// это карточка ссылки или пустое место, либо вложение рисуется другим кодом.
 pub(super) fn unsupported(media: &M) -> Option<String> {
@@ -22,7 +79,7 @@ pub(super) fn unsupported(media: &M) -> Option<String> {
         M::VideoStream(_) => tr("Трансляция", "Live stream").to_string(),
         _ => tr("Вложение нового вида", "A new kind of attachment").to_string(),
     };
-    Some(tf!("{what}\ncielgram это не показывает: откройте в официальном Telegram", "{what}\ncielgram cannot show this: open it in the official Telegram"))
+    Some(tf!("{what}\nCielGram это не показывает: откройте в официальном Telegram", "{what}\nCielGram cannot show this: open it in the official Telegram"))
 }
 
 /// Звонок как вложение: по нему рисуется пузырь, а не служебная строка.
@@ -33,7 +90,7 @@ pub(super) fn call(a: &A) -> Option<MediaInfo> {
         Some(R::Busy) => "busy",
         _ => "",
     };
-    Some(MediaInfo { kind: MediaKind::Call, label: label.into(), size: 0, w: 0, h: 0, duration: c.duration.unwrap_or(0), animated: c.video, poll: None, waveform: Vec::new(), round: false, unplayed: false })
+    Some(MediaInfo { kind: MediaKind::Call, label: label.into(), size: 0, w: 0, h: 0, duration: c.duration.unwrap_or(0), animated: c.video, poll: None, waveform: Vec::new(), round: false, unplayed: false, card: None, spoiler: false, once: 0 })
 }
 
 pub(super) fn service_text(a: &A, who: &str) -> String {
@@ -51,6 +108,15 @@ pub(super) fn service_text(a: &A, who: &str) -> String {
         A::TopicCreate(t) => tf!("{who} создал(а) тему «{}»", "{who} created the topic “{}”", t.title),
         A::TopicEdit(_) => tf!("{who} изменил(а) тему", "{who} changed a topic"),
         A::SetMessagesTtl(_) => tf!("{who} изменил(а) автоудаление сообщений", "{who} changed auto-delete"),
+        A::TodoCompletions(t) if t.completed.is_empty() => tf!("{who} снял(а) отметку с задачи", "{who} marked a task as not done"),
+        A::TodoCompletions(_) => tf!("{who} выполнил(а) задачу", "{who} completed a task"),
+        A::TodoAppendTasks(t) => match t.list.as_slice() {
+            [grammers_client::tl::enums::TodoItem::Item(i)] => {
+                let grammers_client::tl::enums::TextWithEntities::Entities(title) = &i.title;
+                tf!("{who} добавил(а) задачу «{}»", "{who} added the task “{}”", title.text)
+            }
+            many => tf!("{who} добавил(а) задачи: {}", "{who} added tasks: {}", many.len()),
+        },
         A::PhoneCall(c) => match (&c.reason, c.duration) {
             (Some(R::Missed), _) => tr("Пропущенный звонок", "Missed call").to_string(),
             (Some(R::Busy), _) => tr("Звонок: занято", "Call: busy").to_string(),

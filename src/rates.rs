@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 
@@ -68,21 +67,9 @@ fn read(body: &str, now: i64) -> Result<Rate> {
     Ok(Rate { rate: a.rate, date: a.date, asked: now })
 }
 
-/// Блокирующий запрос одного курса. Прокси из настроек действует и здесь.
+/// Блокирующий запрос одного курса.
 pub fn fetch(from: &str, to: &str, now: i64) -> Result<Rate> {
-    let mut config = ureq::Agent::config_builder().https_only(true).timeout_global(Some(Duration::from_secs(20))).user_agent("cielgram");
-    let proxy = crate::settings::proxy();
-    // MTProxy пропускает только Telegram, а мимо прокси не ходим.
-    if crate::mtproxy::is_link(&proxy) {
-        anyhow::bail!(crate::lang::tr("через MTProxy доступен только Telegram", "only Telegram is reachable through MTProxy"));
-    }
-    if !proxy.is_empty() {
-        let proxy = proxy.replacen("socks5://", "socks5h://", 1);
-        config = config.proxy(Some(ureq::Proxy::new(&proxy)?));
-    }
-    let agent: ureq::Agent = config.build().into();
-    let mut answer = agent.get(format!("https://api.frankfurter.dev/v2/rate/{from}/{to}")).call()?;
-    read(&answer.body_mut().with_config().limit(4096).read_to_string()?, now)
+    read(&crate::web::get(&format!("https://api.frankfurter.dev/v2/rate/{from}/{to}"), 4096)?, now)
 }
 
 #[cfg(test)]

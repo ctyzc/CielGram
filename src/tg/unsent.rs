@@ -8,7 +8,7 @@ static COUNT: AtomicUsize = AtomicUsize::new(0);
 
 /// Команды, которые пропадут, если закрыть программу до их выполнения.
 pub fn counts(cmd: &Cmd) -> bool {
-    matches!(cmd, Cmd::Send { .. } | Cmd::Forward { .. } | Cmd::ForwardMany { .. } | Cmd::SendSticker { .. } | Cmd::SendFiles { .. } | Cmd::SendVoice { .. })
+    matches!(cmd, Cmd::Send { .. } | Cmd::Forward { .. } | Cmd::ForwardMany { .. } | Cmd::SendSticker { .. } | Cmd::SendFiles { .. } | Cmd::SendVoice { .. } | Cmd::Card(crate::cards::Request::Contact { .. } | crate::cards::Request::Place { .. } | crate::cards::Request::Dice { .. }) | Cmd::Inline(crate::inline::Request::Send { .. }))
 }
 
 /// Окно отдало команду потоку Telegram.
@@ -50,7 +50,7 @@ mod tests {
 
     #[test]
     fn what_was_sent_counts_until_it_is_done() {
-        let send = Cmd::Send { chat: 1, text: "a".into(), reply_to: None, quote: None };
+        let send = Cmd::Send { chat: 1, text: "a".into(), reply_to: None, quote: None, plain: false };
         assert!(!counts(&Cmd::OpenChat(1)));
         let before = count();
         queued(&send);

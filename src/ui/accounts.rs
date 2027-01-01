@@ -2,12 +2,13 @@
 //! аккаунт: старый поток Telegram останавливается, а экран и всё его состояние создаются заново.
 //! Черновики переживают переключение здесь, а неоткрытые аккаунты слушает `tg::background`.
 
+use super::touch::Touch as _;
 use std::collections::HashMap;
 
 use crate::lang::tr;
 use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
 
-use super::{Cielgram, mac};
+use super::{Cielgram, mac, motion};
 use crate::accounts::{self, Account, Accounts};
 use crate::calls::engine::Update as Call;
 use crate::model::{Cmd, Drafts};
@@ -31,12 +32,12 @@ impl EventEmitter<Action> for Cielgram {}
 pub(super) struct Bar {
     /// Где лежат папки аккаунтов (`None` в демо): оттуда берутся их фото.
     root: Option<std::path::PathBuf>,
-    list: Vec<Account>,
+    pub(super) list: Vec<Account>,
     current: u32,
     /// Непрочитанные неоткрытых аккаунтов.
     unread: HashMap<u32, u32>,
     /// Спрашиваем, точно ли выйти.
-    leaving: bool,
+    pub(super) leaving: bool,
     /// Нажали «Выйти», ждём ответ сервера.
     pending: bool,
     /// Нажали другой аккаунт (`Some(номер)`) или «Добавить» (`None`) во время звонка: спрашиваем.
@@ -82,7 +83,7 @@ fn warning(in_call: bool, uploading: bool, unsent: usize, saving: bool) -> Optio
     }
 }
 
-type Saved = (Drafts, HashMap<(i64, i32), String>);
+type Saved = (Drafts, Drafts<(i64, i32)>);
 
 struct Watcher {
     id: u32,
@@ -106,6 +107,9 @@ pub struct Shell {
     /// Щелчок по уведомлению другого аккаунта: открыть этот чат, когда переключимся.
     opening: Option<(u32, i64)>,
     _clicks: Task<()>,
+    /// Ссылки `tg://` из браузера.
+    _links: Task<()>,
+    pub(super) lock: super::lock::Lock,
 }
 
 /// Куда вести щелчок по уведомлению.
@@ -115,6 +119,8 @@ enum Click {
     Switch(u32, i64),
     /// «Выход» из меню трея, пока не всё отправлено.
     Quit,
+    /// Меню трея переключило режим.
+    Redraw,
     /// Из этого аккаунта уже вышли.
     Nowhere,
 }
@@ -122,6 +128,8 @@ enum Click {
 fn route(current: u32, list: &[Account], account: u32, chat: i64) -> Click {
     if chat == crate::tray::QUIT_ASKED {
         Click::Quit
+    } else if chat == crate::tray::MODES_CHANGED {
+        Click::Redraw
     } else if account == current {
         Click::Here(chat)
     } else if list.iter().any(|a| a.id == account) {
@@ -145,7 +153,36 @@ impl Shell {
                 }
             }
         });
-        let mut shell = Self { accounts, current, view: None, stopper: None, error: None, watchers: Vec::new(), unread, drafts: HashMap::new(), calls: HashMap::new(), opening: None, _clicks };
+        let links = crate::shell_link::links();
+        let _links = cx.spawn_in(window, async move |this, cx| {
+            while let Ok(link) = links.recv().await {
+                // Пока окно закрыто кодом или вход не готов, ссылка ждёт.
+                loop {
+                    let ready = this.update(cx, |this, cx| !crate::passcode::locked() && this.view.as_ref().is_some_and(|(v, _)| v.read(cx).signed_in()));
+                    match ready {
+                        Ok(true) => break,
+                        Ok(false) => cx.background_executor().timer(std::time::Duration::from_millis(500)).await,
+                        Err(_) => return,
+                    }
+                }
+                let opened = this.update_in(cx, |this, window, cx| {
+                    crate::tray::show_main();
+                    if let Some((view, _)) = &this.view {
+                        view.update(cx, |view, cx| view.open_link(&link, window, cx));
+                    }
+                });
+                if opened.is_err() {
+                    break;
+                }
+            }
+        });
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(RawWindowHandle::Win32(h)) = HasWindowHandle::window_handle(window).map(|h| h.as_raw()) {
+            crate::tray::set_main(h.hwnd.get());
+        }
+        crate::appicon::apply();
+        let lock = super::lock::Lock::new(window, cx);
+        let mut shell = Self { accounts, current, view: None, stopper: None, error: None, watchers: Vec::new(), unread, drafts: HashMap::new(), calls: HashMap::new(), opening: None, _clicks, _links, lock };
         shell.open(current, window, cx);
         shell
     }
@@ -178,8 +215,17 @@ impl Shell {
                 }),
                 None => cx.quit(),
             },
+            Click::Redraw => {
+                if let Some((view, _)) = &self.view {
+                    view.update(cx, |_, cx| cx.notify());
+                }
+            }
             Click::Nowhere => {}
         }
+    }
+
+    pub(super) fn screen(&self) -> Option<Entity<Cielgram>> {
+        self.view.as_ref().map(|(view, _)| view.clone())
     }
 
     /// Крестик окна, пока не всё отправлено: спрашивает открытый аккаунт.
@@ -218,7 +264,7 @@ impl Shell {
         }
         // Число на значке в трее — по открытому аккаунту.
         let shown = view.read(cx);
-        crate::tray::badge(crate::badges::total(&shown.chats, &shown.mentions));
+        shown.show_badge();
         self.view = Some((view, subscription));
         self.unread.remove(&id);
         self.watch_others(cx);
@@ -256,7 +302,7 @@ impl Shell {
                     let text = tr("Входящий звонок. Нажмите, чтобы переключиться", "Incoming call. Click to switch").to_string();
                     let (name, body) = crate::privacy::notification(crate::privacy::on(), name, text);
                     let account = self.accounts.list().iter().find(|a| a.id == id).map(title).unwrap_or_default();
-                    crate::tray::notify_for(id, user, &format!("{name} → {account}"), &body);
+                    crate::tray::post(crate::tray::Note { account: id, chat: user, title: format!("{name} → {account}"), sender: None, text: body, silent: false, tone: None });
                 }
             }
             Watch::Missed { call } => {
@@ -266,14 +312,17 @@ impl Shell {
                 self.unread.insert(id, count);
                 self.refresh(cx);
             }
-            Watch::Message { id: chat_id, chat, text } => {
-                if crate::settings::flash() {
+            Watch::Message { id: chat_id, chat, text, silent, tone } => {
+                if !crate::alerts::get().other_accounts {
+                    return;
+                }
+                if crate::settings::flash() && !silent {
                     super::flash_if_unfocused();
                 }
                 if crate::settings::notify() {
                     let (name, body) = crate::privacy::notification(crate::privacy::on(), chat, text);
                     let account = self.accounts.list().iter().find(|a| a.id == id).map(title).unwrap_or_default();
-                    crate::tray::notify_for(id, chat_id, &format!("{name} → {account}"), &body);
+                    crate::tray::post(crate::tray::Note { account: id, chat: chat_id, title: format!("{name} → {account}"), sender: None, text: body, silent, tone });
                 }
             }
         }
@@ -333,6 +382,7 @@ impl Shell {
                 view.keep_draft(cx);
                 view.flush_read();
                 view.close_mini_app();
+                view.close_apart(cx);
                 (std::mem::take(&mut view.drafts), std::mem::take(&mut view.forum.drafts))
             });
             self.drafts.insert(old, saved);
@@ -382,8 +432,11 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let screen = div().relative().size_full().bg(c(theme::BACKDROP));
+        if crate::passcode::locked() {
+            return screen.child(self.lock_screen(window, cx));
+        }
         let screen = match &self.view {
             Some((view, _)) => screen.child(view.clone()),
             None => screen.flex().items_center().justify_center().text_color(c(theme::SUB)).child(tr("Переключаемся…", "Switching…")),
@@ -396,42 +449,28 @@ fn account_row(id: (&'static str, usize)) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
-        .mx_2()
-        .px_3()
-        .py_2()
+        .mx(px(12.))
+        .px(px(12.))
+        .h(px(theme::SETTING_ROW))
         .flex()
         .items_center()
-        .gap_3()
-        .rounded(px(theme::R_BOX))
+        .gap(px(12.))
+        .text_size(theme::text(theme::T_SETTING))
+        .rounded_full()
         .cursor_pointer()
-        .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+        .wash(c(theme::DIALOG_OVER))
 }
 
 impl Cielgram {
     /// Верх боковой панели настроек: открытый аккаунт, остальные и добавление, как в Telegram для macOS.
     pub(super) fn account_profile(&self, cx: &mut Context<Self>) -> Div {
         let current = self.accounts.current;
-        let name = self
-            .accounts
-            .list
-            .iter()
-            .find(|a| a.id == current)
-            .map_or_else(|| tr("Новый аккаунт", "New account").to_string(), title);
-        let head = div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_2()
-            .px_3()
-            .pb_2()
-            .child(mac::avatar(i64::from(current), &name, self.account_photo(current), 72.))
-            .child(div().max_w_full().truncate().font_weight(FontWeight::SEMIBOLD).child(name));
         let others = self.accounts.list.iter().filter(|a| a.id != current).map(|account| {
             let id = account.id;
             let label = title(account);
             let unread = self.accounts.unread.get(&id).copied().unwrap_or(0);
             account_row(("account", id as usize))
-                .child(mac::avatar(i64::from(id), &label, self.account_photo(id), 26.))
+                .child(mac::avatar(i64::from(id), &label, self.account_photo(id), 24.))
                 .child(div().flex_1().min_w_0().truncate().child(label))
                 .when(unread > 0, |d| {
                     d.child(div().px_2().rounded_full().text_xs().bg(c(theme::out_bg())).text_color(c(theme::out_fg())).child(unread.to_string()))
@@ -442,12 +481,11 @@ impl Cielgram {
             .flex_none()
             .flex()
             .flex_col()
-            .gap_1()
-            .child(head)
+            .pt_1()
             .children(others)
             .child(
                 account_row(("account-add", 0))
-                    .child(div().size(px(26.)).flex().items_center().justify_center().child(mac::icon(IconName::Plus, 18., theme::SUB)))
+                    .child(div().size(px(24.)).flex().items_center().justify_center().child(mac::icon(IconName::Plus, 18., theme::SUB)))
                     .child(tr("Добавить аккаунт", "Add account"))
                     .on_click(cx.listener(|this, _, _, cx| this.switch_to(None, cx))),
             )
@@ -473,7 +511,6 @@ impl Cielgram {
                             })),
                     )
             }))
-            .child(div().h(px(1.)).mx_3().my_1().bg(c(theme::BORDER)))
     }
 
     /// Фото аккаунта для списка. У открытого — то же, что в строке профиля, как только оно пришло.
@@ -492,7 +529,7 @@ impl Cielgram {
 
     /// Что оборвётся при переключении.
     fn interrupted(&self) -> Option<&'static str> {
-        warning(self.in_call(), tg::uploading(), tg::unsent::count(), crate::stream::saving())
+        warning(self.in_call() || self.in_hall(), tg::uploading(), tg::unsent::count(), crate::stream::saving())
     }
 
     /// Другой аккаунт или новый. Если что-то оборвётся, сначала спрашиваем.
@@ -505,46 +542,63 @@ impl Cielgram {
         }
     }
 
-    /// Низ боковой панели настроек: выход из открытого аккаунта с подтверждением.
+    /// Низ страницы «Мой профиль»: ещё один аккаунт и выход из открытого.
     pub(super) fn account_leave(&mut self, cx: &mut Context<Self>) -> Div {
         let current = self.accounts.current;
-        let out = div().flex_none().flex().flex_col().gap_1().child(div().h(px(1.)).mx_3().my_1().bg(c(theme::BORDER)));
-        let Some(name) = self.accounts.list.iter().find(|a| a.id == current).map(title) else { return out };
-        let out = out.children(self.accounts.note.clone().map(|note| div().px_5().text_sm().text_color(c(theme::RED)).child(note)));
-        if self.accounts.pending {
-            return out.child(div().px_5().text_sm().text_color(c(theme::SUB)).child(tr("Выходим…", "Signing out…")));
+        let out = div().flex_none().flex().flex_col().gap_2().pt_4();
+        if !self.accounts.list.iter().any(|a| a.id == current) {
+            return out;
         }
-        if !self.accounts.leaving {
-            return out.child(
-                account_row(("account-leave", 0))
-                    .text_color(c(theme::RED))
-                    .child(tr("Выйти из этого аккаунта…", "Sign out of this account…"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.accounts.leaving = true;
-                        this.accounts.note = None;
-                        cx.notify();
-                    })),
-            );
-        }
-        out.child(div().px_5().text_sm().text_color(c(theme::FG)).child(tf!(
+        let add = mac::row()
+            .id("account-add-card")
+            .cursor_pointer()
+            .child(mac::label(tr("Добавить аккаунт", "Add account"), ""))
+            .on_click(cx.listener(|this, _, _, cx| this.switch_to(None, cx)));
+        let leave = if self.accounts.pending {
+            mac::row().id("account-leaving").text_color(c(theme::SUB)).child(mac::label(tr("Выходим…", "Signing out…"), ""))
+        } else {
+            mac::row()
+                .id("account-leave")
+                .cursor_pointer()
+                .text_color(c(theme::RED))
+                .child(mac::label(tr("Выйти из этого аккаунта…", "Sign out of this account…"), ""))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.accounts.leaving = true;
+                    this.accounts.note = None;
+                    cx.notify();
+                }))
+        };
+        out.children(self.accounts.note.clone().map(|note| mac::note(&note).text_color(c(theme::RED))))
+            .child(mac::card(vec![add.into_any_element(), leave.into_any_element()]))
+    }
+
+    /// Вопрос перед выходом из аккаунта.
+    pub(super) fn leave_confirm(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let current = self.accounts.current;
+        let name = self.accounts.list.iter().find(|a| a.id == current).map(title);
+        let now = self.accounts.leaving.then_some(name).flatten();
+        let (name, shown, open) = self.motion.sign_out.sample("sign-out", now, theme::CONFIRM_IN, window, cx)?;
+        let text = tf!(
             "Выйти из «{name}»? Его сессия и сохранённые на этом компьютере удалённые сообщения будут стёрты. Остальные аккаунты не тронутся.",
             "Sign out of “{name}”? Its session and the deleted messages kept on this computer will be erased. Other accounts stay as they are."
-        )))
-        .child(
-            div()
-                .flex()
-                .gap_2()
-                .px_5()
-                .child(self.pill("account-leave-yes", tr("Выйти", "Sign out"), cx, |this, window, cx| this.sign_out(window, cx)))
-                .child(self.pill("account-leave-no", tr("Отмена", "Cancel"), cx, |this, _, cx| {
-                    this.accounts.leaving = false;
-                    cx.notify();
-                })),
-        )
+        );
+        let card = mac::confirm(
+            &text,
+            mac::danger("account-leave-yes", tr("Выйти", "Sign out")).on_click(cx.listener(|this, _, window, cx| this.sign_out(window, cx))),
+            mac::cancel("account-leave-no", tr("Отмена", "Cancel")).on_click(cx.listener(|this, _, _, cx| {
+                this.accounts.leaving = false;
+                cx.notify();
+            })),
+            shown,
+        );
+        Some(motion::layer(deferred(mac::overlay_at(card, shown)).with_priority(8).into_any_element(), open))
     }
 
     fn sign_out(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.accounts.leaving = false;
+        // Второй щелчок по гаснущему окну не выходит ещё раз.
+        if !std::mem::take(&mut self.accounts.leaving) {
+            return;
+        }
         if std::env::var_os("CIEL_DEMO").is_some() {
             cx.emit(Action::SignedOut);
             return;
@@ -569,7 +623,7 @@ impl Cielgram {
         let other = self.accounts.list.iter().find(|a| a.id != current)?;
         let (id, label) = (other.id, title(other));
         let label = tf!("← Вернуться: {label}", "← Back to {label}");
-        Some(div().absolute().top(px(16.)).left(px(16.)).child(self.pill("account-back", &label, cx, move |_, _, cx| cx.emit(Action::Switch(id)))))
+        Some(div().absolute().top(px(48.)).left(px(16.)).child(self.pill("account-back", &label, cx, move |_, _, cx| cx.emit(Action::Switch(id)))))
     }
 }
 

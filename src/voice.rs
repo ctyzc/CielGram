@@ -63,6 +63,24 @@ impl Recorder {
         out
     }
 
+    /// Записанное с отсчёта `from`, уже с частотой `rate`: им пользуются, пока запись идёт.
+    pub fn since(&self, from: usize, rate: u32) -> Vec<f32> {
+        let c = lock(&self.captured);
+        if c.rate == 0 {
+            return Vec::new();
+        }
+        let step = f64::from(c.rate) / f64::from(rate);
+        (from..)
+            .map_while(|i| {
+                let at = i as f64 * step;
+                let (a, part) = (at as usize, at.fract() as f32);
+                // Соседнего отсчёта ещё нет: дождёмся следующего раза.
+                let (x, y) = (*c.samples.get(a)?, *c.samples.get(a + 1)?);
+                Some(x + (y - x) * part)
+            })
+            .collect()
+    }
+
     pub fn error(&self) -> Option<String> {
         lock(&self.captured).error.clone()
     }
@@ -251,7 +269,7 @@ pub fn save(samples: Vec<f32>, rate: u32) -> anyhow::Result<Voice> {
         std::fs::create_dir_all(dir)?;
     }
     crate::vault::write(&path, &ogg_opus(&samples)?)?;
-    Ok(Voice { path, seconds: seconds.round().max(1.0) as u32, waveform: waveform(&samples) })
+    Ok(Voice { path, seconds: seconds.round().max(1.0) as u32, waveform: waveform(&samples), round: None })
 }
 
 #[cfg(test)]

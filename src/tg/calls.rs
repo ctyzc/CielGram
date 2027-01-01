@@ -8,8 +8,11 @@ use tokio::sync::mpsc;
 
 use super::{Refs, Tx};
 use crate::{
+    camera,
     calls::{
+        picture::{self, Face, Picture},
         Request, Stage, View,
+        group,
         engine::{self, Agreed, Dh, Endpoint, Input, Peer, Server, Sound, Update, Why},
     },
     lang::tr,
@@ -108,13 +111,13 @@ impl Server for Telegram {
         }
     }
 
-    async fn request(&self, user: i64, g_a_hash: Vec<u8>, versions: Vec<String>) -> anyhow::Result<Peer> {
+    async fn request(&self, user: i64, video: bool, g_a_hash: Vec<u8>, versions: Vec<String>) -> anyhow::Result<Peer> {
         let peer = self.refs.lock().ok().and_then(|r| r.get(&user).copied());
         let peer = peer.ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
         let mut random = [0; 4];
         getrandom::fill(&mut random).map_err(|e| anyhow::anyhow!("{e}"))?;
         let call = tl::functions::phone::RequestCall {
-            video: false,
+            video,
             user_id: peer.into(),
             random_id: i32::from_le_bytes(random),
             g_a_hash,
@@ -207,7 +210,7 @@ pub(super) fn update(u: &tl::enums::Update) -> Option<Update> {
 }
 
 /// Ядро звонков этого запуска: о выходе оно должно узнать из любого потока.
-static ENGINE: std::sync::Mutex<Option<mpsc::UnboundedSender<Input>>> = std::sync::Mutex::new(None);
+static ENGINE: std::sync::Mutex<Option<Calls>> = std::sync::Mutex::new(None);
 
 /// Перед выходом из программы: положить трубку и освободить микрофон. Ждёт недолго.
 pub fn before_exit() {
@@ -217,43 +220,64 @@ pub fn before_exit() {
     let mut slot = ENGINE.lock().unwrap_or_else(|e| e.into_inner());
     let Some(engine) = slot.take() else { return };
     let (done, wait) = std::sync::mpsc::channel();
-    if engine.send(Input::Shutdown(done)).is_ok() {
+    let asked = [engine.one.send(Input::Shutdown(done.clone())).is_ok(), engine.group.send(group::Input::Shutdown(done)).is_ok()];
+    for _ in asked.into_iter().filter(|a| *a) {
         // Обычно это мгновенно. Долго бывает на первом звонке, пока библиотека проверяет
         // кодировщики: выйти посреди этой проверки значит упасть. Окно к этому времени уже закрыто.
         let _ = wait.recv_timeout(Duration::from_secs(15));
     }
 }
 
-/// Связь с ядром звонков, которое живёт в своём потоке.
-pub(super) struct Calls(mpsc::UnboundedSender<Input>);
+/// Связь с ядрами звонков, личных и групповых: они живут в одном своём потоке.
+#[derive(Clone)]
+pub(super) struct Calls {
+    one: mpsc::UnboundedSender<Input>,
+    group: mpsc::UnboundedSender<group::Input>,
+}
 
 impl Calls {
     pub(super) fn spawn(client: Client, tx: Tx, refs: Refs) -> Self {
-        let (send, recv) = mpsc::unbounded_channel();
+        let (one, recv) = mpsc::unbounded_channel();
+        let (group, group_recv) = mpsc::unbounded_channel();
+        let host = Arc::new(super::group_calls::Telegram { client: client.clone(), refs: refs.clone(), tx: tx.clone() });
+        let rooms = tx.clone();
         let server = Arc::new(Telegram { client, refs });
         let started = std::thread::Builder::new().name("calls".into()).spawn(move || {
             let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
-            rt.block_on(engine::run(server, Sound::Devices, recv, move |view| {
+            let halls = group::run(host, Sound::Devices, group_recv, move |room| {
+                let _ = rooms.try_send(Event::Talk(room));
+            });
+            let calls = engine::run(server, Sound::Devices, recv, move |view| {
                 let way = if view.outgoing { "out" } else { "in" };
                 log(&format!("{way} {:?} {}", view.stage, view.trouble.as_deref().unwrap_or_default()));
                 let _ = tx.try_send(Event::Call(view));
-            }));
+            });
+            rt.block_on(async { tokio::join!(calls, halls) });
         });
         if let Err(e) = started {
             eprintln!("calls: {e}");
         }
+        let both = Self { one, group };
         if let Ok(mut engine) = ENGINE.lock() {
-            *engine = Some(send.clone());
+            *engine = Some(both.clone());
         }
-        Self(send)
+        both
     }
 
     pub(super) fn request(&self, r: Request) {
-        let _ = self.0.send(Input::Request(r));
+        let _ = self.one.send(Input::Request(r));
     }
 
     pub(super) fn update(&self, u: Update) {
-        let _ = self.0.send(Input::Update(u));
+        let _ = self.one.send(Input::Update(u));
+    }
+
+    pub(super) fn ask(&self, a: group::Ask) {
+        let _ = self.group.send(group::Input::Ask(a));
+    }
+
+    pub(super) fn news(&self, n: group::News) {
+        let _ = self.group.send(group::Input::News(n));
     }
 
     /// Перед выходом: положить трубку, но долго не ждать.
@@ -265,15 +289,18 @@ impl Calls {
 #[cfg(test)]
 mod exit_tests {
     // Не `*`: вместе с ним пришёл бы макрос `test` из gpui.
-    use super::{ENGINE, Input, before_exit};
+    use super::{Calls, ENGINE, Input, before_exit, group};
     use std::time::{Duration, Instant};
 
     #[test]
     fn a_second_exit_path_waits_for_the_first() {
-        let (send, mut recv) = tokio::sync::mpsc::unbounded_channel();
-        *ENGINE.lock().unwrap() = Some(send);
+        let (one, mut recv) = tokio::sync::mpsc::unbounded_channel();
+        let (send, mut group_recv) = tokio::sync::mpsc::unbounded_channel();
+        *ENGINE.lock().unwrap() = Some(Calls { one, group: send });
         let first = std::thread::spawn(before_exit);
         let Some(Input::Shutdown(done)) = recv.blocking_recv() else { panic!("no shutdown") };
+        let Some(group::Input::Shutdown(also)) = group_recv.blocking_recv() else { panic!("no shutdown of the voice chat") };
+        also.send(()).unwrap();
         let started = Instant::now();
         let answer = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(200));
@@ -286,17 +313,19 @@ mod exit_tests {
     }
 }
 
-/// Звонки демо-режима: ничего никуда не шлётся и устройства не открываются.
+/// Звонки демо-режима: ничего никуда не шлётся и устройства не открываются, обе камеры нарисованы.
 #[derive(Default)]
 pub(super) struct Demo {
     view: Option<View>,
     calls: u64,
+    near: Option<camera::Feed>,
+    far: Option<camera::Feed>,
 }
 
 impl Demo {
-    fn view(&mut self, user: i64, outgoing: bool, stage: Stage) -> View {
+    fn view(&mut self, user: i64, outgoing: bool, video: bool, stage: Stage) -> View {
         self.calls += 1;
-        View { call: self.calls, user, outgoing, video: false, stage, emojis: String::new(), muted: false, since: None, trouble: None, other: None }
+        View { call: self.calls, user, outgoing, video, camera: false, seen: false, screen: false, faces: Default::default(), stage, emojis: String::new(), muted: false, since: None, trouble: None, other: None }
     }
 
     async fn show(&self, tx: &Tx) {
@@ -305,28 +334,53 @@ impl Demo {
         }
     }
 
+    fn look(&mut self, on: bool) {
+        let Some(v) = &mut self.view else { return };
+        v.camera = on;
+        let faces = v.faces.clone();
+        self.near = on.then(|| camera::watch(true, move |w, h, data| faces.put(Face::Near, Picture { w, h, data: picture::mirrored(&data, w) }), |_| {}));
+    }
+
     async fn connect(&mut self, tx: &Tx) {
         let Some(v) = &mut self.view else { return };
+        if v.video {
+            v.seen = true;
+            let faces = v.faces.clone();
+            // Собеседник «держит телефон боком»: картинка стоит.
+            self.far = Some(camera::watch(true, move |w, h, data| {
+                if let Some(p) = picture::from_i420(w, h, &picture::to_i420(w, h, &data), 1) {
+                    faces.put(engine::far_face(false), p);
+                }
+            }, |_| {}));
+        }
         v.stage = Stage::Active;
         v.emojis = "🐳🍀🎈🚲".into();
         v.since = Some(std::time::Instant::now());
         self.show(tx).await;
     }
 
-    pub(super) async fn incoming(&mut self, tx: &Tx, user: i64) {
-        self.view = Some(self.view(user, false, Stage::Incoming));
+    pub(super) async fn incoming(&mut self, tx: &Tx, user: i64, video: bool) {
+        self.view = Some(self.view(user, false, video, Stage::Incoming));
         self.show(tx).await;
     }
 
     pub(super) async fn run(&mut self, tx: &Tx, r: Request) {
         match r {
-            Request::Start { user } => {
-                self.view = Some(self.view(user, true, Stage::Ringing));
+            Request::Start { user, video } => {
+                self.view = Some(self.view(user, true, video, Stage::Ringing));
+                self.look(video);
                 self.show(tx).await;
                 tokio::time::sleep(Duration::from_millis(1500)).await;
                 self.connect(tx).await;
             }
-            Request::Accept => self.connect(tx).await,
+            Request::Accept { video } => {
+                self.look(video);
+                self.connect(tx).await;
+            }
+            Request::Camera(on) => {
+                self.look(on);
+                self.show(tx).await;
+            }
             Request::Mute(on) => {
                 if let Some(v) = &mut self.view {
                     v.muted = on;
@@ -335,10 +389,12 @@ impl Demo {
             }
             Request::Hangup => {
                 if let Some(v) = &mut self.view {
+                    (v.camera, v.seen) = (false, false);
                     v.stage = Stage::Ended(tr("Звонок завершён", "Call ended").into());
                 }
                 self.show(tx).await;
                 self.view = None;
+                (self.near, self.far) = (None, None);
             }
             Request::Devices => {}
         }

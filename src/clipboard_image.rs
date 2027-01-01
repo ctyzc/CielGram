@@ -21,10 +21,13 @@ pub struct Prepared {
 }
 
 pub fn prepare(path: &Path) -> Option<Prepared> {
-    let pic = crate::photo::decode(path)?.into_rgba8();
+    of(&crate::photo::decode(path)?.into_rgba8())
+}
+
+pub fn of(pic: &image::RgbaImage) -> Option<Prepared> {
     let mut png = std::io::Cursor::new(Vec::new());
     pic.write_to(&mut png, image::ImageFormat::Png).ok()?;
-    Some(Prepared { dib: dib(&pic), png: png.into_inner() })
+    Some(Prepared { dib: dib(pic), png: png.into_inner() })
 }
 
 /// Заголовок BITMAPINFOHEADER и строки снизу вверх, по 4 байта на точку в порядке BGRA.

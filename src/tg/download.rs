@@ -44,7 +44,7 @@ impl Ticket {
         Self { key, cancelled }
     }
 
-    fn cancelled(&self) -> bool {
+    pub(super) fn cancelled(&self) -> bool {
         self.cancelled.load(Ordering::Relaxed)
     }
 }
@@ -125,6 +125,44 @@ pub async fn stream(client: &Client, tx: &async_channel::Sender<Event>, media: &
     }
 }
 
+/// Первый кадр видео в `to`: качается только то, что просит декодер. `false`: кадр не понадобился.
+pub async fn first_frame(client: &Client, media: &Media, size: u64, shape: (i32, i32), to: &Path) -> anyhow::Result<bool> {
+    const PART: usize = 256 * 1024;
+    /// У обычного видео кадр лежит в первых кусках; ради одной картинки больше не качаем.
+    const MOST: usize = 12;
+    let head = to.with_extension("head");
+    let stream = Stream::new(head.clone(), size, PART)?;
+    let _abandoned = Abandoned(stream.clone());
+    let source = stream.clone();
+    let mut decoding = tokio::task::spawn_blocking(move || crate::video::first_frame(&source, Default::default(), shape));
+    let mut spent = 0;
+    let frame = loop {
+        while let Some(i) = stream.take_wanted() {
+            spent += 1;
+            if spent > MOST {
+                stream.fail("too much for one frame".into());
+                break;
+            }
+            match part(client, media, i, PART).await.and_then(|bytes| Ok(stream.store(i, &bytes)?)) {
+                Ok(()) => {}
+                Err(e) => stream.fail(e.to_string()),
+            }
+        }
+        tokio::select! {
+            frame = &mut decoding => break frame,
+            _ = stream.wake.notified() => {}
+        }
+    };
+    stream.close();
+    // Маленькое видео могло скачаться целиком.
+    let _ = std::fs::remove_file(&head);
+    let Some(jpeg) = frame?? else { return Ok(false) };
+    let part = to.with_extension("part");
+    crate::vault::write(&part, &jpeg)?;
+    std::fs::rename(&part, to)?;
+    Ok(true)
+}
+
 /// Качает в `path` через временный файл. `false`: отменили, на диске ничего не осталось.
 pub async fn fetch(
     client: &Client,
@@ -152,14 +190,14 @@ async fn write_parts(
     media: &Media,
     size: u64,
     ticket: &Ticket,
-    part: &Path,
+    file: &Path,
 ) -> anyhow::Result<bool> {
     let (chat, id) = ticket.key;
     // В кэш — зашифрованным, в папку пользователя — обычным файлом.
-    let mut file: Box<dyn std::io::Write + Send> = if part.starts_with(crate::outgoing::temp_media()) {
-        Box::new(crate::vault::Writer::create(part)?)
+    let mut file: Box<dyn std::io::Write + Send> = if file.starts_with(crate::outgoing::temp_media()) {
+        Box::new(crate::vault::Writer::create(file)?)
     } else {
-        Box::new(std::fs::File::create(part)?)
+        Box::new(std::fs::File::create(file)?)
     };
     let mut got = 0u64;
     let mut shown = None;
@@ -183,12 +221,12 @@ async fn write_parts(
             it.next().await?
         } else {
             while queue.len() < PARALLEL && next < chunks {
-                let mut it = client.iter_download(media).chunk_size(CHUNK).skip_chunks(next as i32);
-                queue.push_back(tokio::spawn(async move { it.next().await }));
+                let (client, media, i) = (client.clone(), media.clone(), next as usize);
+                queue.push_back(tokio::spawn(async move { part(&client, &media, i, CHUNK as usize).await }));
                 next += 1;
             }
             match queue.pop_front() {
-                Some(task) => task.await??,
+                Some(task) => Some(task.await??),
                 None => None,
             }
         };

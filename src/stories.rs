@@ -164,7 +164,7 @@ pub enum Request {
     Sample { video: bool },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Reply {
     All(Vec<Person>),
     /// Пустой список историй: у человека их не осталось.

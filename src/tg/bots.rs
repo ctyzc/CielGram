@@ -106,6 +106,17 @@ fn explain(error: &str) -> String {
     }
 }
 
+/// Бот поменял команды или кнопку меню: то, что узнали при открытии чата, устарело.
+pub(super) fn event(u: &tl::enums::Update) -> Option<Event> {
+    let chat = match u {
+        tl::enums::Update::BotCommands(x) => super::live::peer_id(&x.peer),
+        // Переписка с ботом носит его же номер.
+        tl::enums::Update::BotMenuButton(x) => x.bot_id,
+        _ => return None,
+    };
+    Some(Event::Bot(Reply::Changed { chat }))
+}
+
 fn found(refs: &Refs, chat: i64) -> anyhow::Result<PeerRef> {
     refs.lock().ok().and_then(|r| r.get(&chat).copied()).context(tr("чат не найден", "chat not found"))
 }
@@ -237,7 +248,7 @@ async fn resolve(client: &Client, refs: &Refs, username: &str) -> anyhow::Result
     if let Ok(mut r) = refs.lock() {
         r.entry(id).or_insert(found);
     }
-    Ok(Some(blank_chat(id, super::name_of(&peer), username)))
+    Ok(Some(Chat { app: super::has_app(&user.raw), ..blank_chat(id, super::name_of(&peer), username) }))
 }
 
 /// Бот, с которым переписки ещё нет.
@@ -249,12 +260,13 @@ fn blank_chat(id: i64, name: String, username: &str) -> Chat {
         last_date: 0,
         unread: 0,
         kind: ChatKind::Bot,
-        read_outbox: 0,
+        last_out: false, read_outbox: 0,
         username: username.to_string(),
         pinned: false,
         muted: false,
         archived: false,
         unread_mark: false,
+        app: false,
         forum: false,
         top: 0,
     }
@@ -281,6 +293,7 @@ pub(super) fn demo_chats() -> Vec<Chat> {
     let mut bot = blank_chat(DEMO_BOT, "Демо-бот".into(), "ciel_demo_bot");
     bot.last_date = 1_790_000_100;
     bot.last_text = "Выберите пункт".into();
+    bot.app = true;
     let mut new = blank_chat(DEMO_NEW_BOT, "Новый бот".into(), "ciel_new_bot");
     new.last_date = 1_790_000_050;
     vec![bot, new]
@@ -331,7 +344,7 @@ fn demo_info() -> BotChat {
     let command = |name: &str, description: &str| Command { name: name.into(), description: description.into(), bot: String::new() };
     BotChat {
         commands: vec![command("start", "Начать заново"), command("help", "Что умеет бот"), command("settings", "Настройки")],
-        about: "Я показываю, как выглядят боты в cielgram.".into(),
+        about: "Я показываю, как выглядят боты в CielGram.".into(),
         menu: Some(("Меню".into(), DEMO_APP.into())),
     }
 }

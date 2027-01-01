@@ -294,7 +294,7 @@ pub fn export(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Сюда ложатся копии для других программ; стирается при запуске и выходе.
 fn opened() -> PathBuf {
-    std::env::temp_dir().join("cielgram-rs").join("open")
+    std::env::temp_dir().join("CielGram").join("open")
 }
 
 pub fn plain_copy(path: &Path) -> io::Result<PathBuf> {

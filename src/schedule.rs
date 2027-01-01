@@ -16,6 +16,9 @@ pub struct How {
     pub silent: bool,
     /// Когда отправить (Unix); `None` — сразу.
     pub at: Option<i64>,
+    /// Время выбрала программа (режим призрака), оно нарочно совсем близко.
+    pub soon: bool,
+    pub veil: crate::outgoing::Veil,
 }
 
 #[derive(Debug)]
@@ -37,13 +40,15 @@ pub struct Item {
     pub id: i32,
     pub date: i64,
     pub text: String,
+    /// Тот же текст с метками оформления: его показывает поле правки.
+    pub source: String,
     /// Что приложено («Фото», имя файла); `None` — только текст.
     pub media: Option<String>,
     pub silent: bool,
     pub group: Option<i64>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Reply {
     /// `own` — это «Избранное»: там не отправка, а напоминание.
     List { chat: i64, items: Vec<Item>, own: bool },
@@ -65,6 +70,7 @@ pub struct Entry {
     /// Сообщение с подписью (его и правим) и сама подпись.
     pub text_id: i32,
     pub text: String,
+    pub source: String,
     pub media: Option<String>,
     pub silent: bool,
 }
@@ -79,11 +85,11 @@ pub fn entries(mut items: Vec<Item>) -> Vec<Entry> {
         {
             e.ids.push(item.id);
             if e.text.is_empty() && !item.text.is_empty() {
-                (e.text_id, e.text) = (item.id, item.text);
+                (e.text_id, e.text, e.source) = (item.id, item.text, item.source);
             }
             continue;
         }
-        let entry = Entry { ids: vec![item.id], date: item.date, text_id: item.id, text: item.text, media: item.media, silent: item.silent };
+        let entry = Entry { ids: vec![item.id], date: item.date, text_id: item.id, text: item.text, source: item.source, media: item.media, silent: item.silent };
         out.push((item.group, entry));
     }
     out.into_iter().map(|(_, e)| e).collect()
@@ -317,7 +323,7 @@ mod tests {
 
     #[test]
     fn an_album_is_one_entry_with_its_caption() {
-        let item = |id, date, text: &str, group| Item { id, date, text: text.into(), media: Some("Фото".into()), silent: false, group };
+        let item = |id, date, text: &str, group| Item { id, date, text: text.into(), source: text.into(), media: Some("Фото".into()), silent: false, group };
         let out = entries(vec![item(3, 20, "", Some(7)), item(4, 20, "подпись", Some(7)), item(1, 10, "a", None)]);
         assert_eq!(out.len(), 2);
         assert_eq!(out[1].ids, [3, 4]);

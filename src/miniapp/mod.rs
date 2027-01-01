@@ -79,12 +79,11 @@ pub fn current_route() -> Route {
 
 /// Имя бота, приложение и параметр из ссылки `t.me/…`. `None` — это не мини-приложение.
 pub fn app_link(url: &str) -> Option<(String, Source)> {
-    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
-    let rest = rest.strip_prefix("t.me/").or_else(|| rest.strip_prefix("telegram.me/"))?;
-    let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+    let rest = crate::find::telegram(url)?;
+    let (path, query) = rest.split_once('?').unwrap_or((&rest, ""));
     let word = |s: &str| !s.is_empty() && s.len() <= 512 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
     let mut parts = path.trim_end_matches('/').split('/');
-    let bot = parts.next().filter(|b| word(b) && b.to_ascii_lowercase().ends_with("bot"))?;
+    let bot = parts.next().filter(|b| crate::find::good_name(b))?;
     let app = parts.next();
     if parts.next().is_some() {
         return None;
@@ -98,8 +97,7 @@ pub fn app_link(url: &str) -> Option<(String, Source)> {
                 wanted = true;
                 start = Some(value).filter(|v| word(v)).map(str::to_string);
             }
-            "mode" => {}
-            _ => return None,
+            _ => {}
         }
     }
     let source = match app {
@@ -414,17 +412,17 @@ impl App {
             }
             "web_app_request_phone" => vec![
                 Effect::Page("phone_requested", json!({ "status": "cancelled" })),
-                self.notice(tr("Приложение просит номер телефона. cielgram не передаёт его.", "The app asks for your phone number. cielgram does not share it.")),
+                self.notice(tr("Приложение просит номер телефона. CielGram не передаёт его.", "The app asks for your phone number. CielGram does not share it.")),
             ],
             "web_app_request_location" => vec![
                 Effect::Page("location_requested", json!({ "available": false })),
-                self.notice(tr("Приложение просит геопозицию. cielgram не передаёт её.", "The app asks for your location. cielgram does not share it.")),
+                self.notice(tr("Приложение просит геопозицию. CielGram не передаёт её.", "The app asks for your location. CielGram does not share it.")),
             ],
             "web_app_check_location" => vec![Effect::Page("location_checked", json!({ "available": false }))],
             "web_app_request_write_access" => vec![Effect::Page("write_access_requested", json!({ "status": "cancelled" }))],
             "web_app_open_invoice" => vec![
                 Effect::Page("invoice_closed", json!({ "slug": text("slug"), "status": "cancelled" })),
-                self.notice(tr("Оплата в cielgram не поддерживается.", "Payments are not supported in cielgram.")),
+                self.notice(tr("Оплата в CielGram не поддерживается.", "Payments are not supported in CielGram.")),
             ],
             // Буфер обмена странице не отдаём: в ответе нет поля `data`.
             "web_app_read_text_from_clipboard" => vec![Effect::Page("clipboard_text_received", json!({ "req_id": req() }))],
@@ -503,11 +501,15 @@ mod tests {
         assert_eq!(app_link("https://t.me/ciel_bot/game"), Some(("ciel_bot".into(), named("game", None))));
         assert_eq!(app_link("t.me/ciel_bot/game?startapp=a-1&mode=compact"), Some(("ciel_bot".into(), named("game", Some("a-1")))));
         assert_eq!(app_link("https://t.me/ciel_bot?startapp"), Some(("ciel_bot".into(), Source::Main { start: None })));
+        assert_eq!(app_link("https://t.me/wallet?startapp=a"), Some(("wallet".into(), Source::Main { start: Some("a".into()) })), "имя без «bot»");
         for other in [
             "https://t.me/ciel_bot",
             "https://t.me/ciel_bot?start=1",
             "https://t.me/durov/12",
             "https://t.me/ciel_bot/12",
+            "https://t.me/addstickers/cats",
+            "https://t.me/share/url?url=a",
+            "https://t.me/s/durov",
             "https://t.me/ciel_bot/a/b",
             "https://evil.example/t.me/ciel_bot/game",
         ] {

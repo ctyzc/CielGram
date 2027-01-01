@@ -140,7 +140,7 @@ fn run(spec: Spec, out: Box<dyn Fn(Out)>, inbox: mpsc::Receiver<Back>, ready: mp
         Err(e) => {
             if spec.demo.is_none() {
                 let text = crate::lang::tr("Не открылось окно приложения. Нужен Microsoft Edge WebView2.", "The app window did not open. Microsoft Edge WebView2 is required.");
-                unsafe { MessageBoxW(hwnd, wide(&format!("{text}\n\n{e}")).as_ptr(), wide("cielgram").as_ptr(), MB_ICONWARNING) };
+                unsafe { MessageBoxW(hwnd, wide(&format!("{text}\n\n{e}")).as_ptr(), wide("CielGram").as_ptr(), MB_ICONWARNING) };
             }
             unsafe { DestroyWindow(hwnd) };
         }
@@ -174,6 +174,8 @@ unsafe fn create_window(spec: &Spec) -> HWND {
         RegisterClassW(&wc);
         let (x, y) = spec.demo.unwrap_or((CW_USEDEFAULT, CW_USEDEFAULT));
         let ex = if spec.demo.is_some() { WS_EX_NOACTIVATE } else { 0 };
+        // Размеры в точках экрана с обычным масштабом.
+        let (wide_px, tall_px) = crate::extras::tweak(|t| (if t.web_wide { 640 } else { 420 }, if t.web_tall { 860 } else { 680 }));
         let hwnd = CreateWindowExW(
             ex,
             class.as_ptr(),
@@ -181,8 +183,8 @@ unsafe fn create_window(spec: &Spec) -> HWND {
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             x,
             y,
-            420,
-            680,
+            wide_px,
+            tall_px,
             std::ptr::null_mut(),
             std::ptr::null_mut(),
             instance,
@@ -193,7 +195,7 @@ unsafe fn create_window(spec: &Spec) -> HWND {
         }
         crate::privacy::cover(hwnd);
         let dpi = GetDpiForWindow(hwnd).max(96) as i32;
-        SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 420 * dpi / 96, 680 * dpi / 96, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, wide_px * dpi / 96, tall_px * dpi / 96, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         let dark = 1i32;
         DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, (&raw const dark).cast(), 4);
         ShowWindow(hwnd, if spec.demo.is_some() { SW_SHOWNOACTIVATE } else { SW_SHOWNORMAL });

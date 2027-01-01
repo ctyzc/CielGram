@@ -28,12 +28,13 @@ fn chat(id: i64, name: String, i: i64) -> Chat {
             2 => ChatKind::Bot,
             _ => ChatKind::Contact,
         },
-        read_outbox: 0,
+        last_out: false, read_outbox: 0,
         pinned: false,
         muted: i % 5 == 0,
         archived: false,
         unread_mark: false,
         top: 0,
+        app: false,
         forum: false,
         username: String::new(),
     }
@@ -125,7 +126,7 @@ pub async fn open(tx: &Tx, polls: &mut polls::Demo) {
 pub async fn avatars(tx: &Tx) {
     let files: Vec<PathBuf> = (0..12u8)
         .filter_map(|n| {
-            let path = std::env::temp_dir().join(format!("cielgram-rs-demo-avatar-{n}.png"));
+            let path = std::env::temp_dir().join(format!("CielGram-demo-avatar-{n}.png"));
             let pic = image::RgbImage::from_fn(160, 160, |x, y| image::Rgb([n * 20, x as u8, y as u8]));
             pic.save(&path).ok().map(|()| path)
         })

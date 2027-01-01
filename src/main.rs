@@ -11,19 +11,35 @@ mod audio;
 mod badges;
 mod bots;
 mod calc;
+mod apart;
+mod call_log;
 mod calls;
+mod camera;
+mod cards;
+mod contact;
 mod clipboard_image;
 mod comments;
+mod datadir;
 mod desktop;
 mod emoji;
 mod errors;
 mod export;
+mod files;
 mod find;
+mod folders;
+mod inline;
+mod lookup;
 mod extras;
 mod rates;
 mod reactions;
 mod replies;
+mod secret;
 mod seen;
+mod alerts;
+mod chime;
+mod ghost;
+mod web;
+mod whereami;
 mod groups;
 mod history_cache;
 mod icons;
@@ -39,13 +55,20 @@ mod days;
 mod model;
 mod msg_search;
 mod notify;
+mod options;
+mod appicon;
+mod snapshot;
+mod passcode;
 mod outgoing;
 mod phone;
 mod photo;
 mod poll;
+mod safety;
 mod schedule;
 mod settings;
 mod shared;
+mod shell_link;
+mod retouch;
 mod sticker;
 mod stretch;
 mod sticker_check;
@@ -54,13 +77,18 @@ mod sticker_lottie;
 mod stories;
 mod stream;
 mod tg;
+mod translators;
 mod tray;
+mod tunes;
+mod tweaks;
 mod taskbar;
 mod theme;
+mod todo;
 mod ui;
 mod update;
 mod update_view;
 mod vault;
+mod version;
 mod video;
 mod voice;
 mod vp9;
@@ -70,27 +98,69 @@ use gpui_kit::*;
 /// Папка данных. Демо живёт во временной, чтобы не читать и не менять настоящие настройки и фильтры.
 fn data_dir() -> std::path::PathBuf {
     if std::env::var_os("CIEL_DEMO").is_some() {
-        return std::env::temp_dir().join("cielgram-rs-demo-data");
+        return std::env::temp_dir().join("CielGram-demo-data");
     }
-    std::env::var_os("APPDATA")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join("cielgram-rs")
+    static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let appdata = std::env::var_os("APPDATA").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("."));
+        // Тесты настоящую папку не переносят.
+        if cfg!(test) { appdata.join("CielGram") } else { datadir::settle(&appdata) }
+    })
+    .clone()
 }
 
 /// Просили перезапуститься (например, после смены прокси).
 pub static RESTART: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Размер шрифта из настроек: от него считаются и буквы, и отступы.
+/// Поля ввода и полосы прокрутки красит библиотека: её тема должна совпадать с нашей.
+pub fn apply_look(cx: &mut App) {
+    use gpui_kit::component::{Theme, ThemeMode};
+    theme::system_is(matches!(cx.window_appearance(), WindowAppearance::Light | WindowAppearance::VibrantLight));
+    let mode = if theme::light() { ThemeMode::Light } else { ThemeMode::Dark };
+    Theme::change(mode, None, cx);
+    apply_font(cx);
+    if TOLD.load(std::sync::atomic::Ordering::Relaxed) {
+        Theme::update(cx, |theme| theme.font_family = "Inter".into());
+    }
+}
+
+/// Шрифт уже встроен.
+static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn apply_font(cx: &mut App) {
     gpui_kit::component::Theme::global_mut(cx).font_size = px(settings::font_size());
 }
 
+/// Шрифт интерфейса — Inter (SIL OFL, лицензия рядом с файлами). Встроен в программу;
+/// не загрузился — остаётся системный.
+fn embed_font(cx: &mut App) {
+    macro_rules! faces {
+        ($($name:literal),*) => {
+            vec![$(std::borrow::Cow::Borrowed(include_bytes!(concat!("../assets/fonts/Inter-", $name, ".ttf")).as_slice())),*]
+        };
+    }
+    if cx.text_system().add_fonts(faces!("Regular", "Italic", "Medium", "SemiBold", "Bold", "BoldItalic")).is_ok() {
+        TOLD.store(true, std::sync::atomic::Ordering::Relaxed);
+        gpui_kit::component::Theme::update(cx, |theme| theme.font_family = "Inter".into());
+    }
+}
+
 fn main() {
+    // Ссылку `tg://` открывает уже работающая программа, вторая не нужна.
+    let link = shell_link::link_in(std::env::args().skip(1));
+    if let Some(link) = link {
+        if !desktop::demo() && shell_link::hand_over(&link) {
+            return;
+        }
+        shell_link::ask(link);
+    }
     ui::launched();
     // Настройки нужны раньше сети: режим призрака должен действовать с первого запроса.
     settings::load(&data_dir());
     extras::load(&data_dir());
+    passcode::load();
+    alerts::load(&data_dir());
     // Кэш картинок и видео зашифрован; всё, что лежит открытым (от прошлых сборок), стирается.
     // Демо берёт случайный ключ и чужое не трогает.
     if std::env::var_os("CIEL_DEMO").is_none() {
@@ -109,10 +179,18 @@ fn main() {
         }
     }
     vault::clear_opened();
+    // Временная папка под прежним именем: в ней только кэш и открытые копии.
+    if std::env::var_os("CIEL_DEMO").is_none() {
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join("cielgram-rs"));
+    }
     // Кэш переписок. В демо только по просьбе и в своей временной папке.
     // Настоящим аккаунтам папку задаёт `ui::accounts::Shell`, у каждого свою.
     if std::env::var_os("CIEL_DEMO").is_some() && std::env::var_os("CIEL_DEMO_CACHE").is_some() {
-        history_cache::init(std::env::temp_dir().join("cielgram-rs-demo-cache"));
+        history_cache::init(std::env::temp_dir().join("CielGram-demo-cache"));
+    }
+    // CIEL_DEMO_LIGHT=1: светлая тема в демо, на диск не пишется.
+    if std::env::var_os("CIEL_DEMO").is_some() && std::env::var_os("CIEL_DEMO_LIGHT").is_some() {
+        extras::demo_light();
     }
     // CIEL_DEMO_LOOK=1: английский и голубой акцент в демо, на диск не пишется.
     if std::env::var_os("CIEL_DEMO").is_some() && std::env::var_os("CIEL_DEMO_LOOK").is_some() {
@@ -129,9 +207,10 @@ fn main() {
     // Без набора значков кнопки компонентов (например «вниз») выходят пустыми кружками.
     gpui_kit::application().with_assets(icons::Icons).run(move |cx| {
         gpui_kit::init(cx);
-        // Окно всегда тёмное: без этого при светлой теме Windows набранный текст чёрный на чёрном.
-        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        apply_look(cx);
         apply_font(cx);
+        cx.set_reduce_motion(!extras::option(|o| o.animations));
+        embed_font(cx);
         ui::bind_keys(cx);
         // Демо-окна открываются на втором мониторе и не забирают фокус, чтобы не мешать.
         // CIEL_ASIDE=1 — то же самое для проверки обычного запуска на выдуманной папке данных.
@@ -139,7 +218,9 @@ fn main() {
             let main = cx.primary_display()?.id();
             cx.displays().into_iter().find(|d| d.id() != main)
         });
-        if aside.is_none() {
+        // Запустила сама Windows: окно ждёт в трее. Без значка его было бы не открыть.
+        let in_tray = std::env::args().any(|a| a == shell_link::AUTOSTART) && extras::option(|o| o.start_hidden && o.tray_icon);
+        if aside.is_none() && !in_tray {
             cx.activate(true);
         }
         let bounds = match &aside {
@@ -155,9 +236,10 @@ fn main() {
             display_id: aside.as_ref().map(|d| d.id()),
             // Уже этого карточки опросов, фото и кнопки ботов обрезаются по краю.
             window_min_size: Some(size(px(800.), px(480.))),
-            focus: aside.is_none(),
+            focus: aside.is_none() && !in_tray,
+            show: !in_tray,
             titlebar: Some(TitlebarOptions {
-                title: Some("ciel".into()),
+                title: Some("CielGram".into()),
                 // Шапки Windows нет: вместо неё кнопки-«светофор», как в macOS.
                 appears_transparent: true,
                 ..Default::default()
@@ -167,6 +249,13 @@ fn main() {
         gpui_kit::open_window(options, cx, move |window, cx| {
             let view = cx.new(|cx| ui::accounts::Shell::new(accounts, window, cx));
             let asked = view.downgrade();
+            // Windows сменила вид, а мы следуем за ней.
+            window
+                .observe_window_appearance(|_, cx| {
+                    apply_look(cx);
+                    cx.refresh_windows();
+                })
+                .detach();
             // Окошки уведомлений — отдельные окна: без этого они держали бы программу после закрытия.
             let main_window = window.window_handle().window_id();
             cx.on_window_closed(move |cx, closed| {

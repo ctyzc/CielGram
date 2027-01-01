@@ -16,7 +16,6 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, anyhow, bail};
 use sha2::{Digest, Sha256};
 
-pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const REPO: &str = "ctyzc/cielgram";
 const MAX_INSTALLER: u64 = 200 * 1024 * 1024;
 const MAX_TEXT: u64 = 1024 * 1024;
@@ -149,7 +148,7 @@ fn pick(json: &str, current: &str) -> Result<Option<Release>> {
 pub fn check() -> Result<Option<Release>> {
     let src = source();
     match agent(&src)?.get(&src.api).call() {
-        Ok(mut r) => pick(&r.body_mut().with_config().limit(MAX_TEXT).read_to_string()?, CURRENT),
+        Ok(mut r) => pick(&r.body_mut().with_config().limit(MAX_TEXT).read_to_string()?, crate::version::NUMBER),
         // Релизов ещё нет.
         Err(ureq::Error::StatusCode(404)) => Ok(None),
         Err(e) => Err(e).context(tr("GitHub недоступен", "GitHub is unavailable")),
@@ -223,7 +222,7 @@ pub fn download(release: &Release, done: &AtomicU64) -> Result<Verified> {
         bail!(tr("контрольная сумма в релизе неверная", "the checksum in the release is invalid"));
     }
 
-    let dir = std::env::temp_dir().join("cielgram-rs").join("update");
+    let dir = std::env::temp_dir().join("CielGram").join("update");
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(&name);
     let part = dir.join(format!("{name}.part"));

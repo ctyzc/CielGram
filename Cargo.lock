@@ -1083,13 +1083,16 @@ dependencies = [
  "getrandom 0.3.4",
  "gpui-kit",
  "grammers-client",
+ "grammers-crypto",
  "grammers-mtproto",
  "grammers-mtsender",
  "grammers-session",
  "hmac",
  "image",
+ "md-5",
  "mime_guess",
  "ntgcalls",
+ "num-bigint 0.5.1",
  "opus-pure",
  "phonenumber",
  "qrcode",
@@ -1098,8 +1101,10 @@ dependencies = [
  "rodio",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "sonora",
+ "symphonia",
  "tokio",
  "ureq",
  "velato",
@@ -8139,6 +8144,7 @@ dependencies = [
  "symphonia-codec-pcm",
  "symphonia-codec-vorbis",
  "symphonia-core",
+ "symphonia-format-caf",
  "symphonia-format-isomp4",
  "symphonia-format-ogg",
  "symphonia-format-riff",
@@ -8212,6 +8218,17 @@ dependencies = [
  "bytemuck",
  "lazy_static",
  "log",
+]
+
+[[package]]
+name = "symphonia-format-caf"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8faf379316b6b6e6bbc274d00e7a592e0d63ff1a7e182ce8ba25e24edd3d096"
+dependencies = [
+ "log",
+ "symphonia-core",
+ "symphonia-metadata",
 ]
 
 [[package]]

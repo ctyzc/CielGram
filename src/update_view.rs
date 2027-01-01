@@ -1,9 +1,10 @@
 //! Карточка обновления в правом нижнем углу. Ничего не ставит без нажатия.
 
+use crate::ui::touch::Touch as _;
 use crate::lang::tr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::*;
 
@@ -21,10 +22,26 @@ enum State {
 
 pub struct Updates {
     state: State,
+    /// Найденное новее этой сборки: о нём напоминает строка над списком чатов.
+    news: Option<Release>,
+    /// Строку с этим закрыли крестиком: до перезапуска молчим о нём.
+    hidden: Option<Release>,
+}
+
+/// Что ответил GitHub в последний раз. Окон и аккаунтов бывает несколько, спрашивает одно.
+static LAST: Mutex<Option<(Instant, Option<Release>)>> = Mutex::new(None);
+
+/// Как часто проверяем сами.
+const EVERY: Duration = Duration::from_secs(60 * 60);
+
+/// Недавний ответ, чтобы не спрашивать о том же ещё раз.
+fn recent() -> Option<Option<Release>> {
+    let last = LAST.lock().ok()?;
+    last.as_ref().filter(|(at, _)| at.elapsed() < EVERY / 2).map(|(_, found)| found.clone())
 }
 
 impl Updates {
-    /// Проверяет при запуске и раз в сутки, если это не выключено в настройках.
+    /// Проверяет при запуске и раз в час, если это не выключено в настройках.
     pub fn new(cx: &mut Context<Self>) -> Self {
         cx.spawn(async move |this, cx| {
             loop {
@@ -36,11 +53,11 @@ impl Updates {
                 if alive.is_err() {
                     break;
                 }
-                cx.background_executor().timer(Duration::from_secs(24 * 60 * 60)).await;
+                cx.background_executor().timer(EVERY).await;
             }
         })
         .detach();
-        Self { state: State::Idle }
+        Self { state: State::Idle, news: None, hidden: None }
     }
 
     /// `asked`: нажали кнопку, тогда показываем и «обновлений нет», и ошибки.
@@ -52,15 +69,30 @@ impl Updates {
             self.state = State::Checking;
             cx.notify();
         }
-        let work = cx.background_executor().spawn(async { update::check() });
+        let work = cx.background_executor().spawn(async move {
+            if let Some(found) = recent().filter(|_| !asked) {
+                return Ok(found);
+            }
+            let found = update::check()?;
+            if let Ok(mut last) = LAST.lock() {
+                *last = Some((Instant::now(), found.clone()));
+            }
+            anyhow::Ok(found)
+        });
         cx.spawn(async move |this, cx| {
             let found = work.await;
             this.update(cx, |this, cx| {
                 if matches!(this.state, State::Downloading(..)) {
                     return;
                 }
+                if let Ok(found) = &found {
+                    this.news = found.clone();
+                }
                 match found {
-                    Ok(Some(release)) => this.state = State::Available(release),
+                    Ok(Some(release)) if asked => this.state = State::Available(release),
+                    // Нашли сами: карточка не выскакивает, хватает строки. Открытая показывает свежее.
+                    Ok(Some(release)) if matches!(this.state, State::Available(_)) => this.state = State::Available(release),
+                    Ok(Some(_)) => {}
                     Ok(None) if asked => this.state = State::UpToDate,
                     Err(e) if asked => this.state = State::Failed(format!("{e:#}")),
                     _ => return,
@@ -70,6 +102,31 @@ impl Updates {
             .ok();
         })
         .detach();
+    }
+
+    /// Заголовок строки «вышла новая»; `None` — показывать нечего.
+    pub fn news(&self) -> Option<String> {
+        let release = self.news.as_ref().filter(|r| self.hidden.as_ref() != Some(*r))?;
+        Some(title(release))
+    }
+
+    /// Нажали строку: карточка с подробностями и кнопкой.
+    pub fn open(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.state, State::Checking | State::Downloading(..)) {
+            return;
+        }
+        if let Some(release) = self.news.clone() {
+            self.state = State::Available(release);
+            cx.notify();
+        }
+    }
+
+    pub fn hide(&mut self, cx: &mut Context<Self>) {
+        self.hidden = self.news.clone();
+        if matches!(self.state, State::Available(_)) {
+            self.state = State::Idle;
+        }
+        cx.notify();
     }
 
     fn install(&mut self, cx: &mut Context<Self>) {
@@ -120,6 +177,10 @@ impl Updates {
     }
 }
 
+fn title(r: &Release) -> String {
+    tf!("Вышла версия {}", "Version {} is out", r.version)
+}
+
 fn button(id: &'static str, label: &str, main: bool, cx: &mut Context<Updates>, on: fn(&mut Updates, &mut Context<Updates>)) -> impl IntoElement {
     div()
         .id(id)
@@ -128,8 +189,8 @@ fn button(id: &'static str, label: &str, main: bool, cx: &mut Context<Updates>, 
         .rounded(px(theme::R_BUTTON))
         .text_sm()
         .cursor_pointer()
-        .bg(c(if main { theme::on_colors().0 } else { theme::DIALOG_ACTIVE }))
         .text_color(c(if main { theme::on_colors().1 } else { theme::FG }))
+        .plate(c(if main { theme::on_colors().0 } else { theme::DIALOG_ACTIVE }), None, if main { theme::on_colors().1 } else { theme::FG })
         .on_click(cx.listener(move |this, _, _, cx| on(this, cx)))
         .child(label.to_string())
 }
@@ -139,13 +200,13 @@ impl Render for Updates {
         let (title, hint) = match &self.state {
             State::Idle => return div().into_any_element(),
             State::Checking => (tr("Проверяю обновления…", "Checking for updates…").to_string(), String::new()),
-            State::UpToDate => (tr("Обновлений нет", "No updates").to_string(), tf!("У вас версия {}", "You have version {}", update::CURRENT)),
+            State::UpToDate => (tr("Обновлений нет", "No updates").to_string(), tf!("У вас версия {}", "You have version {}", crate::version::text())),
             State::Available(r) => (
-                tf!("Вышла версия {}", "Version {} is out", r.version),
+                title(r),
                 if update::installed_dir().is_some() {
-                    tf!("У вас {}. Программа закроется, обновится и откроется снова.", "You have {}. The program will close, update and open again.", update::CURRENT)
+                    tf!("У вас {}. Программа закроется, обновится и откроется снова.", "You have {}. The program will close, update and open again.", crate::version::text())
                 } else {
-                    tf!("У вас {}. Эта копия запущена без установки, скачайте новую со страницы релиза.", "You have {}. This copy runs without installation, download the new one from the release page.", update::CURRENT)
+                    tf!("У вас {}. Эта копия запущена без установки, скачайте новую со страницы релиза.", "You have {}. This copy runs without installation, download the new one from the release page.", crate::version::text())
                 },
             ),
             State::Downloading(r, done) => (

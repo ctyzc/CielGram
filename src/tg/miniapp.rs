@@ -52,7 +52,7 @@ pub(super) async fn page(client: &Client, refs: &Refs, launch: &Launch) -> anyho
     // Из ссылки приложение открывается «в» той переписке, где по ней нажали.
     let peer = known(refs, launch.chat).unwrap_or(bot);
     let theme_params = Some(theme());
-    let platform = PLATFORM.to_string();
+    let platform = if crate::extras::tweak(|t| t.web_android) { "android" } else { PLATFORM }.to_string();
     let answer = match &launch.source {
         Source::Inline { url } | Source::Menu { url } => {
             client

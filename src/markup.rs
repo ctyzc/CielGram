@@ -99,6 +99,11 @@ fn link_at(s: &str) -> Option<(usize, &str, &str)> {
     Some((1 + mid + 2 + close + 1, label, url))
 }
 
+/// Номер кастомного эмодзи из `tg://emoji?id=…`.
+fn emoji_id(url: &str) -> Option<i64> {
+    url.strip_prefix("tg://emoji?id=")?.parse().ok()
+}
+
 /// Где в `s` (после открывающей метки) стоит закрывающая.
 fn closing(s: &str, style: Style) -> Option<usize> {
     let close = style.marks().1;
@@ -161,6 +166,7 @@ fn walk(s: &str, mut prev: Option<char>, out: &mut String, spans: &mut Vec<Span>
             walk(label, None, out, spans);
             let kind = match url.strip_prefix("tg://user?id=").filter(|id| id.parse::<i64>().is_ok()) {
                 Some(id) => SpanKind::Mention(id.to_string()),
+                None if emoji_id(url).is_some() => SpanKind::CustomEmoji(emoji_id(url).unwrap_or_default()),
                 None => SpanKind::Link(url.to_string()),
             };
             span(spans, from, out.len(), kind);
@@ -223,6 +229,8 @@ fn marks_of(text: &str, span: &Span) -> Option<(String, String)> {
         _ if style.is_some() => style.map(|s| (s.marks().0.to_string(), s.marks().1.to_string())),
         SpanKind::Link(url) if url != shown => Some(("[".into(), format!("]({url})"))),
         SpanKind::Mention(id) if id.parse::<i64>().is_ok() => Some(("[".into(), format!("](tg://user?id={id})"))),
+        // Иначе правка текста превратила бы кастомные эмодзи в обычные.
+        SpanKind::CustomEmoji(id) => Some(("[".into(), format!("](tg://emoji?id={id})"))),
         _ => None,
     }
 }
@@ -368,6 +376,14 @@ mod tests {
             assert_eq!(got(s), (s.to_string(), Vec::new()), "{s}");
         }
         assert_eq!(got("`**x**`"), ("**x**".into(), vec![(0..5, SpanKind::Code)]), "внутри кода метки — текст");
+    }
+
+    #[test]
+    fn custom_emoji_survive_an_edit() {
+        let spans = vec![Span { range: 3..7, kind: SpanKind::CustomEmoji(42) }];
+        let source = unparse("ok 😀!", &spans);
+        assert_eq!(source, "ok [😀](tg://emoji?id=42)!");
+        assert_eq!(parse(&source), ("ok 😀!".to_string(), spans));
     }
 
     #[test]

@@ -6,7 +6,7 @@
 //! Дальше ntgcalls соединяется сама, а мы только носим её сигнальные пакеты туда и обратно.
 
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,13 +16,15 @@ use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout};
 
 use super::audio::{Audio, Far, Heard, RATE, Ringer, Source};
+use super::picture::{self, Face, Faces, Picture};
 use super::{Request, Stage, View};
+use crate::camera::{self, Feed};
 use crate::lang::tr;
 
 /// Сколько звонит, пока не считаем, что не ответят. В проверках короче, чтобы не ждать.
 const RING: Duration = Duration::from_secs(if cfg!(test) { 10 } else { 90 });
 /// Сколько ждём ответа Telegram на один запрос.
-const SERVER: Duration = Duration::from_secs(if cfg!(test) { 10 } else { 20 });
+pub(super) const SERVER: Duration = Duration::from_secs(if cfg!(test) { 10 } else { 20 });
 /// Такого перерыва между соседними секундами без сна компьютера не бывает.
 const SLEPT: Duration = Duration::from_secs(20);
 /// Сколько ждём ключей и соединения после ответа.
@@ -91,7 +93,7 @@ pub enum Update {
 /// Запросы к Telegram. `versions` — версии протокола, которые умеет ntgcalls.
 pub trait Server: Send + Sync + 'static {
     fn dh(&self) -> impl Future<Output = anyhow::Result<Dh>> + Send;
-    fn request(&self, user: i64, g_a_hash: Vec<u8>, versions: Vec<String>) -> impl Future<Output = anyhow::Result<Peer>> + Send;
+    fn request(&self, user: i64, video: bool, g_a_hash: Vec<u8>, versions: Vec<String>) -> impl Future<Output = anyhow::Result<Peer>> + Send;
     fn received(&self, peer: Peer) -> impl Future<Output = anyhow::Result<()>> + Send;
     fn accept(&self, peer: Peer, g_b: Vec<u8>, versions: Vec<String>) -> impl Future<Output = anyhow::Result<()>> + Send;
     fn confirm(&self, peer: Peer, g_a: Vec<u8>, fingerprint: i64, versions: Vec<String>) -> impl Future<Output = anyhow::Result<Agreed>> + Send;
@@ -111,7 +113,7 @@ pub enum Input {
 
 pub enum Sound {
     Devices,
-    /// Без устройств и гудков, для проверок.
+    /// Без устройств и гудков, для проверок. Камера тоже придуманная.
     #[allow(dead_code)]
     Synthetic(Arc<Heard>),
 }
@@ -121,6 +123,12 @@ enum Native {
     Signal { call: u64, data: Vec<u8> },
     Link { call: u64, state: ntg::ConnectionState },
     Mic { call: u64, pcm: Vec<u8> },
+    /// Кадр своей камеры в I420.
+    Eye { call: u64, w: u32, h: u32, data: Vec<u8> },
+    /// Камера не включилась или отвалилась.
+    Blind { call: u64, text: String },
+    /// Собеседник начал или перестал показывать камеру или экран.
+    Shows { call: u64, screen: bool, on: bool },
     /// `None` — со звуком снова всё в порядке.
     Trouble { call: u64, text: Option<String> },
 }
@@ -146,6 +154,11 @@ struct Call {
     far: Arc<Mutex<Far>>,
     muted: Arc<AtomicBool>,
     audio: Option<Audio>,
+    camera: Option<Feed>,
+    /// Сколько кадров камеры ждёт отправки: лишние выбрасываются, а не копятся.
+    eyes: Arc<AtomicUsize>,
+    /// Что показывает собеседник: камеру и экран.
+    shows: (bool, bool),
     ringer: Option<Ringer>,
     deadline: Option<Instant>,
 }
@@ -167,7 +180,7 @@ struct Engine<S, E> {
 
 /// Ожидание прервано: человек положил трубку.
 #[derive(Debug)]
-struct Cancelled;
+pub(super) struct Cancelled;
 
 impl std::fmt::Display for Cancelled {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -182,7 +195,7 @@ fn no_answer_from_server() -> anyhow::Error {
 }
 
 /// Ждёт ответа Telegram, но не дольше `SERVER` и только пока не положили трубку.
-async fn ask<T>(stop: &mut watch::Receiver<u64>, request: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+pub(super) async fn ask<T>(stop: &mut watch::Receiver<u64>, request: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
     tokio::select! {
         answer = timeout(SERVER, request) => answer.map_err(|_| no_answer_from_server())?,
         Ok(()) = stop.changed() => Err(Cancelled.into()),
@@ -209,7 +222,37 @@ fn now_unix() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
-fn external() -> ntg::MediaDescription {
+/// Размер, который просим у камеры и обещаем собеседнику. Меньше библиотека сделает сама, если сеть слабая.
+const EYE: (u32, u32) = (1280, 720);
+
+/// Кадры отдаём и получаем сами, без сжатия. Нулевой размер — «какой есть».
+fn frames((w, h): (u32, u32)) -> ntg::VideoDescription {
+    ntg::VideoDescription {
+        media_source: ntg::MediaSource::External,
+        width: w as i16,
+        height: h as i16,
+        fps: 30,
+        input: String::new(),
+        keep_open: true,
+        format: Some(ntg::Format::I420),
+        decoder: None,
+        encoder: None,
+        hdr: None,
+        adaptive_fps: None,
+    }
+}
+
+/// Что отдаём: микрофон и, если включена, камеру.
+pub(super) fn capture(camera: bool) -> ntg::MediaDescription {
+    ntg::MediaDescription { camera: camera.then(|| frames(EYE)), ..sound_only() }
+}
+
+/// Что готовы принять. Камера и экран собеседника могут появиться посреди разговора.
+pub(super) fn playback() -> ntg::MediaDescription {
+    ntg::MediaDescription { camera: Some(frames((0, 0))), screen: Some(frames((0, 0))), ..sound_only() }
+}
+
+fn sound_only() -> ntg::MediaDescription {
     ntg::MediaDescription {
         microphone: Some(ntg::AudioDescription {
             media_source: ntg::MediaSource::External,
@@ -226,6 +269,21 @@ fn external() -> ntg::MediaDescription {
         camera: None,
         screen: None,
     }
+}
+
+/// Под каким именем лежат кадры собеседника: его камера и его экран идут разом.
+pub fn far_face(screen: bool) -> Face {
+    Face::Far(i64::from(screen))
+}
+
+pub(super) fn picture_of(f: &ntg::Frame) -> Option<Picture> {
+    let turns = match f.frame_data.rotation {
+        ntg::VideoRotation::VideoRotation0 => 0,
+        ntg::VideoRotation::VideoRotation90 => 1,
+        ntg::VideoRotation::VideoRotation180 => 2,
+        ntg::VideoRotation::VideoRotation270 => 3,
+    };
+    picture::from_i420(f.frame_data.width.into(), f.frame_data.height.into(), &f.data, turns)
 }
 
 /// Ведёт звонки, пока открыт канал `inputs`. Нужен свой поток: объекты ntgcalls не `Sync`.
@@ -305,7 +363,7 @@ impl<S: Server, E: Fn(View)> Engine<S, E> {
     fn new_call(&mut self, user: i64, outgoing: bool, video: bool, peer: Peer, step: Step, stage: Stage) -> Call {
         self.calls += 1;
         Call {
-            view: View { call: self.calls, user, outgoing, video, stage, emojis: String::new(), muted: false, since: None, trouble: None, other: None },
+            view: View { call: self.calls, user, outgoing, video, camera: false, seen: false, screen: false, faces: Default::default(), stage, emojis: String::new(), muted: false, since: None, trouble: None, other: None },
             peer,
             step,
             link: None,
@@ -313,13 +371,16 @@ impl<S: Server, E: Fn(View)> Engine<S, E> {
             far: Default::default(),
             muted: Default::default(),
             audio: None,
+            camera: None,
+            eyes: Default::default(),
+            shows: (false, false),
             ringer: None,
             deadline: Some(Instant::now() + RING),
         }
     }
 
     /// Создаёт объект библиотеки и подписывается на всё, что он сообщает.
-    async fn open_link(&self, call: u64, user: i64, far: Arc<Mutex<Far>>) -> anyhow::Result<ntg::NTgCalls> {
+    async fn open_link(&self, call: u64, user: i64, far: Arc<Mutex<Far>>, faces: Arc<Faces>) -> anyhow::Result<ntg::NTgCalls> {
         let mut link = ntg::NTgCalls::new();
         let to = self.native.clone();
         link.on_signaling_data(move |_, data| {
@@ -329,12 +390,34 @@ impl<S: Server, E: Fn(View)> Engine<S, E> {
         link.on_connection_change(move |_, info| {
             let _ = to.send(Native::Link { call, state: info.state });
         });
+        let to = self.native.clone();
+        link.on_remote_source_change(move |_, source| {
+            let screen = source.device == ntg::StreamDevice::Screen;
+            if screen || source.device == ntg::StreamDevice::Camera {
+                let _ = to.send(Native::Shows { call, screen, on: source.state == ntg::StreamStatus::Active });
+            }
+        });
         link.on_frames(move |_, mode, device, frames| {
-            if mode == ntg::StreamMode::Playback && device == ntg::StreamDevice::Microphone {
-                let mut far = far.lock().unwrap_or_else(|e| e.into_inner());
-                for f in frames {
-                    far.push(&f.data);
+            if mode != ntg::StreamMode::Playback {
+                return;
+            }
+            match device {
+                ntg::StreamDevice::Microphone => {
+                    let mut far = far.lock().unwrap_or_else(|e| e.into_inner());
+                    for f in frames {
+                        far.push(&f.data);
+                    }
                 }
+                ntg::StreamDevice::Camera | ntg::StreamDevice::Screen => {
+                    let face = far_face(device == ntg::StreamDevice::Screen);
+                    // Окно ещё не забрало прошлый кадр: этот переводить незачем.
+                    if let Some(f) = frames.last().filter(|_| !faces.waiting(face))
+                        && let Some(p) = picture_of(f)
+                    {
+                        faces.put(face, p);
+                    }
+                }
+                ntg::StreamDevice::Speaker => {}
             }
         });
         link.create_p2p_call(user).await?;
@@ -343,15 +426,15 @@ impl<S: Server, E: Fn(View)> Engine<S, E> {
 
     async fn request(&mut self, r: Request) {
         match r {
-            Request::Start { user } => {
+            Request::Start { user, video } => {
                 if self.call.is_none() {
-                    if let Err(e) = self.start(user).await {
+                    if let Err(e) = self.start(user, video).await {
                         self.fail(e).await;
                     }
                 }
             }
-            Request::Accept => {
-                if let Err(e) = self.accept().await {
+            Request::Accept { video } => {
+                if let Err(e) = self.accept(video).await {
                     self.fail(e).await;
                 }
             }
@@ -366,7 +449,16 @@ impl<S: Server, E: Fn(View)> Engine<S, E> {
                 }
                 self.show();
             }
+            Request::Camera(on) => {
+                self.look(on);
+                self.offer_camera().await;
+                self.show();
+            }
             Request::Devices => {
+                if self.call.as_ref().is_some_and(|c| c.camera.is_some()) {
+                    self.look(false);
+                    self.look(true);
+                }
                 if self.call.as_ref().is_some_and(|c| c.audio.is_some()) {
                     if let Some(c) = &mut self.call {
                         c.audio = None;
@@ -379,17 +471,61 @@ impl<S: Server, E: Fn(View)> Engine<S, E> {
         }
     }
 
-    async fn start(&mut self, user: i64) -> anyhow::Result<()> {
+    /// Включает или выключает свою камеру. Собеседнику её отдаёт `offer_camera`.
+    fn look(&mut self, on: bool) {
+        let synthetic = matches!(self.sound, Sound::Synthetic(_));
+        let Some(c) = &mut self.call else { return };
+        c.view.camera = on;
+        if !on {
+            c.camera = None;
+            c.view.faces.take(Face::Near);
+            return;
+        }
+        if c.camera.is_none() {
+            c.view.trouble = None;
+            let (call, faces, eyes) = (c.view.call, c.view.faces.clone(), c.eyes.clone());
+            let (to, blind) = (self.native.clone(), self.native.clone());
+            c.camera = Some(camera::watch(
+                synthetic,
+                move |w, h, bgra| {
+                    if eyes.load(Ordering::Relaxed) < 2 {
+                        eyes.fetch_add(1, Ordering::Relaxed);
+                        let _ = to.send(Native::Eye { call, w, h, data: picture::to_i420(w, h, &bgra) });
+                    }
+                    if !faces.waiting(Face::Near) {
+                        faces.put(Face::Near, Picture { w, h, data: picture::mirrored(&bgra, w) });
+                    }
+                },
+                move |text| {
+                    let _ = blind.send(Native::Blind { call, text });
+                },
+            ));
+        }
+    }
+
+    /// Говорит библиотеке, идёт ли с нашей стороны видео.
+    async fn offer_camera(&mut self) {
+        let Some(c) = &mut self.call else { return };
+        if let (Some(link), Step::Media) = (&c.link, &c.step)
+            && let Err(e) = link.set_stream_sources(c.view.user, ntg::StreamMode::Capture, &capture(c.camera.is_some())).await
+        {
+            c.camera = None;
+            c.view.camera = false;
+            c.view.trouble = Some(explain(&e.into()));
+        }
+    }
+
+    async fn start(&mut self, user: i64, video: bool) -> anyhow::Result<()> {
         // Номер звонка у Telegram пока неизвестен: запрос ещё не отправлен.
         let unknown = Peer { id: 0, access_hash: 0 };
-        let mut call = self.new_call(user, true, false, unknown, Step::Waiting, Stage::Calling);
+        let mut call = self.new_call(user, true, video, unknown, Step::Waiting, Stage::Calling);
         (self.emit)(call.view.clone());
         let prepared = async {
-            let link = self.open_link(call.view.call, user, call.far.clone()).await?;
+            let link = self.open_link(call.view.call, user, call.far.clone(), call.view.faces.clone()).await?;
             let dh = ask(&mut self.stop, self.server.dh()).await?;
             let dh = ntg::DhConfig { g: dh.g, p: dh.p, random: dh.random };
             let g_a_hash = link.init_exchange(user, &dh, None).await?;
-            let peer = self.request_call(user, g_a_hash).await?;
+            let peer = self.request_call(user, video, g_a_hash).await?;
             anyhow::Ok((link, peer))
         }
         .await;
@@ -406,17 +542,21 @@ impl<S: Server, E: Fn(View)> Engine<S, E> {
         call.ringer = self.ringer(false);
         call.deadline = Some(Instant::now() + RING);
         self.call = Some(call);
+        if video {
+            self.look(true);
+            self.show();
+        }
         Ok(())
     }
 
     /// `phone.requestCall`. Запрос не бросаем на полпути: у собеседника уже может звонить,
     /// и если ждать перестали, опоздавший ответ сразу отменяет такой звонок.
-    async fn request_call(&mut self, user: i64, g_a_hash: Vec<u8>) -> anyhow::Result<Peer> {
+    async fn request_call(&mut self, user: i64, video: bool, g_a_hash: Vec<u8>) -> anyhow::Result<Peer> {
         let server = self.server.clone();
         let versions = versions()?;
         let (answer, wait) = oneshot::channel();
         self.discards.spawn(async move {
-            let result = server.request(user, g_a_hash, versions).await;
+            let result = server.request(user, video, g_a_hash, versions).await;
             if let Err(Ok(peer)) = answer.send(result) {
                 tell_discard(server, peer, 0, Why::Missed).await;
             }
@@ -424,16 +564,19 @@ impl<S: Server, E: Fn(View)> Engine<S, E> {
         ask(&mut self.stop, async { wait.await? }).await
     }
 
-    async fn accept(&mut self) -> anyhow::Result<()> {
+    async fn accept(&mut self, video: bool) -> anyhow::Result<()> {
         let Some(c) = &mut self.call else { return Ok(()) };
         let Step::Offered { g_a_hash } = &c.step else { return Ok(()) };
         let g_a_hash = g_a_hash.clone();
         c.ringer = None;
         c.view.stage = Stage::Connecting;
         c.deadline = Some(Instant::now() + CONNECT);
-        let (call, user, peer, far) = (c.view.call, c.view.user, c.peer, c.far.clone());
+        let (call, user, peer, far, faces) = (c.view.call, c.view.user, c.peer, c.far.clone(), c.view.faces.clone());
+        if video {
+            self.look(true);
+        }
         self.show();
-        let link = self.open_link(call, user, far).await?;
+        let link = self.open_link(call, user, far, faces).await?;
         let dh = ask(&mut self.stop, self.server.dh()).await?;
         let dh = ntg::DhConfig { g: dh.g, p: dh.p, random: dh.random };
         let g_b = link.init_exchange(user, &dh, Some(&g_a_hash)).await?;
@@ -454,8 +597,8 @@ impl<S: Server, E: Fn(View)> Engine<S, E> {
         c.view.emojis = link.get_emojis_fingerprint(user).await?;
         c.view.stage = Stage::Connecting;
         c.deadline = Some(Instant::now() + CONNECT);
-        link.set_stream_sources(user, ntg::StreamMode::Capture, &external()).await?;
-        link.set_stream_sources(user, ntg::StreamMode::Playback, &external()).await?;
+        link.set_stream_sources(user, ntg::StreamMode::Capture, &capture(c.camera.is_some())).await?;
+        link.set_stream_sources(user, ntg::StreamMode::Playback, &playback()).await?;
         let servers: Vec<ntg::RTCServer> = agreed
             .endpoints
             .into_iter()
@@ -591,7 +734,7 @@ impl<S: Server, E: Fn(View)> Engine<S, E> {
 
     async fn native(&mut self, event: Native) {
         let number = match &event {
-            Native::Signal { call, .. } | Native::Link { call, .. } | Native::Mic { call, .. } | Native::Trouble { call, .. } => *call,
+            Native::Signal { call, .. } | Native::Link { call, .. } | Native::Mic { call, .. } | Native::Eye { call, .. } | Native::Blind { call, .. } | Native::Shows { call, .. } | Native::Trouble { call, .. } => *call,
         };
         let Some(c) = self.call.as_mut().filter(|c| c.view.call == number) else { return };
         match event {
@@ -610,6 +753,37 @@ impl<S: Server, E: Fn(View)> Engine<S, E> {
                     };
                     let _ = link.send_external_frame(c.view.user, ntg::StreamDevice::Microphone, &pcm, &info).await;
                 }
+            }
+            Native::Eye { w, h, data, .. } => {
+                c.eyes.fetch_sub(1, Ordering::Relaxed);
+                if let (Some(link), Step::Media, true) = (&c.link, &c.step, c.camera.is_some()) {
+                    let info = ntg::FrameData {
+                        absolute_capture_timestamp_ms: 0,
+                        rotation: ntg::VideoRotation::VideoRotation0,
+                        width: w as u16,
+                        height: h as u16,
+                        codec: ntg::Codec::I420,
+                        keyframe: false,
+                    };
+                    let _ = link.send_external_frame(c.view.user, ntg::StreamDevice::Camera, &data, &info).await;
+                }
+            }
+            Native::Blind { text, .. } => {
+                self.look(false);
+                self.offer_camera().await;
+                if let Some(c) = &mut self.call {
+                    c.view.trouble = Some(text);
+                }
+                self.show();
+            }
+            Native::Shows { screen, on, .. } => {
+                *(if screen { &mut c.shows.1 } else { &mut c.shows.0 }) = on;
+                if !on {
+                    c.view.faces.take(far_face(screen));
+                }
+                c.view.seen = c.shows.0 || c.shows.1;
+                c.view.screen = c.shows.1;
+                self.show();
             }
             Native::Trouble { text, .. } => {
                 c.view.trouble = text;
@@ -676,6 +850,9 @@ impl<S: Server, E: Fn(View)> Engine<S, E> {
     fn end(&mut self, text: String) {
         let Some(mut c) = self.call.take() else { return };
         c.audio = None;
+        c.camera = None;
+        c.view.camera = false;
+        c.view.seen = false;
         c.ringer = None;
         c.view.stage = Stage::Ended(text);
         (self.emit)(c.view);

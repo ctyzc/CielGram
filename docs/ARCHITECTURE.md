@@ -9,11 +9,17 @@ src/
   lang.rs            interface language: tr("ru", "en") next to where the text is shown
   settings.rs, extras.rs, filters.rs, rates.rs   settings files (written with atomic.rs)
   atomic.rs          write through a temporary file and swap it in
-  theme.rs, icons.rs colours, radii, timings, icon sets
+  theme.rs, icons.rs colours, radii, timings, icon sets; colours always go through theme::c, which knows the light theme;
+                     what lies on black (viewers) is built inside theme::at_night
   tray.rs, desktop.rs, clipboard_image.rs        Windows: tray, dialogs and browser, clipboard
   history_cache.rs, kept.rs                      recent history; deleted and edited messages
   vault.rs           the media cache is encrypted: write with vault::Writer, read with vault::open, show with photo::file
-  calls/             voice calls: ntgcalls connection and audio devices
+  calls/             voice and video calls: ntgcalls connection, audio devices, video frames (picture.rs),
+                     voice chats of groups (group.rs)
+  secret.rs, secret/ secret chats: keys and encryption (crypt.rs), message format (wire.rs), one chat with its counters,
+                     resends, key changes and timers (talk.rs); requests and storage are in tg/secret.rs.
+                     Commands for a secret chat leave the usual path in secret::divert. tg/secret_demo.rs is
+                     a second participant for the demo mode (CIEL_DEMO_SECRET=1) and for tests
   migrated.rs        basic group upgraded to a supergroup: one history, two sets of message numbers
   markup.rs          formatting marks in the input field and drafts
   audio.rs, voice.rs, video.rs, photo.rs, outgoing.rs       media
@@ -22,19 +28,26 @@ src/
   export/            chat export: engine, journal, HTML and JSON
   account.rs, me.rs          devices, privacy, blocked list; own profile
   groups.rs, manage.rs       creating and editing groups and channels
+  cards.rs, contact.rs, whereami.rs  contacts, places and dice in messages; own contacts; where this computer is
+  call_log.rs, todo.rs       call history; checklists
+  camera.rs          round video messages: camera and microphone straight into an encrypted MP4 (Media Foundation)
+  retouch.rs         crop, turn and drawing on a photo before it is sent
+  apart.rs           a chat in its own window: which window gets which Event (ui/apart.rs shares state, ui/pip.rs is the small video window)
+  inline.rs, lookup.rs       bots in the message field, GIF search, stickers for an emoji; pinned list, who read, message links
   bots.rs, poll.rs, stories.rs, schedule.rs, shared.rs, seen.rs, calc.rs, translate.rs, privacy.rs
   mtproxy.rs         MTProxy behind a local SOCKS5, so the Telegram library does not change
   miniapp/           bot mini apps: the page protocol and a separate window with two WebView2
   update.rs, update_view.rs  new releases
   accounts.rs        several accounts: the list, their folders, what sign-out erases
   ui/accounts.rs     the switcher in the settings sidebar and the window shell that changes the open account
-  tg/background.rs   listens to the other accounts (through the same proxy): notifications and unread counts only
+  tg/background.rs   listens to the other accounts (through the same proxy): notifications and unread counts only;
+                     messages of secret chats come once, so it also decrypts and stores them
   tg/mod.rs          the network thread: tokio + grammers; handles Cmd, produces Event; demo mode
   tg/                one file per feature: account, bots, cleanup, download, emoji, export, forum, groups,
                      manage, me, migrated, polls, qr, schedule, shared, stickers, stories, translate;
                      heavy.rs and *_demo.rs are demo data
   ui.rs              the window: login, chat list, message list, menus, panels
-  ui/                one file per screen or window; motion.rs (animation), mac.rs (shared controls),
+  ui/                one file per screen or window; motion.rs (animation), mac.rs (shared controls), feed.rs (message list),
                      bench.rs and perf.rs (timing runs in demo)
 ```
 
@@ -83,13 +96,13 @@ GPUI window (ui.rs)  --Cmd-->  network thread (tg/mod.rs)  --Telegram-->  server
 
 | What | Where |
 |---|---|
-| Settings, filters, `config.txt`, the account list (`accounts.json`, encrypted) | `%APPDATA%\cielgram-rs`, shared by all accounts |
-| Session, chat cache, avatars, kept messages of the first account | `%APPDATA%\cielgram-rs`, the same place as before there were several accounts |
-| The same for every other account | `%APPDATA%\cielgram-rs\accounts\<n>` |
-| Photo previews (auto-cleaned after 2 days) | `%TEMP%\cielgram-rs\media` |
-| Voice messages (played in the window) | `%TEMP%\cielgram-rs\media`, cleaned with the previews |
-| Videos (played in the window; "Save" copies to Downloads) | `%TEMP%\cielgram-rs\media`, cleaned with the previews |
-| Stickers (shown in the window) | `%TEMP%\cielgram-rs\media`, cleaned with the previews |
+| Settings, filters, `config.txt`, the account list (`accounts.json`, encrypted) | `%APPDATA%\CielGram`, shared by all accounts |
+| Session, chat cache, avatars, kept messages of the first account | `%APPDATA%\CielGram`, the same place as before there were several accounts |
+| The same for every other account | `%APPDATA%\CielGram\accounts\<n>` |
+| Photo previews (auto-cleaned after 2 days) | `%TEMP%\CielGram\media` |
+| Voice messages (played in the window) | `%TEMP%\CielGram\media`, cleaned with the previews |
+| Videos (played in the window; "Save" copies to Downloads) | `%TEMP%\CielGram\media`, cleaned with the previews |
+| Stickers (shown in the window) | `%TEMP%\CielGram\media`, cleaned with the previews |
 | Downloaded files | the user's `Downloads` folder |
 
 API keys come from `TG_ID` / `TG_HASH` (environment or `config.txt`), or are baked into official release builds. **They must never appear in the source or in a commit.**

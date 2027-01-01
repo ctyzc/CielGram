@@ -3,6 +3,7 @@
 //! Пока открыто обсуждение, выбранный чат — группа обсуждения, а не канал: всё набранное и
 //! отправленное получает её номер и начало ветки (`topic_root`).
 
+use super::touch::Touch as _;
 use std::path::PathBuf;
 
 use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
@@ -18,6 +19,8 @@ pub(super) struct State {
     pub(super) thread: Option<Thread>,
     /// Обсуждение какого поста запрошено и ещё не пришло.
     pending: Option<(i64, i32)>,
+    /// Канал, пост и комментарий, к которому перейти, когда обсуждение откроется.
+    jump: Option<(i64, i32, i32)>,
 }
 
 impl State {
@@ -56,7 +59,7 @@ pub(super) fn bar(channel: i64, post: i32, replies: Replies, faces: Vec<(i64, St
         .text_sm()
         .font_weight(FontWeight::SEMIBOLD)
         .cursor_pointer()
-        .hover(|s| s.opacity(0.75))
+        .ink(0x808080)
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             cx.stop_propagation();
             weak.update(cx, |this, cx| this.open_comments(channel, post, window, cx)).ok();
@@ -67,6 +70,7 @@ pub(super) fn bar(channel: i64, post: i32, replies: Replies, faces: Vec<(i64, St
                 div().when(i > 0, |d| d.ml(px(-8.))).child(super::mac::avatar(id, &name, picture, 24.))
             }))
         }))
+        .children((replies.count <= 0).then(|| super::mac::icon(IconName::MessageCircle, 16., theme::FG)))
         .child(div().flex_1().child(replies.label()))
         .children(replies.unread.then(|| div().size(px(8.)).flex_none().rounded_full().bg(c(theme::FG))))
         .child(super::mac::icon(IconName::ChevronRight, 16., theme::SUB))
@@ -80,8 +84,16 @@ impl Cielgram {
         }
         self.comments.pending = Some((channel, post));
         self.error = None;
-        let _ = self.tg.cmds.send(Cmd::Comments(Request::Open { channel, post }));
+        let upto = self.comments.jump.filter(|j| (j.0, j.1) == (channel, post)).map_or(0, |j| j.2);
+        let _ = self.tg.cmds.send(Cmd::Comments(Request::Open { channel, post, upto }));
         cx.notify();
+    }
+
+    /// Открывает обсуждение поста на нужном комментарии. Канал уже должен быть выбран.
+    pub(super) fn open_comment(&mut self, channel: i64, post: i32, msg: i32, window: &mut Window, cx: &mut Context<Self>) {
+        self.comments.pending = None;
+        self.comments.jump = Some((channel, post, msg));
+        self.open_comments(channel, post, window, cx);
     }
 
     pub(super) fn comments_event(&mut self, reply: Reply, window: &mut Window, cx: &mut Context<Self>) {
@@ -120,6 +132,7 @@ impl Cielgram {
             return;
         }
         self.comments.pending = None;
+        let jump = self.comments.jump.take().filter(|j| (j.0, j.1) == (channel, post));
         let chat = group.id;
         let Some(thread) = Thread::new(channel, post, chat, roots) else {
             self.error = Some(tr("Комментарии к этому посту закрыты", "Comments on this post are closed").into());
@@ -148,7 +161,7 @@ impl Cielgram {
         self.comments.thread = Some(thread);
         let root = self.topic_root().unwrap_or_default();
         let draft = self.thread_draft(chat, root);
-        self.compose.update(cx, |s, cx| s.set_value(draft, window, cx));
+        self.compose.update(cx, |s, cx| super::compose::put(s, draft, window, cx));
         self.msgs.insert(chat, list);
         self.ready.insert(chat);
         self.read_out.insert(chat, read_outbox);
@@ -166,6 +179,9 @@ impl Cielgram {
         self.screen_gen += 1;
         self.refresh_list(true, true, cx);
         self.read_topic(chat);
+        if let Some((_, _, msg)) = jump {
+            self.jump_to(msg, cx);
+        }
     }
 
     /// Убирает из памяти показанное в чате: дальше там будет другое.
@@ -182,6 +198,7 @@ impl Cielgram {
     /// Закрывает обсуждение, не выбирая другой чат. Ждущий ответа запрос тоже отменяется.
     pub(super) fn drop_comments(&mut self) {
         self.comments.pending = None;
+        self.comments.jump = None;
         if let Some(thread) = self.comments.thread.take() {
             self.forget_history(thread.chat);
             self.outside.remove(&thread.chat);
@@ -210,7 +227,7 @@ impl Cielgram {
         let Some(thread) = self.comments.in_chat(chat) else { return false };
         let (channel, post) = (thread.channel, thread.post);
         self.comments.pending = Some((channel, post));
-        let _ = self.tg.cmds.send(Cmd::Comments(Request::Open { channel, post }));
+        let _ = self.tg.cmds.send(Cmd::Comments(Request::Open { channel, post, upto: 0 }));
         true
     }
 
@@ -251,7 +268,7 @@ impl Cielgram {
 
     pub(super) fn comments_back(&self, chat: i64, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.comments.on(chat).then(|| {
-            self.pill("to-channel", tr("← К каналу", "← To the channel"), cx, move |this, window, cx| this.back_to_channel(window, cx))
+            super::mac::back_button("to-channel").on_click(cx.listener(|this, _, window, cx| this.back_to_channel(window, cx)))
                 .into_any_element()
         })
     }
@@ -264,7 +281,7 @@ mod tests {
 
     #[test]
     fn replies_go_into_the_thread_only_from_its_own_chat() {
-        let s = State { pending: None, thread: Thread::new(-100, 7, -200, vec![11]) };
+        let s = State { pending: None, jump: None, thread: Thread::new(-100, 7, -200, vec![11]) };
         assert_eq!(s.root_for(Some(-200)), Some(11));
         assert_eq!(s.root_for(Some(-100)), None, "в канале ветки нет");
         assert_eq!(s.root_for(Some(-300)), None, "в чужом чате тоже");
@@ -274,7 +291,7 @@ mod tests {
 
     #[test]
     fn a_late_answer_does_not_move_the_user() {
-        let mut s = State { pending: Some((-100, 7)), thread: None };
+        let mut s = State { pending: Some((-100, 7)), jump: None, thread: None };
         assert!(s.accepts(Some(-100), -100, 7));
         assert!(!s.accepts(Some(-300), -100, 7), "пользователь уже в другом чате");
         assert!(!s.accepts(None, -100, 7));
@@ -282,7 +299,7 @@ mod tests {
         s.pending = None;
         assert!(!s.accepts(Some(-100), -100, 7));
         // Освежение открытого обсуждения: выбрана сама группа.
-        s = State { pending: Some((-100, 7)), thread: Thread::new(-100, 7, -200, vec![11]) };
+        s = State { pending: Some((-100, 7)), jump: None, thread: Thread::new(-100, 7, -200, vec![11]) };
         assert!(s.accepts(Some(-200), -100, 7));
         assert!(s.on(-200) && !s.on(-100), "канал обсуждением не считается");
     }

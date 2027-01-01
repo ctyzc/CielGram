@@ -70,6 +70,15 @@ async fn reply(tx: &Tx, r: Reply) {
     let _ = tx.send(Event::Scheduled(r)).await;
 }
 
+/// Без выбранного времени действует режим призрака. Спрашивается, когда файлы уже загружены.
+async fn settle(client: &Client, how: How) -> anyhow::Result<How> {
+    if how.at.is_some() {
+        return Ok(how);
+    }
+    let way = super::manner::Way::now(client).await?;
+    Ok(How { silent: how.silent || way.silent, at: way.at.map(i64::from), soon: way.at.is_some(), veil: how.veil })
+}
+
 /// Прямо перед отправкой сверяемся с часами сервера: время в прошлом Telegram понял бы как «сейчас».
 async fn still_ahead(client: &Client, at: i64) -> anyhow::Result<i32> {
     let tl::enums::Config::Config(config) = client.invoke(&tl::functions::help::GetConfig {}).await?;
@@ -86,7 +95,7 @@ async fn timed(client: &Client, message: InputMessage, how: How) -> anyhow::Resu
     let message = message.silent(how.silent);
     Ok(match how.at {
         Some(at) => {
-            let at = still_ahead(client, at).await?;
+            let at = if how.soon { i32::try_from(at)? } else { still_ahead(client, at).await? };
             message.schedule_date(Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at as u64)))
         }
         None => message,
@@ -104,6 +113,7 @@ async fn finish(client: &Client, tx: &Tx, chat: i64, sent: &grammers_client::mes
 }
 
 async fn send_text(client: &Client, tx: &Tx, peer: PeerRef, chat: i64, text: &str, reply_to: Option<i32>, how: How) -> anyhow::Result<()> {
+    let how = settle(client, how).await?;
     let message = timed(client, super::text_message(text).reply_to(reply_to), how).await?;
     let sent = client.send_message(peer, message).await?;
     finish(client, tx, chat, &sent, how).await;
@@ -130,7 +140,7 @@ async fn send_files(
         .into_iter()
         .map(|p| {
             let size = std::fs::metadata(&p).map_or(0, |m| m.len());
-            let kind = outgoing::kind_of(&p, size);
+            let kind = outgoing::fitting(&p, outgoing::kind_of(&p, size));
             (p, kind)
         })
         .collect();
@@ -175,10 +185,12 @@ async fn send_album(
         // Отложенное грузится без полоски.
         ups.push((name, upload(client, path, kind, &mut super::uploading::Meter::new(tx, chat, 0)).await?));
     }
+    let how = settle(client, how).await?;
     if ups.len() == 1 {
-        let Some((_, u)) = ups.pop() else { return Ok(()) };
+        let Some((name, u)) = ups.pop() else { return Ok(()) };
         let msg = super::formatted(caption).reply_to(reply_to);
         let msg = match (u.kind, u.video) {
+            (kind, video) if how.veil != outgoing::Veil::default() => msg.media(uploaded(&name, Upload { file: u.file, kind, video }, how.veil)),
             (outgoing::Kind::Photo, _) => msg.photo(u.file),
             (_, Some((info, cover))) => msg.document(u.file).attribute(info).thumbnail(cover),
             _ => msg.file(u.file),
@@ -188,32 +200,48 @@ async fn send_album(
         finish(client, tx, chat, &sent, how).await;
         return Ok(());
     }
+    let at = match how.at {
+        Some(at) if how.soon => Some(i32::try_from(at)?),
+        Some(at) => Some(still_ahead(client, at).await?),
+        None => None,
+    };
+    multi(client, peer, ups, caption, reply_to, how.silent, at, how.veil).await
+}
+
+/// Альбом одним запросом: без звука и, если задано время, отложенно.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn multi(
+    client: &Client,
+    peer: PeerRef,
+    ups: Vec<(PathBuf, Upload)>,
+    caption: &str,
+    reply_to: Option<i32>,
+    silent: bool,
+    at: Option<i32>,
+    veil: outgoing::Veil,
+) -> anyhow::Result<()> {
     // `Client::send_album` не умеет ни «без звука», ни расписание: собираем запрос сами.
-    let mut multi = Vec::with_capacity(ups.len());
+    let mut parts = Vec::with_capacity(ups.len());
     let first = random_base();
     for (i, (path, u)) in ups.into_iter().enumerate() {
-        let media = client.upload_media(peer, uploaded(&path, u)).await?;
+        let media = client.upload_media(peer, uploaded(&path, u, veil)).await?;
         let media: tl::enums::InputMedia = match media {
-            Some(grammers_client::media::Media::Photo(p)) => p.to_raw_input_media().into(),
-            Some(grammers_client::media::Media::Document(d)) => d.to_raw_input_media().into(),
+            Some(grammers_client::media::Media::Photo(p)) => tl::types::InputMediaPhoto { spoiler: veil.spoiler, ..p.to_raw_input_media() }.into(),
+            Some(grammers_client::media::Media::Document(d)) => tl::types::InputMediaDocument { spoiler: veil.spoiler, ..d.to_raw_input_media() }.into(),
             _ => anyhow::bail!(tr("Telegram не принял файл", "Telegram did not accept a file")),
         };
         let (message, spans) = crate::markup::parse(if i == 0 { caption } else { "" });
         let marks = super::entities(&message, &spans);
-        multi.push(tl::enums::InputSingleMedia::Media(tl::types::InputSingleMedia {
+        parts.push(tl::enums::InputSingleMedia::Media(tl::types::InputSingleMedia {
             media,
             random_id: first.wrapping_add(i as i64),
             message,
             entities: (!marks.is_empty()).then_some(marks),
         }));
     }
-    let schedule_date = match how.at {
-        Some(at) => Some(still_ahead(client, at).await?),
-        None => None,
-    };
     client
         .invoke(&tl::functions::messages::SendMultiMedia {
-            silent: how.silent,
+            silent,
             background: false,
             clear_draft: false,
             noforwards: false,
@@ -221,23 +249,9 @@ async fn send_album(
             invert_media: false,
             allow_paid_floodskip: false,
             peer: peer.into(),
-            reply_to: reply_to.map(|id| {
-                tl::types::InputReplyToMessage {
-                    reply_to_msg_id: id,
-                    top_msg_id: None,
-                    reply_to_peer_id: None,
-                    quote_text: None,
-                    quote_entities: None,
-                    quote_offset: None,
-                    monoforum_peer_id: None,
-                    todo_item_id: None,
-                    poll_option: None,
-                    quote_rich: None,
-                }
-                .into()
-            }),
-            multi_media: multi,
-            schedule_date,
+            reply_to: reply_to.map(answers),
+            multi_media: parts,
+            schedule_date: at,
             send_as: None,
             quick_reply_shortcut: None,
             effect: None,
@@ -255,14 +269,15 @@ fn random_base() -> i64 {
     h.finish() as i64
 }
 
-fn uploaded(path: &std::path::Path, u: Upload) -> tl::enums::InputMedia {
+pub(super) fn uploaded(path: &std::path::Path, u: Upload, veil: outgoing::Veil) -> tl::enums::InputMedia {
+    let ttl_seconds = veil.once.then_some(crate::model::ONCE);
     if u.kind == outgoing::Kind::Photo {
         return tl::types::InputMediaUploadedPhoto {
-            spoiler: false,
+            spoiler: veil.spoiler,
             live_photo: false,
             file: u.file.raw,
             stickers: None,
-            ttl_seconds: None,
+            ttl_seconds,
             video: None,
         }
         .into();
@@ -277,13 +292,13 @@ fn uploaded(path: &std::path::Path, u: Upload) -> tl::enums::InputMedia {
     tl::types::InputMediaUploadedDocument {
         nosound_video: false,
         force_file,
-        spoiler: false,
+        spoiler: veil.spoiler,
         file: u.file.raw,
         thumb,
         mime_type: mime_guess::from_path(path).first_or_octet_stream().essence_str().to_string(),
         attributes,
         stickers: None,
-        ttl_seconds: None,
+        ttl_seconds,
         video_cover: None,
         video_timestamp: None,
     }
@@ -320,8 +335,9 @@ async fn list(client: &Client, peer: PeerRef) -> anyhow::Result<(Vec<Item>, bool
         .filter_map(|raw| {
             let tl::enums::Message::Message(m) = &raw else { return None };
             let (id, date, text, silent, group) = (m.id, i64::from(m.date), m.message.clone(), m.silent, m.grouped_id);
+            let source = crate::markup::unparse(&text, &super::spans(&text, m.entities.as_ref()));
             let media = m.media.as_ref().and_then(media_label);
-            Some(Item { id, date, text, media, silent, group })
+            Some(Item { id, date, text, source, media, silent, group })
         })
         .collect();
     Ok((items, peer.id == me))
@@ -374,16 +390,18 @@ async fn act(client: &Client, peer: PeerRef, action: &Request) -> anyhow::Result
 /// Правка запланированного. `schedule_date` есть всегда: без него Telegram взял бы обычное сообщение с тем же номером.
 async fn edit(client: &Client, peer: PeerRef, id: i32, text: Option<&String>, at: i64) -> anyhow::Result<()> {
     let at = still_ahead(client, at).await?;
+    let parsed = text.map(|t| crate::markup::parse(t));
+    let entities = parsed.as_ref().map(|(text, spans)| super::entities(text, spans));
     client
         .invoke(&tl::functions::messages::EditMessage {
             no_webpage: false,
             invert_media: false,
             peer: peer.into(),
             id,
-            message: text.cloned(),
+            message: parsed.map(|(text, _)| text),
             media: None,
             reply_markup: None,
-            entities: None,
+            entities,
             schedule_date: Some(at),
             schedule_repeat_period: None,
             quick_reply_shortcut_id: None,
@@ -433,7 +451,7 @@ impl Demo {
             }
             Request::Edit { chat, id, text, .. } => {
                 if let Some((_, i)) = self.items.iter_mut().find(|(c, i)| *c == chat && i.id == id) {
-                    i.text = text;
+                    (i.source, i.text) = (text.clone(), crate::markup::parse(&text).0);
                 }
                 vec![done(Reply::Changed { chat })]
             }
@@ -461,7 +479,7 @@ impl Demo {
 
     fn add(&mut self, chat: i64, date: i64, text: String, media: Option<String>, silent: bool, group: Option<i64>) {
         self.next += 1;
-        self.items.push((chat, Item { id: self.next, date, text, media, silent, group }));
+        self.items.push((chat, Item { id: self.next, date, source: text.clone(), text, media, silent, group }));
     }
 
     fn arrived(&mut self, chat: i64, text: String) -> Event {
@@ -470,4 +488,20 @@ impl Demo {
         (msg.outgoing, msg.text, msg.date) = (true, text, schedule::now());
         Event::New(msg)
     }
+}
+
+pub(super) fn answers(id: i32) -> tl::enums::InputReplyTo {
+    tl::types::InputReplyToMessage {
+        reply_to_msg_id: id,
+        top_msg_id: None,
+        reply_to_peer_id: None,
+        quote_text: None,
+        quote_entities: None,
+        quote_offset: None,
+        monoforum_peer_id: None,
+        todo_item_id: None,
+        poll_option: None,
+        quote_rich: None,
+    }
+    .into()
 }

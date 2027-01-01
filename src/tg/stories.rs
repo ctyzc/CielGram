@@ -254,11 +254,12 @@ async fn handle(client: &Client, tx: &Tx, refs: &Refs, request: Request) -> anyh
             let _ = send(Reply::Ready { peer, story, path }).await;
         }
         Request::Seen { peer, id } => {
-            if let Some(request) = seen_request(crate::settings::ghost(), own(peer), input(refs, peer)?, id) {
+            if let Some(request) = seen_request(crate::ghost::stories(), own(peer), input(refs, peer)?, id) {
                 client.invoke(&request).await?;
             }
         }
         Request::React { peer, id, emoji } => {
+            crate::ghost::touched();
             let reaction = match emoji {
                 Some(emoticon) => tl::types::ReactionEmoji { emoticon }.into(),
                 None => tl::enums::Reaction::Empty,
@@ -294,7 +295,7 @@ async fn handle(client: &Client, tx: &Tx, refs: &Refs, request: Request) -> anyh
         // Только для демо.
         Request::Sample { .. } => {}
         Request::Viewed { peer, id } => {
-            if let Some(request) = viewed_request(crate::settings::ghost(), own(peer), input(refs, peer)?, id) {
+            if let Some(request) = viewed_request(crate::ghost::stories(), own(peer), input(refs, peer)?, id) {
                 client.invoke(&request).await?;
             }
         }
@@ -456,10 +457,11 @@ async fn post(client: &Client, draft: Draft) -> anyhow::Result<()> {
 /// Обычное сообщение в личный чат, привязанное к истории.
 async fn reply(client: &Client, peer: tl::enums::InputPeer, story_id: i32, text: String) -> anyhow::Result<()> {
     let random_id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos() as i64;
+    let way = super::manner::Way::now(client).await?;
     client
         .invoke(&tl::functions::messages::SendMessage {
             no_webpage: false,
-            silent: false,
+            silent: way.silent,
             background: false,
             clear_draft: false,
             noforwards: false,
@@ -472,7 +474,7 @@ async fn reply(client: &Client, peer: tl::enums::InputPeer, story_id: i32, text:
             random_id,
             reply_markup: None,
             entities: None,
-            schedule_date: None,
+            schedule_date: way.at,
             schedule_repeat_period: None,
             send_as: None,
             quick_reply_shortcut: None,

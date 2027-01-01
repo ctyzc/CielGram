@@ -32,6 +32,11 @@ pub(super) async fn run(
     request.await.map_err(|e: anyhow::Error| crate::translate::explain(&e.to_string()))
 }
 
+/// Перевод службой, выбранной в настройках.
+pub(super) async fn outside(who: crate::tweaks::Translator, text: String, lang: &'static str) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || crate::translators::run(who, &text, lang)).await.map_err(|e| e.to_string())?
+}
+
 /// Перевод набранного, ещё не отправленного текста.
 pub(super) async fn text(client: &Client, text: String, lang: String) -> Result<String, String> {
     let request = async {

@@ -11,9 +11,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_BADGE: u32 = WM_APP + 3;
+const WM_REDRAW: u32 = WM_APP + 4;
 const ICON_ID: u32 = 1;
 
 static HIDDEN: AtomicIsize = AtomicIsize::new(0);
+static MAIN: AtomicIsize = AtomicIsize::new(0);
 
 fn main_window() -> HWND {
     // Только своё: по одному заголовку нашлось бы и окно второй копии.
@@ -22,8 +24,13 @@ fn main_window() -> HWND {
 
 /// Главное окно именно этого процесса: рядом может работать вторая копия.
 pub fn own_window() -> Option<HWND> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId};
-    let title = wide("ciel");
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId, IsWindow};
+    // Заголовок меняется вместе с чатом, поэтому найденное однажды окно помним.
+    let known = MAIN.load(Ordering::SeqCst) as HWND;
+    if !known.is_null() && unsafe { IsWindow(known) } != 0 {
+        return Some(known);
+    }
+    let title = wide("CielGram");
     let mut w = std::ptr::null_mut();
     loop {
         w = unsafe { FindWindowExW(std::ptr::null_mut(), w, std::ptr::null(), title.as_ptr()) };
@@ -33,9 +40,15 @@ pub fn own_window() -> Option<HWND> {
         let mut process = 0;
         unsafe { GetWindowThreadProcessId(w, &mut process) };
         if process == std::process::id() {
+            MAIN.store(w as isize, Ordering::SeqCst);
             return Some(w);
         }
     }
+}
+
+/// Окно сообщает о себе само, пока его заголовок не изменился.
+pub fn set_main(window: isize) {
+    MAIN.store(window, Ordering::SeqCst);
 }
 
 /// Видно ли главное окно: не спрятано в трей и не свёрнуто.
@@ -64,6 +77,11 @@ pub fn set_capture_hidden(hide: bool) -> bool {
     own_window().is_some_and(|w| hide_from_capture(w, hide))
 }
 
+/// Смотрят ли сейчас в окно программы.
+pub fn focused() -> bool {
+    own_window().is_some_and(|w| unsafe { GetForegroundWindow() == w })
+}
+
 /// Окно убрано в трей.
 pub fn hidden() -> bool {
     let w = main_window();
@@ -85,7 +103,10 @@ pub fn show_main() {
     if !w.is_null() {
         unsafe {
             ShowWindow(w, SW_SHOW);
-            ShowWindow(w, SW_RESTORE);
+            // Развёрнутое на весь экран окно `SW_RESTORE` сделало бы обычным.
+            if IsIconic(w) != 0 {
+                ShowWindow(w, SW_RESTORE);
+            }
             SetForegroundWindow(w);
         }
     }
@@ -118,6 +139,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     WM_RBUTTONUP => {
                         let menu = CreatePopupMenu();
                         AppendMenuW(menu, MF_STRING, 1, wide(tr("Открыть", "Open")).as_ptr());
+                        let (ghost, streamer) = crate::extras::tweak(|t| (t.tray_ghost, t.tray_streamer));
+                        let flag = |on: bool| MF_STRING | if on { MF_CHECKED } else { MF_UNCHECKED };
+                        if ghost {
+                            AppendMenuW(menu, flag(crate::ghost::active()), 3, wide(tr("Режим призрака", "Ghost mode")).as_ptr());
+                        }
+                        if streamer {
+                            AppendMenuW(menu, flag(crate::settings::streamer()), 4, wide(tr("Режим стримера", "Streamer mode")).as_ptr());
+                        }
                         AppendMenuW(menu, MF_STRING, 2, wide(tr("Выход", "Quit")).as_ptr());
                         let mut pt = std::mem::zeroed();
                         GetCursorPos(&mut pt);
@@ -138,6 +167,16 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                                 crate::vault::clear_opened();
                                 std::process::exit(0);
                             }
+                            3 | 4 => {
+                                if cmd == 3 {
+                                    crate::ghost::toggle();
+                                } else {
+                                    crate::settings::set_streamer(!crate::settings::streamer());
+                                    crate::settings::save();
+                                    crate::privacy::apply_capture();
+                                }
+                                let _ = CLICKS.0.try_send((ACCOUNT.load(Ordering::SeqCst), MODES_CHANGED));
+                            }
                             _ => {}
                         }
                     }
@@ -150,6 +189,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 crate::taskbar::show(main_window(), wp);
                 0
             }
+            // Значок включили, выключили или сменили картинку.
+            WM_REDRAW => {
+                Shell_NotifyIconW(NIM_DELETE, &base_data(hwnd));
+                show_icon(hwnd, SHOWN.load(Ordering::SeqCst), true);
+                0
+            }
+            WM_COPYDATA => crate::shell_link::received(hwnd, wp, lp),
             // Кнопка на панели задач появляется заново после трея и перезапуска проводника.
             WM_TIMER => {
                 let count = SHOWN.load(Ordering::SeqCst);
@@ -173,10 +219,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 PostQuitMessage(0);
                 0
             }
+            // Проводник перезапустился: значков прежнего трея больше нет.
+            _ if msg != 0 && msg == TRAY_BORN.load(Ordering::SeqCst) => {
+                show_icon(hwnd, SHOWN.load(Ordering::SeqCst), true);
+                0
+            }
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         }
     }
 }
+
+/// Номер сообщения, которым проводник объявляет о новой панели задач.
+static TRAY_BORN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// Запускает поток со скрытым окном и значком в трее.
 pub fn start() {
@@ -207,6 +261,7 @@ pub fn start() {
             if hwnd.is_null() {
                 return;
             }
+            TRAY_BORN.store(RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()), Ordering::SeqCst);
             show_icon(hwnd, 0, true);
             HIDDEN.store(hwnd as isize, Ordering::SeqCst);
             SetTimer(hwnd, 1, 1000, None);
@@ -250,7 +305,11 @@ unsafe fn tray_side() -> u32 {
 
 /// Значок трея; картинка берётся как есть.
 unsafe fn tray_icon(count: usize) -> Option<HICON> {
-    unsafe { icon_of(&picture(tray_side(), count)?) }
+    unsafe {
+        let mut picture = picture(tray_side(), count)?;
+        crate::appicon::paint(&mut picture, crate::appicon::chosen());
+        icon_of(&picture)
+    }
 }
 
 /// Значок Windows из квадратной картинки. Освобождает вызывающий (`DestroyIcon`).
@@ -284,6 +343,9 @@ pub unsafe fn icon_of(picture: &image::RgbaImage) -> Option<HICON> {
 
 /// Ставит значок и подсказку; `add` — в первый раз.
 unsafe fn show_icon(hwnd: HWND, count: usize, add: bool) {
+    if !crate::extras::option(|o| o.tray_icon) {
+        return;
+    }
     unsafe {
         let mut nid = base_data(hwnd);
         nid.uFlags = NIF_ICON | NIF_TIP;
@@ -293,7 +355,7 @@ unsafe fn show_icon(hwnd: HWND, count: usize, add: bool) {
         }
         let own = tray_icon(count);
         nid.hIcon = own.unwrap_or_else(|| LoadIconW(std::ptr::null_mut(), IDI_APPLICATION));
-        fill(&mut nid.szTip, &if count == 0 { "ciel".to_string() } else { format!("ciel · {count}") });
+        fill(&mut nid.szTip, &if count == 0 { "CielGram".to_string() } else { format!("CielGram · {count}") });
         Shell_NotifyIconW(if add { NIM_ADD } else { NIM_MODIFY }, &nid);
         // Оболочка держит свою копию значка.
         if let Some(icon) = own {
@@ -305,8 +367,19 @@ unsafe fn show_icon(hwnd: HWND, count: usize, add: bool) {
 /// Число, которое сейчас на значке.
 static SHOWN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Значок в трее появляется, исчезает или меняется по настройкам.
+pub fn redraw() {
+    let hwnd = HIDDEN.load(Ordering::SeqCst);
+    if hwnd != 0 {
+        unsafe {
+            PostMessageW(hwnd as HWND, WM_REDRAW, 0, 0);
+        }
+    }
+}
+
 /// Непрочитанные сообщения: кружок в трее и число на панели задач.
 pub fn badge(count: usize) {
+    let count = if crate::extras::tweak(|t| t.hide_badge) { 0 } else { count };
     let hwnd = HIDDEN.load(Ordering::SeqCst);
     if hwnd != 0 && SHOWN.swap(count, Ordering::SeqCst) != count {
         unsafe {
@@ -321,6 +394,8 @@ static CLICKS: std::sync::LazyLock<(async_channel::Sender<(u32, i64)>, async_cha
 
 /// Приходит вместо номера чата: «Выход» из меню, пока не всё отправлено.
 pub const QUIT_ASKED: i64 = i64::MIN;
+/// Из меню переключили призрака или стримера: окну пора перерисоваться.
+pub const MODES_CHANGED: i64 = i64::MIN + 1;
 
 pub fn set_account(id: u32) {
     ACCOUNT.store(id, Ordering::SeqCst);
@@ -346,6 +421,10 @@ pub struct Note {
     /// Автор внутри группы: отдельной строкой.
     pub sender: Option<String>,
     pub text: String,
+    /// Без звука: так отправили или так настроен чат.
+    pub silent: bool,
+    /// Свой звук чата; `None` — обычный.
+    pub tone: Option<i64>,
 }
 
 static NOTES: std::sync::LazyLock<(async_channel::Sender<Note>, async_channel::Receiver<Note>)> = std::sync::LazyLock::new(async_channel::unbounded);
@@ -357,17 +436,12 @@ pub fn notes() -> async_channel::Receiver<Note> {
 
 /// Просит показать окошко уведомления.
 pub fn notify(chat: i64, title: &str, text: &str) {
-    notify_for(ACCOUNT.load(Ordering::SeqCst), chat, title, text);
+    post(Note { account: account(), chat, title: title.into(), sender: None, text: text.into(), silent: false, tone: None });
 }
 
-/// То же для неоткрытого аккаунта.
-pub fn notify_for(account: u32, chat: i64, title: &str, text: &str) {
-    let _ = NOTES.0.try_send(Note { account, chat, title: title.to_string(), sender: None, text: text.to_string() });
-}
-
-/// То же с автором сообщения в группе.
-pub fn notify_from(chat: i64, title: &str, sender: Option<&str>, text: &str) {
-    let _ = NOTES.0.try_send(Note { account: account(), chat, title: title.to_string(), sender: sender.map(str::to_string), text: text.to_string() });
+pub fn post(note: Note) {
+    let (title, sender, text) = crate::alerts::get().words(note.title, note.sender, note.text);
+    let _ = NOTES.0.try_send(Note { title, sender, text, ..note });
 }
 
 /// Щёлкнули по уведомлению: показываем окно и чат, о котором оно было.

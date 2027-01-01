@@ -1,5 +1,5 @@
 //! Заглушки вместо частей ntgcalls, добавляющих видеокодеки. Убраны H.264/HEVC (FFmpeg, OpenH264) и AV1; VP8/VP9 оставлены:
-//! без единого видеокодека WebRTC падает уже при установке голосового звонка. Имена — из ntgcalls
+//! видеозвонки идут через VP8, его понимают все клиенты Telegram. Имена — из ntgcalls
 //! 4.0.0-rc02; при смене версии компоновка скажет о расхождении (LNK2005) или кодеки вернутся.
 
 #[unsafe(export_name = "?add_encoders@ffmpeg@@YAXAEAV?$vector@VVideoEncoderConfig@video_factory@wrtc@@V?$allocator@VVideoEncoderConfig@video_factory@wrtc@@@__Cr@std@@@__Cr@std@@@Z")]
@@ -20,7 +20,7 @@ pub extern "C" fn no_video_codecs_6(_list: *mut core::ffi::c_void) {}
 #[unsafe(export_name = "?add_decoders@ffmpeg@@YAXAEAV?$vector@VVideoDecoderConfig@video_factory@wrtc@@V?$allocator@VVideoDecoderConfig@video_factory@wrtc@@@__Cr@std@@@__Cr@std@@@Z")]
 pub extern "C" fn no_video_codecs_7(_list: *mut core::ffi::c_void) {}
 
-// Списки кодеков, форматов и фильтров FFmpeg: всё «не найдено». Голосовому звонку они не нужны,
+// Списки кодеков, форматов и фильтров FFmpeg: всё «не найдено». Звонкам они не нужны,
 // а настоящие списки тянут за собой в программу каждый кодек, включая H.264 и HEVC.
 macro_rules! nothing {
     ($($name:ident),+) => {

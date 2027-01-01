@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{OnceLock, RwLock};
 
+use crate::tweaks::{self, PeerId, Tweaks};
+
 /// Что делает двойной щелчок по сообщению.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -27,17 +29,6 @@ pub enum AvatarShape {
     Square,
 }
 
-impl AvatarShape {
-    /// Скругление картинки такого размера.
-    pub fn radius(self, size: f32) -> f32 {
-        match self {
-            Self::Circle => size / 2.0,
-            Self::Rounded => size * 0.3,
-            Self::Square => size * 0.1,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IconSet {
@@ -47,9 +38,6 @@ pub enum IconSet {
     Bold,
 }
 
-/// Скругления пузырей на выбор; 17 — как было.
-pub const BUBBLE_RADII: [u8; 4] = [6, 12, 17, 22];
-
 /// Оттенок окна и панелей; цвета см. `theme::c`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,6 +46,16 @@ pub enum Tone {
     Graphite,
     Black,
     Navy,
+}
+
+/// Тёмное окно, светлое или какое выбрано в Windows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Look {
+    #[default]
+    Dark,
+    Light,
+    System,
 }
 
 /// Что лежит под перепиской.
@@ -89,7 +87,7 @@ impl Density {
     pub fn row(self) -> (f32, f32, usize) {
         match self {
             Self::Compact => (3.5, 40.0, 1),
-            Self::Normal => (4.75, 52.0, 2),
+            Self::Normal => (crate::theme::CHAT_ROW / 16.0, crate::theme::CHAT_AVATAR, 2),
             Self::Roomy => (5.5, 58.0, 2),
         }
     }
@@ -118,12 +116,15 @@ pub struct Extras {
     pub icons: IconSet,
     /// Пружинные анимации; читают их сами анимации через `springs()`.
     pub springs: bool,
+    pub look: Look,
     pub tone: Tone,
     pub wallpaper: Wallpaper,
     pub picture: String,
     pub density: Density,
     /// «Хвостик»: острый угол пузыря со стороны отправителя.
     pub tail: bool,
+    pub tweaks: Tweaks,
+    pub options: crate::options::Options,
 }
 
 impl Default for Extras {
@@ -141,17 +142,21 @@ impl Default for Extras {
             bubble_radius: 17,
             icons: IconSet::Regular,
             springs: false,
+            look: Look::Dark,
             tone: Tone::Graphite,
             wallpaper: Wallpaper::Plain,
             picture: String::new(),
             density: Density::Normal,
             tail: true,
+            tweaks: Tweaks::default(),
+            options: Default::default(),
         }
     }
 }
 
 /// Оттенок отдельно: его спрашивает каждый цвет при каждой отрисовке.
 static TONE: AtomicU8 = AtomicU8::new(0);
+static LOOK: AtomicU8 = AtomicU8::new(0);
 static CURRENT: RwLock<Option<Extras>> = RwLock::new(None);
 static FILE: OnceLock<PathBuf> = OnceLock::new();
 
@@ -159,6 +164,7 @@ pub fn load(dir: &Path) {
     let file = dir.join("cielgram.json");
     let read = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Extras>(&b).ok());
     TONE.store(read.as_ref().map_or(0, |e| e.tone as u8), Ordering::Relaxed);
+    LOOK.store(read.as_ref().map_or(0, |e| e.look as u8), Ordering::Relaxed);
     if let Ok(mut current) = CURRENT.write() {
         *current = read;
     }
@@ -178,12 +184,84 @@ pub fn seconds() -> bool {
     read(|e| e.seconds).unwrap_or(false)
 }
 
-pub fn avatar_shape() -> AvatarShape {
-    read(|e| e.avatar_shape).unwrap_or_default()
+/// Одна из настроек `tweaks`, без копии всего остального.
+pub fn tweak<T>(f: impl Fn(&Tweaks) -> T) -> T {
+    match CURRENT.read() {
+        Ok(current) => match current.as_ref() {
+            Some(e) => f(&e.tweaks),
+            None => f(&Tweaks::default()),
+        },
+        Err(_) => f(&Tweaks::default()),
+    }
+}
+
+/// То же для `options`.
+pub fn option<T>(f: impl Fn(&crate::options::Options) -> T) -> T {
+    match CURRENT.read() {
+        Ok(current) => match current.as_ref() {
+            Some(e) => f(&e.options),
+            None => f(&Default::default()),
+        },
+        Err(_) => f(&Default::default()),
+    }
+}
+
+/// Скругление аватарок 0–23. Пока ползунок не трогали, действует прежний выбор формы.
+pub fn avatar_points() -> u8 {
+    let of = |e: &Extras| {
+        e.tweaks.avatar_radius.unwrap_or(match e.avatar_shape {
+            AvatarShape::Circle => tweaks::MAX_AVATAR,
+            AvatarShape::Rounded => 14,
+            AvatarShape::Square => 5,
+        })
+    };
+    read(of).unwrap_or(tweaks::MAX_AVATAR)
+}
+
+/// Группы с темами: у их аватарок своя форма.
+static FORUMS: RwLock<Option<std::collections::HashSet<i64>>> = RwLock::new(None);
+
+pub fn set_forums(ids: std::collections::HashSet<i64>) {
+    if let Ok(mut forums) = FORUMS.write() {
+        *forums = Some(ids);
+    }
+}
+
+/// Скругление аватарки чата: у групп с темами квадрат, если не просили одинаковые.
+pub fn chat_radius(id: i64, size: f32) -> f32 {
+    let usual = avatar_radius(size);
+    let forum = FORUMS.read().is_ok_and(|f| f.as_ref().is_some_and(|f| f.contains(&id)));
+    if forum && !tweak(|t| t.same_radius) { usual.min(size * 0.3) } else { usual }
+}
+
+pub fn avatar_radius(size: f32) -> f32 {
+    tweaks::avatar_radius(avatar_points(), size)
+}
+
+pub fn peer_id() -> PeerId {
+    let of = |e: &Extras| e.tweaks.peer_id.unwrap_or(if e.show_id { PeerId::Bot } else { PeerId::Hide });
+    read(|e| Some(of(e))).flatten().unwrap_or(PeerId::Hide)
 }
 
 pub fn bubble_radius() -> f32 {
-    f32::from(read(|e| e.bubble_radius).filter(|r| BUBBLE_RADII.contains(r)).unwrap_or(17))
+    f32::from(read(|e| Some(e.bubble_radius)).flatten().unwrap_or(17).min(tweaks::MAX_BUBBLE))
+}
+
+/// Во сколько раз сообщения шире обычного.
+pub fn wide() -> f32 {
+    f32::from(tweak(|t| t.wide).clamp(100, tweaks::MAX_WIDE)) / 100.0
+}
+
+pub fn demo_light() {
+    LOOK.store(Look::Light as u8, Ordering::Relaxed);
+}
+
+pub fn look() -> Look {
+    match LOOK.load(Ordering::Relaxed) {
+        1 => Look::Light,
+        2 => Look::System,
+        _ => Look::Dark,
+    }
 }
 
 pub fn tone() -> Tone {
@@ -225,6 +303,7 @@ pub fn change(edit: impl FnOnce(&mut Extras)) {
         }
     }
     TONE.store(now.tone as u8, Ordering::Relaxed);
+    LOOK.store(now.look as u8, Ordering::Relaxed);
     if let Ok(mut current) = CURRENT.write() {
         *current = Some(now);
     }

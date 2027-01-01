@@ -66,7 +66,7 @@ pub(super) fn want_ids(previews: &Previews, client: &Client, tx: &Tx, found: Vec
 }
 
 async fn fetch(previews: Previews, client: Client, tx: Tx, batch: Vec<i64>) {
-    let Ok(_permit) = previews.gate.acquire().await else { return };
+    let Ok(_permit) = previews.small.acquire().await else { return };
     let request = tl::functions::messages::GetCustomEmojiDocuments { document_id: batch.clone() };
     let Ok(found) = client.invoke(&request).await else {
         asked(|a| {

@@ -39,7 +39,7 @@ pub enum Request {
     Cancel,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Reply {
     Checked { chat: i64, allowed: bool, unfinished: Option<PathBuf> },
     Progress { chat: i64, stat: Stat },

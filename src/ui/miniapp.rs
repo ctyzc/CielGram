@@ -84,7 +84,7 @@ impl Cielgram {
         // У каждого аккаунта свои входы на сайтах.
         let data = match crate::accounts::current_dir().or_else(crate::settings::dir) {
             Some(dir) => dir.join("webview"),
-            None => std::env::temp_dir().join("cielgram-rs").join("webview"),
+            None => std::env::temp_dir().join("CielGram").join("webview"),
         };
         let spec = miniapp::Spec {
             title: page.title.clone(),
@@ -180,13 +180,13 @@ impl Cielgram {
     /// Вопрос перед первым запуском приложения бота.
     pub(super) fn mini_question(who: &str) -> (String, String) {
         let mut text = tf!(
-                "{who} откроет свою веб-страницу в отдельном окне. Она увидит ваше имя и имя пользователя. Номер телефона и геопозицию cielgram не передаёт.",
-                "{who} will open its web page in a separate window. It will see your name and username. cielgram does not share your phone number or location."
+                "{who} откроет свою веб-страницу в отдельном окне. Она увидит ваше имя и имя пользователя. Номер телефона и геопозицию CielGram не передаёт.",
+                "{who} will open its web page in a separate window. It will see your name and username. CielGram does not share your phone number or location."
         );
         if miniapp::current_route() == Route::Exposed {
             text = format!("{}\n\n{text}", tr(
-                "Внимание: прокси cielgram на это окно не действует (MTProxy и прокси с паролем браузеру не передать). Сайт увидит ваш настоящий IP-адрес.",
-                "Warning: cielgram's proxy does not apply to this window (MTProxy and password proxies cannot be given to the browser). The site will see your real IP address.",
+                "Внимание: прокси CielGram на это окно не действует (MTProxy и прокси с паролем браузеру не передать). Сайт увидит ваш настоящий IP-адрес.",
+                "Warning: CielGram's proxy does not apply to this window (MTProxy and password proxies cannot be given to the browser). The site will see your real IP address.",
             ));
         }
         (tr("Запустить мини-приложение?", "Launch the mini app?").into(), text)

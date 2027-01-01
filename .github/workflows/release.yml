@@ -37,6 +37,8 @@ jobs:
         env:
           CIEL_API_ID: ${{ secrets.CIEL_API_ID }}
           CIEL_API_HASH: ${{ secrets.CIEL_API_HASH }}
+          # Shown in the app beside the version.
+          CIEL_BUILD: ${{ github.run_number }}
       - name: Third-party licences
         shell: pwsh
         run: |
@@ -46,9 +48,9 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory dist | Out-Null
-          Copy-Item target/release/cielgram.exe dist/
+          Copy-Item target/release/cielgram.exe dist/CielGram.exe
           Copy-Item README.md, LICENSE, THIRD_PARTY_LICENSES.txt dist/
-          Compress-Archive -Path dist/* -DestinationPath "cielgram-${{ github.ref_name }}-windows-x64.zip"
+          Compress-Archive -Path dist/* -DestinationPath "CielGram-${{ github.ref_name }}-windows-x64.zip"
       - name: Installer
         shell: pwsh
         run: |
@@ -63,7 +65,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            cielgram-*.zip
+            CielGram-*.zip
             installer/out/cielgram-setup-*.exe
             installer/out/cielgram-setup-*.exe.sha256
           fail_on_unmatched_files: true

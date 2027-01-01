@@ -298,7 +298,7 @@ impl Request {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Reply {
     Info(Info),
     Links(Vec<Link>),

@@ -145,20 +145,20 @@ fn step(this: &mut Cielgram, n: usize, window: &mut Window, cx: &mut Context<Cie
         }
         3 => {
             if let Some(id) = last_msg {
-                this.open_menu(id, at, cx);
+                this.open_menu(id, at, Modifiers::default(), window, cx);
             }
         }
         4 => this.close_menu(cx),
         5 => this.chat_menu = chat(this, 0).map(|id| (id, at)),
         6 => this.chat_menu = None,
         7 => this.open_filters(cx),
-        8 => this.filters.open = false,
+        8 => { this.close_sub(cx); }
         9 => this.forwarding = chat(this, 0).zip(last_msg),
         10 => this.forwarding = None,
         11 => this.settings_open = true,
         12 => this.open_contacts(cx),
         13 => {
-            this.contacts_open = false;
+            this.show_chats();
             this.settings_open = false;
         }
         14 => this.info_open = true,
@@ -214,7 +214,7 @@ const STEPS: usize = 34;
 
 fn sample(this: &Cielgram, id: i32, outgoing: bool, text: &str) -> Msg {
     let date = this.shown.borrow().last().map_or(0, |m| m.date);
-    Msg { id, chat_id: this.selected.unwrap_or(1), outgoing, sender: String::new(), text: text.into(), date, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None }
+    Msg { id, chat_id: this.selected.unwrap_or(1), outgoing, sender: String::new(), text: text.into(), date, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false, forwards: 0, about: None }
 }
 
 pub(super) fn start(window: &mut Window, cx: &mut Context<Cielgram>) {

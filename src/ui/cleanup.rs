@@ -45,6 +45,12 @@ impl Confirm {
     }
 
     fn question(&self, ch: &Chat, name: &str) -> String {
+        if crate::secret::is(ch.id) {
+            return match &self.what {
+                What::Messages(_) => tr("Удалить и здесь, и у собеседника? Вернуть будет нельзя.", "Delete here and for the other person? This cannot be undone.").into(),
+                _ => tr("Стереть всю переписку и здесь, и у собеседника? Вернуть её будет нельзя.", "Erase all messages here and for the other person? This cannot be undone.").into(),
+            };
+        }
         match &self.what {
             What::Messages(ids) => {
                 let count = ids.len();
@@ -65,6 +71,10 @@ impl Confirm {
 
     /// Подпись флажка, если удалить можно и у других.
     fn checkbox(&self, ch: &Chat, name: &str) -> Option<String> {
+        // В секретном чате удаляется всегда у обоих.
+        if crate::secret::is(ch.id) {
+            return None;
+        }
         let basic_group = ch.kind == ChatKind::Group && !channel_like(ch.id);
         if private(ch) || (basic_group && matches!(self.what, What::Messages(_))) {
             Some(match ch.kind {
@@ -77,7 +87,7 @@ impl Confirm {
     }
 }
 
-fn remove_label(ch: &Chat) -> &'static str {
+pub(super) fn remove_label(ch: &Chat) -> &'static str {
     match ch.kind {
         ChatKind::Group => tr("Покинуть группу", "Leave group"),
         ChatKind::Channel => tr("Покинуть канал", "Leave channel"),
@@ -86,32 +96,10 @@ fn remove_label(ch: &Chat) -> &'static str {
 }
 
 impl Cielgram {
-    /// Пункты меню чата.
-    pub(super) fn cleanup_menu_items(&self, chat: i64, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(ch) = self.chats.iter().find(|c| c.id == chat) else { return Vec::new() };
-        let item = |id: &'static str, label: &str, what: What, cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .px_4()
-                .py_2()
-                .cursor_pointer()
-                .text_color(c(theme::RED))
-                .hover(|s| s.bg(c(theme::DIALOG_OVER)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.confirm_cleanup = Some(Confirm { chat, what: what.clone(), revoke: false });
-                    this.chat_menu = None;
-                    cx.notify();
-                }))
-                .child(label.to_string())
-                .into_any_element()
-        };
-        let mut out = Vec::new();
-        // В каналах и темах чистить свою копию Telegram не даёт.
-        if ch.kind != ChatKind::Channel && !ch.forum {
-            out.push(item("chat-clear", tr("Очистить историю", "Clear history"), What::Clear, cx));
-        }
-        out.push(item("chat-remove", remove_label(ch), What::Remove, cx));
-        out
+    /// Вопрос перед очисткой истории или удалением чата (`remove`).
+    pub(super) fn ask_cleanup(&mut self, chat: i64, remove: bool) {
+        let what = if remove { What::Remove } else { What::Clear };
+        self.confirm_cleanup = Some(Confirm { chat, what, revoke: false });
     }
 
     pub(super) fn ask_delete_selected(&mut self, cx: &mut Context<Self>) {
@@ -137,9 +125,9 @@ impl Cielgram {
         };
         // Удалил сам — прежние тексты этих сообщений тоже не храним.
         for id in &own {
-            self.kept.remove(chat, *id);
+            self.kept.borrow_mut().remove(chat, *id);
         }
-        self.own_deleted.extend(own.into_iter().map(|id| (chat, id)));
+        self.own_deleted.borrow_mut().extend(own.into_iter().map(|id| (chat, id)));
         let cmd = match what {
             What::Messages(ids) => {
                 self.end_selection(cx);
@@ -157,7 +145,7 @@ impl Cielgram {
         if let Some(list) = self.msgs.get_mut(&chat) {
             list.clear();
         }
-        self.kept.forget(chat);
+        self.kept.borrow_mut().forget(chat);
         crate::history_cache::save(chat, &[]);
         self.pinned.remove(&chat);
         self.exhausted.insert(chat);
@@ -180,6 +168,9 @@ impl Cielgram {
         self.msgs.remove(&chat);
         self.loaded.remove(&chat);
         self.synced.remove(&chat);
+        self.outside.remove(&chat);
+        self.readonly.remove(&chat);
+        self.mentions.remove(&chat);
         self.drafts.save(chat, "");
         self.chats.retain(|c| c.id != chat);
         if self.selected == Some(chat) {
@@ -187,6 +178,33 @@ impl Cielgram {
             self.info_open = false;
             self.cancel_staged(cx);
             self.refresh_list(true, true, cx);
+        }
+        cx.notify();
+    }
+
+    /// Группа или канал изменились. Вышли с телефона — чат уходит из списка, вступили — появляется.
+    pub(super) fn room_changed(&mut self, chat: i64, found: Option<crate::find::Found>, cx: &mut Context<Self>) {
+        let listed = self.chats.iter().any(|c| c.id == chat);
+        // Просматриваемый канал или обсуждение, где меня и не было, остаётся открытым.
+        let visiting = self.outside.contains(&chat) || self.comments.on(chat);
+        let Some(found) = found.filter(|f| !f.outside) else {
+            if listed && !visiting {
+                self.chat_gone(chat, cx);
+            }
+            return;
+        };
+        self.outside.remove(&chat);
+        if found.readonly {
+            self.readonly.insert(chat);
+        } else {
+            self.readonly.remove(&chat);
+        }
+        match self.chats.iter_mut().find(|c| c.id == chat) {
+            Some(c) => (c.name, c.username, c.forum) = (found.chat.name, found.chat.username, found.chat.forum),
+            None => {}
+        }
+        if !listed || visiting {
+            let _ = self.tg.cmds.send(Cmd::Reload);
         }
         cx.notify();
     }
@@ -210,7 +228,7 @@ impl Cielgram {
                 .cursor_pointer()
                 .text_sm()
                 .child(
-                    div().size(px(18.)).flex_none().flex().items_center().justify_center().rounded(px(5.)).border_1()
+                    div().size(px(18.)).flex_none().flex().items_center().justify_center().rounded(px(theme::R_MARK)).border_1()
                         .border_color(c(theme::SUB))
                         .when(revoke, |d| d.bg(c(theme::out_bg())).child(mac::icon(IconName::Check, 12., theme::out_fg()))),
                 )
@@ -229,30 +247,16 @@ impl Cielgram {
             What::Clear => tr("Очистить", "Clear"),
             What::Remove => remove_label(ch),
         };
-        let card = mac::sheet(360.)
+        let card = mac::sheet(theme::DIALOG_SMALL)
             .child(mac::sheet_header(
                 ask.title(ch),
-                mac::icon_button("cleanup-close", IconName::Close).on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
+                mac::close_button("cleanup-close").on_click(cx.listener(move |this, _, _, cx| close(this, cx))),
             ))
             .child(div().text_sm().child(ask.question(ch, &name)))
             .children(check)
             .children(everyone)
             .child(
-                div()
-                    .id("cleanup-ok")
-                    .h(px(40.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(c(theme::RED))
-                    .text_color(c(0xffffff))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .cursor_pointer()
-                    .hover(|s| s.opacity(0.85))
-                    .child(button)
-                    .on_click(cx.listener(|this, _, _, cx| this.do_cleanup(cx))),
+                mac::danger("cleanup-ok", button).on_click(cx.listener(|this, _, _, cx| this.do_cleanup(cx))),
             );
         Some(motion::layer(deferred(mac::overlay_at(card, shown)).with_priority(21).into_any_element(), open))
     }

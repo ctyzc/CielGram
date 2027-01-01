@@ -39,7 +39,7 @@ pub enum Request {
     RemovePhoto,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Reply {
     Profile(Profile),
     Failed(String),

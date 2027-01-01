@@ -223,10 +223,10 @@ fn wipe(root: &Path, id: u32, media: &Path) -> std::io::Result<()> {
     for name in ["", "-journal", "-wal", "-shm"] {
         gone(std::fs::remove_file(root.join(format!("{SESSION}{name}"))))?;
     }
-    for name in ["chats.json", "chats.tmp", "folders.json", "folders.tmp", "slow.log", "exports.json"] {
+    for name in ["chats.json", "chats.tmp", "folders.json", "folders.tmp", "slow.log", "exports.json", "notify.json", "notify.tmp"] {
         gone(std::fs::remove_file(root.join(name)))?;
     }
-    for name in ["avatars", "cache", "kept", PHOTO] {
+    for name in ["avatars", "cache", "kept", "secret", PHOTO] {
         gone(std::fs::remove_dir_all(root.join(name)))?;
     }
     Ok(())

@@ -51,6 +51,11 @@ async fn me(client: &Client) -> anyhow::Result<(i64, bool)> {
     Ok((user.id, user.premium))
 }
 
+/// Есть ли у аккаунта Premium: часть действий Telegram без неё отклоняет.
+pub(super) async fn premium(client: &Client) -> anyhow::Result<bool> {
+    Ok(catalog(client).await?.premium)
+}
+
 async fn catalog(client: &Client) -> anyhow::Result<Catalog> {
     if let Some((at, found)) = CATALOG.lock().ok().and_then(|c| c.clone())
         && at.elapsed() < FRESH

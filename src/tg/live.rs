@@ -12,7 +12,7 @@ use crate::{
     notify::{Rules, Scope},
 };
 
-fn peer_id(p: &tl::enums::Peer) -> i64 {
+pub(super) fn peer_id(p: &tl::enums::Peer) -> i64 {
     match p {
         tl::enums::Peer::User(x) => PeerId::user_unchecked(x.user_id),
         tl::enums::Peer::Chat(x) => PeerId::chat_unchecked(x.chat_id),
@@ -42,7 +42,8 @@ pub(super) fn event(u: &tl::enums::Update) -> Option<Event> {
             }).collect();
             Some(Event::PinOrder { order, archived: x.folder_id == Some(1) })
         }
-        // Черновики тем форума и переписок внутри каналов пока не переносим.
+        U::StickerSets(_) | U::StickerSetsOrder(_) | U::NewStickerSet(_) | U::FavedStickers | U::RecentStickers | U::SavedGifs => Some(Event::StickersChanged),
+        // Черновики тем форума — в `forum.rs`, переписок внутри каналов пока не переносим.
         U::DraftMessage(x) if x.top_msg_id.is_none() && x.saved_peer_id.is_none() => {
             Some(Event::Drafts(vec![(peer_id(&x.peer), draft_text(&x.draft))]))
         }
@@ -58,7 +59,7 @@ pub(super) fn draft_text(d: &tl::enums::DraftMessage) -> String {
 }
 
 /// То, ради чего надо переспросить Telegram: папки и закреплённое сообщение чата.
-pub(super) fn refresh(client: &Client, tx: &Tx, refs: &Refs, u: &tl::enums::Update, opened: i64) {
+pub(super) fn refresh(client: &Client, tx: &Tx, refs: &Refs, u: &tl::enums::Update, opened: (i64, Option<i32>)) {
     use tl::enums::Update as U;
     let chat = match u {
         U::DialogFilter(_) | U::DialogFilterOrder(_) | U::DialogFilters => {
@@ -89,15 +90,83 @@ pub(super) fn refresh(client: &Client, tx: &Tx, refs: &Refs, u: &tl::enums::Upda
     };
     // Только открытый чат: в остальных закреп спросят при открытии. Иначе после долгого
     // перерыва у большого аккаунта это пачка запросов разом.
-    if chat != opened {
+    let (open, topic) = opened;
+    if chat != open {
         return;
     }
     let Some(peer) = refs.lock().ok().and_then(|r| r.get(&chat).copied()) else { return };
     let (client, tx) = (client.clone(), tx.clone());
     tokio::spawn(async move {
+        if let Some(topic) = topic {
+            super::forum::pinned(&client, &tx, peer, chat, topic).await;
+            return;
+        }
         let msg = latest_pinned(&client, &tx, chat, peer).await;
         let _ = tx.send(Event::Pinned { chat, msg }).await;
     });
+}
+
+/// Группа или канал, о которых Telegram сообщил «что-то изменилось», без подробностей.
+pub(super) fn room_of(u: &tl::enums::Update) -> Option<PeerId> {
+    match u {
+        tl::enums::Update::Channel(x) => Some(PeerId::channel_unchecked(x.channel_id)),
+        tl::enums::Update::Chat(x) => Some(PeerId::chat_unchecked(x.chat_id)),
+        _ => None,
+    }
+}
+
+/// Изменившиеся группы и каналы: после перерыва их бывает много сразу, поэтому спрашиваем пачкой.
+#[derive(Clone, Default)]
+pub(super) struct Rooms(std::sync::Arc<std::sync::Mutex<std::collections::HashSet<PeerId>>>);
+
+impl Rooms {
+    pub(super) fn changed(&self, client: &Client, tx: &Tx, refs: &Refs, stale: &std::sync::Arc<tokio::sync::Notify>, room: PeerId) {
+        let Ok(first) = self.0.lock().map(|mut s| {
+            let first = s.is_empty();
+            s.insert(room);
+            first
+        }) else {
+            return;
+        };
+        if !first {
+            return;
+        }
+        let (rooms, client, tx, refs, stale) = (self.clone(), client.clone(), tx.clone(), refs.clone(), stale.clone());
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            let list: Vec<PeerId> = rooms.0.lock().map(|mut s| s.drain().collect()).unwrap_or_default();
+            // Не встречавшийся канал без ключа доступа не спросить: он придёт со списком чатов.
+            let known: Vec<PeerRef> = refs.lock().map(|r| list.iter().filter_map(|id| r.get(&id.bot_api_dialog_id_unchecked()).copied()).collect()).unwrap_or_default();
+            if known.len() < list.len() {
+                stale.notify_one();
+            }
+            let (channels, groups): (Vec<PeerRef>, Vec<PeerRef>) = known.into_iter().partition(|p| p.id.kind() == grammers_session::types::PeerKind::Channel);
+            for part in channels.chunks(100) {
+                let id = part.iter().map(|p| (*p).into()).collect();
+                room_answer(&tx, part, client.invoke(&tl::functions::channels::GetChannels { id }).await).await;
+            }
+            for part in groups.chunks(100) {
+                let id = part.iter().filter_map(|p| p.id.bare_id()).collect();
+                room_answer(&tx, part, client.invoke(&tl::functions::messages::GetChats { id }).await).await;
+            }
+        });
+    }
+}
+
+async fn room_answer(tx: &Tx, asked: &[PeerRef], answer: Result<tl::enums::messages::Chats, grammers_client::InvocationError>) {
+    // Сбой связи — не повод считать, что доступа больше нет.
+    let Ok(answer) = answer else { return };
+    let chats = match answer {
+        tl::enums::messages::Chats::Chats(x) => x.chats,
+        tl::enums::messages::Chats::Slice(x) => x.chats,
+    };
+    for peer in asked {
+        let found = super::find::seen_room(peer.id, &chats);
+        // Обычная группа после выхода остаётся в списке, пока её не удалят, поэтому без ответа её не трогаем.
+        if found.is_some() || peer.id.kind() == grammers_session::types::PeerKind::Channel && chats.iter().any(|c| matches!(c, tl::enums::Chat::ChannelForbidden(x) if PeerId::channel_unchecked(x.id) == peer.id)) {
+            let _ = tx.send(Event::Room { chat: peer.id.bot_api_dialog_id_unchecked(), found: found.map(Box::new) }).await;
+        }
+    }
 }
 
 /// Закрепляет чат вверху списка или открепляет его.
@@ -140,7 +209,7 @@ pub fn saved_name() -> &'static str {
 
 /// Пустая запись списка для переписки с собой.
 pub(super) fn saved_chat(id: i64) -> Chat {
-    Chat { id, name: saved_name().into(), last_text: String::new(), last_date: 0, unread: 0, kind: ChatKind::Contact, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, forum: false, top: 0 }
+    Chat { id, name: saved_name().into(), last_text: String::new(), last_date: 0, unread: 0, kind: ChatKind::Contact, last_out: false, read_outbox: 0, username: String::new(), pinned: false, muted: false, archived: false, unread_mark: false, app: false, forum: false, top: 0 }
 }
 
 /// Настройки звука открытого аккаунта: папка, сами настройки и надо ли их записать.
@@ -177,6 +246,7 @@ pub(super) fn listed(chat: i64, kind: ChatKind, settings: &tl::enums::PeerNotify
     let tl::enums::PeerNotifySettings::Settings(s) = settings;
     rules(|r, dirty| {
         *dirty = true;
+        r.wish(chat, s);
         r.listed(chat, Scope::of(kind), s.mute_until, now())
     })
 }
@@ -188,7 +258,7 @@ pub(super) async fn load_shared(client: &Client) {
         let Ok(tl::enums::PeerNotifySettings::Settings(s)) = client.invoke(&tl::functions::account::GetNotifySettings { peer }).await else { continue };
         rules(|r, dirty| {
             *dirty = true;
-            r.set_shared(scope, s.mute_until);
+            r.shared(scope, &s);
         });
     }
 }
@@ -211,6 +281,11 @@ pub(super) fn notify_update(u: &tl::enums::Update) -> Option<Vec<(i64, bool)>> {
     })
 }
 
+/// Как сообщать о сообщениях чата: без звука, без текста.
+pub fn manner(chat: i64) -> crate::notify::Manner {
+    rules(|r, _| r.manner(chat))
+}
+
 /// Кончившиеся сроки «без звука на час».
 pub(super) fn expired_mutes() -> Vec<(i64, bool)> {
     rules(|r, dirty| {
@@ -229,36 +304,42 @@ pub(super) fn newcomer(chat: i64, kind: ChatKind) -> Option<bool> {
     })
 }
 
-/// Звук поменяли здесь: срок, 0 — включён.
-pub(super) fn set_mute(chat: i64, until: i32) {
-    rules(|r, dirty| {
+/// Настройку чата поменяли здесь: без звука ли он теперь.
+pub(super) fn own_changed(chat: i64, s: &tl::types::PeerNotifySettings) -> bool {
+    let muted = rules(|r, dirty| {
         *dirty = true;
-        r.set_own(chat, Some(until), now());
+        r.wish(chat, s);
+        r.set_own(chat, s.mute_until, now())
     });
     save_notify();
+    muted
 }
 
-/// Выключает звук на время. Telegram вернёт его сам, а окно узнаёт об этом по своим часам.
-pub(super) async fn mute_for(client: &Client, tx: &Tx, refs: &HashMap<i64, PeerRef>, chat: i64, seconds: i32) -> anyhow::Result<()> {
-    let peer = *refs.get(&chat).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
-    let until = (crate::days::now() as i32).saturating_add(seconds);
-    client
-        .invoke(&tl::functions::account::UpdateNotifySettings {
-            peer: tl::enums::InputNotifyPeer::Peer(tl::types::InputNotifyPeer { peer: peer.into() }),
-            settings: tl::enums::InputPeerNotifySettings::Settings(tl::types::InputPeerNotifySettings {
-                show_previews: None,
-                silent: None,
-                mute_until: Some(until),
-                sound: None,
-                stories_muted: None,
-                stories_hide_sender: None,
-                stories_sound: None,
-            }),
-        })
-        .await?;
-    set_mute(chat, until);
-    let _ = tx.send(Event::ChatFlags { chat, muted: Some(true), archived: None, unread_mark: None }).await;
-    Ok(())
+/// Общую настройку поменяли здесь: у кого от этого переменился звук.
+pub(super) fn shared_changed(scope: Scope, s: &tl::types::PeerNotifySettings) -> Vec<(i64, bool)> {
+    let changed = rules(|r, dirty| {
+        *dirty = true;
+        r.shared(scope, s);
+        r.changes(now())
+    });
+    save_notify();
+    changed
+}
+
+/// Все настройки сброшены: своих у чатов больше нет.
+pub(super) fn forget_own() -> Vec<(i64, bool)> {
+    let changed = rules(|r, dirty| {
+        *dirty = true;
+        r.forget_own();
+        r.changes(now())
+    });
+    save_notify();
+    changed
+}
+
+/// Общая настройка личных чатов, групп или каналов.
+pub fn shared_alerts(scope: Scope) -> crate::notify::Shared {
+    rules(|r, _| r.shown(scope))
 }
 
 #[cfg(test)]

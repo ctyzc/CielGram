@@ -55,11 +55,15 @@ pub enum Key {
     Birthday,
     /// «Кто может найти меня по номеру»: спрашивается на странице номера, без исключений.
     FindByPhone,
+    /// Звонок напрямую: собеседник видит адрес компьютера.
+    Direct,
+    Gifts,
+    Music,
 }
 
 impl Key {
     /// Строки раздела «Приватность».
-    pub const ALL: [Key; 9] = [Key::Phone, Key::LastSeen, Key::Photo, Key::Forwards, Key::Calls, Key::Voice, Key::About, Key::Birthday, Key::Groups];
+    pub const ALL: [Key; 12] = [Key::Phone, Key::LastSeen, Key::Photo, Key::Forwards, Key::Calls, Key::Voice, Key::About, Key::Birthday, Key::Groups, Key::Direct, Key::Gifts, Key::Music];
 
     /// Из чего выбирают.
     pub fn choices(self) -> &'static [Audience] {
@@ -81,6 +85,9 @@ impl Key {
             Key::About => tr("О себе", "Bio"),
             Key::Birthday => tr("День рождения", "Date of birth"),
             Key::FindByPhone => tr("Поиск по номеру", "Find by number"),
+            Key::Direct => tr("Звонки напрямую", "Peer-to-peer calls"),
+            Key::Gifts => tr("Подарки в профиле", "Gifts on the profile"),
+            Key::Music => tr("Музыка в профиле", "Music on the profile"),
         }
     }
 
@@ -96,6 +103,9 @@ impl Key {
             Key::About => tr("Кто видит «о себе» в моём профиле", "Who can see my bio"),
             Key::Birthday => tr("Кто видит мой день рождения", "Who can see my date of birth"),
             Key::FindByPhone => tr("Кто может найти меня по номеру", "Who can find me by my number"),
+            Key::Direct => tr("С кем звонки идут напрямую: звук лучше, но собеседник может узнать ваш IP-адрес", "Whose calls go directly: better sound, but the other side may learn your IP address"),
+            Key::Gifts => tr("Чьи подарки сразу видны в моём профиле", "Whose gifts appear on my profile at once"),
+            Key::Music => tr("Кто видит музыку в моём профиле", "Who can see music on my profile"),
         }
     }
 }
@@ -212,7 +222,7 @@ pub enum Request {
     Unblock { id: i64 },
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Reply {
     Sessions(Vec<Session>),
     Privacy { key: Key, rules: Rules, names: Vec<(Who, String)> },

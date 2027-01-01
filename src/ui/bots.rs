@@ -1,5 +1,6 @@
 //! Боты в окне: кнопки под сообщением, клавиатура, команды, «Start», ответы на нажатия.
 
+use super::touch::Touch as _;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -43,15 +44,15 @@ pub(super) struct Bots {
 
 fn why_text(why: Why) -> &'static str {
     match why {
-        Why::Phone => tr("Бот просит номер телефона. cielgram не отправляет его ботам.", "The bot asks for your phone number. cielgram does not send it to bots."),
-        Why::Location => tr("Бот просит геопозицию. cielgram не отправляет её ботам.", "The bot asks for your location. cielgram does not send it to bots."),
-        Why::Poll => tr("Создать опрос по просьбе бота в cielgram пока нельзя.", "cielgram cannot create a poll for a bot yet."),
+        Why::Phone => tr("Бот просит номер телефона. CielGram не отправляет его ботам.", "The bot asks for your phone number. CielGram does not send it to bots."),
+        Why::Location => tr("Бот просит геопозицию. CielGram не отправляет её ботам.", "The bot asks for your location. CielGram does not send it to bots."),
+        Why::Poll => tr("Создать опрос по просьбе бота в CielGram пока нельзя.", "CielGram cannot create a poll for a bot yet."),
         Why::Peer => tr("Выбор чата или человека для бота пока не поддерживается.", "Choosing a chat or a person for a bot is not supported yet."),
-        Why::Payment => tr("Оплата в cielgram не поддерживается.", "Payments are not supported in cielgram."),
-        Why::Game => tr("Игры в cielgram пока не открываются.", "cielgram cannot open games yet."),
+        Why::Payment => tr("Оплата в CielGram не поддерживается.", "Payments are not supported in CielGram."),
+        Why::Game => tr("Игры в CielGram пока не открываются.", "CielGram cannot open games yet."),
         Why::Password => tr("Это действие требует облачный пароль и пока не поддерживается.", "This action needs your cloud password and is not supported yet."),
         Why::SwitchInline => tr("Встроенный режим ботов пока не поддерживается.", "Inline mode of bots is not supported yet."),
-        Why::Link => tr("Такую ссылку cielgram не открывает.", "cielgram does not open this kind of link."),
+        Why::Link => tr("Такую ссылку CielGram не открывает.", "CielGram does not open this kind of link."),
         Why::Other => tr("Эта кнопка пока не поддерживается.", "This button is not supported yet."),
     }
 }
@@ -101,10 +102,10 @@ pub(super) fn inline(m: &Msg, pressed: &HashSet<Pressed>, weak: &WeakEntity<Ciel
             let busy = matches!(&b.action, Action::Callback(data) if pressed.contains(&(chat, id, data.clone())));
             let weak = weak.clone();
             let off = matches!(b.action, Action::Disabled);
-            face(b, busy, 0x333333)
+            face(b, busy, theme::BOT_BUTTON)
                 .id(("bot-inline", (r << 16) | (col + 1)))
                 .when(!off, |d| {
-                    d.cursor_pointer().hover(|s| s.opacity(0.8)).on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    d.cursor_pointer().ink(theme::FG).on_mouse_down(MouseButton::Left, move |_, window, cx| {
                         cx.stop_propagation();
                         weak.update(cx, |this, cx| this.bot_press(chat, id, r, col, window, cx)).ok();
                     })
@@ -138,6 +139,12 @@ impl Cielgram {
                     self.bots.asked.remove(&chat);
                 }
             },
+            Reply::Changed { chat } => {
+                self.bots.asked.remove(&chat);
+                if self.selected == Some(chat) {
+                    self.bot_opened(chat);
+                }
+            }
             Reply::App { launch, page } => self.mini_open(launch, page, window, cx),
             Reply::AppInvoked { bot, req, result } => self.mini_invoked(bot, req, result),
             Reply::Answer { chat, id, data, result } => {
@@ -148,7 +155,8 @@ impl Cielgram {
                     match result {
                         Ok(a) => {
                             if !a.url.is_empty() {
-                                if bots::web_link(&a.url) {
+                                if self.open_bot_link(&a.url, window, cx) {
+                                } else if bots::web_link(&a.url) {
                                     self.bots.dialog = Some(Dialog::Link(a.url));
                                 } else {
                                     self.toast(why_text(Why::Game).into(), cx);
@@ -164,6 +172,8 @@ impl Cielgram {
                 }
             }
             Reply::Resolved { username, chat, start } => match chat {
+                // Пока искали, ушли в другой чат или открыли окно: туда не выдёргиваем.
+                _ if !super::find::answer_wanted(self.asked.take(), self.selected, self.busy() || self.voice.is_some()) => {}
                 Some(found) => {
                     let id = found.id;
                     if !self.chats.iter().any(|c| c.id == id) {
@@ -174,7 +184,11 @@ impl Cielgram {
                     }
                     self.open_chat(id, window, cx);
                 }
-                None => crate::desktop::open_url(cx, &format!("https://t.me/{username}")),
+                // Имя как у бота, а это человек или канал. Если нет и таких, будет сообщение.
+                None => {
+                    self.asked = Some(self.selected);
+                    let _ = self.tg.cmds.send(Cmd::OpenLink { username, msg: None });
+                }
             },
         }
         cx.notify();
@@ -198,6 +212,33 @@ impl Cielgram {
         cx.notify();
     }
 
+    /// Ссылка из переписки: своё открывается здесь же, прочее — в браузере.
+    pub(super) fn open_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::mtproxy::is_link(url) {
+            return crate::desktop::open_url(cx, url);
+        }
+        // Остальное (`file:`, `javascript:`) не открываем.
+        let Some(url) = crate::find::web(url).or_else(|| crate::find::page(url)) else { return };
+        if !self.open_bot_link(&url, window, cx) {
+            crate::desktop::open_url(cx, &url);
+        }
+    }
+
+    /// Ссылка из текста. Если под ней спрятан другой адрес, сначала показываем его.
+    pub(super) fn open_labelled(&mut self, label: &str, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let inside = crate::find::telegram(url).is_some() || crate::mtproxy::is_link(url) || miniapp::app_link(url).is_some() || bots::bot_link(url).is_some();
+        if inside || !super::tweaks::disguised(label, url) || crate::extras::tweak(|t| t.open_links_at_once) {
+            return self.open_link(url, window, cx);
+        }
+        let to = url.to_string();
+        self.ask_either(
+            tf!("Открыть ссылку? {url}", "Open the link? {url}"),
+            (tr("Открыть", "Open"), move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| this.open_link(&to, window, cx)),
+            (tr("Отмена", "Cancel"), |_: &mut Self, _: &mut Window, _: &mut Context<Self>| {}),
+            cx,
+        );
+    }
+
     /// Ссылка `t.me/<бот>` открывается здесь же. `false` — это что-то другое.
     pub(super) fn open_bot_link(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some((username, source)) = miniapp::app_link(url) {
@@ -214,6 +255,7 @@ impl Cielgram {
                 self.open_chat(id, window, cx);
             }
             None => {
+                self.asked = Some(self.selected);
                 let _ = self.tg.cmds.send(Cmd::Bot(Request::Resolve { username, start }));
             }
         }
@@ -234,7 +276,12 @@ impl Cielgram {
                     self.refresh_list(false, false, cx);
                 }
             }
-            Action::Url(url) => self.bots.dialog = Some(Dialog::Link(url)),
+            // Вопрос нужен перед уходом на чужой сайт, а своё открывается здесь.
+            Action::Url(url) => {
+                if !self.open_bot_link(&url, window, cx) {
+                    self.bots.dialog = Some(Dialog::Link(url));
+                }
+            }
             Action::WebApp(url) => self.mini_launch(Launch { username: String::new(), chat, source: Source::Inline { url } }, cx),
             Action::Copy(text) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -263,7 +310,7 @@ impl Cielgram {
                     self.reply = Some(msg);
                 }
                 let reply_to = self.take_reply();
-                let _ = self.dispatch(Cmd::Send { chat, text: label, reply_to, quote: None });
+                let _ = self.dispatch(Cmd::Send { chat, text: label, reply_to, quote: None, plain: true });
                 if single_use {
                     self.bots.hidden.insert(chat, msg);
                 }
@@ -289,16 +336,38 @@ impl Cielgram {
         self.bots.menu = false;
         // Набранное начало команды заменяется ею; прочий черновик не трогаем.
         if self.compose.read(cx).value().starts_with('/') {
-            self.compose.update(cx, |s, cx| s.set_value("", window, cx));
+            self.compose.update(cx, |s, cx| super::compose::put(s, "", window, cx));
         }
         let reply_to = self.take_reply();
-        let _ = self.dispatch(Cmd::Send { chat, text: line, reply_to, quote: None });
+        let _ = self.dispatch(Cmd::Send { chat, text: line, reply_to, quote: None, plain: false });
         cx.notify();
     }
 
     /// Команда, нажатая прямо в тексте сообщения.
     pub(super) fn tap_command(&mut self, line: String, window: &mut Window, cx: &mut Context<Self>) {
         self.send_command(line, window, cx);
+    }
+
+    /// Кнопка в строке списка чатов: главное мини-приложение бота, не заходя в переписку.
+    pub(super) fn row_app_button(&self, chat: i64, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id(("row-app", chat as usize))
+            .flex_none()
+            .h(px(22.))
+            .px(px(9.))
+            .flex()
+            .items_center()
+            .rounded_full()
+            .text_color(c(theme::ON_ACCENT))
+            .text_size(theme::text(theme::T_TIME))
+            .font_weight(FontWeight::SEMIBOLD)
+            .cursor_pointer()
+            .plate(c(theme::ACCENT), None, theme::ON_ACCENT)
+            .child(tr("Открыть", "Open"))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.mini_launch(Launch { username: String::new(), chat, source: Source::Main { start: None } }, cx);
+            }))
     }
 
     /// Кнопка меню бота слева в поле ввода: открывает его мини-приложение.
@@ -318,11 +387,10 @@ impl Cielgram {
             .flex()
             .items_center()
             .rounded_full()
-            .bg(c(theme::DIALOG_ACTIVE))
             .text_sm()
             .font_weight(FontWeight::SEMIBOLD)
             .cursor_pointer()
-            .hover(|s| s.opacity(0.85))
+            .plate(c(theme::DIALOG_ACTIVE), None, theme::FG)
             .child(div().min_w_0().truncate().child(text))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.mini_launch(Launch { username: String::new(), chat, source: Source::Menu { url: url.clone() } }, cx);
@@ -374,7 +442,7 @@ impl Cielgram {
                 .gap_3()
                 .items_center()
                 .cursor_pointer()
-                .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+                .wash(c(theme::DIALOG_OVER))
                 .on_click(cx.listener(move |this, _, window, cx| this.send_command(line.clone(), window, cx)))
                 .child(div().flex_none().font_weight(FontWeight::SEMIBOLD).text_sm().child(command.line()))
                 .child(div().flex_1().min_w_0().truncate().text_sm().text_color(c(theme::SUB)).child(command.description.clone()))
@@ -412,7 +480,7 @@ impl Cielgram {
                     .border_1()
                     .border_color(c(theme::BORDER))
                     .cursor_pointer()
-                    .hover(|s| s.opacity(0.8))
+                    .ink(theme::FG)
                     .on_click(cx.listener(move |this, _, _, cx| this.bot_key(msg, action.clone(), label.clone(), single, cx)))
             }))
         });
@@ -440,7 +508,7 @@ impl Cielgram {
                     let _ = this.tg.cmds.send(Cmd::Bot(Request::Start { chat, param }));
                 }
                 None => {
-                    let _ = this.dispatch(Cmd::Send { chat, text: "/start".into(), reply_to: None, quote: None });
+                    let _ = this.dispatch(Cmd::Send { chat, text: "/start".into(), reply_to: None, quote: None, plain: false });
                 }
             }
             cx.notify();
@@ -459,7 +527,7 @@ impl Cielgram {
     }
 
     /// Короткий ответ бота поверх переписки.
-    pub(super) fn bot_toast(&self) -> Option<AnyElement> {
+    pub(super) fn bot_toast(&self, header: f32) -> Option<AnyElement> {
         let text = self.bots.toast.clone()?;
         let card = div()
             .max_w(px(420.))
@@ -472,7 +540,7 @@ impl Cielgram {
             .text_sm()
             .child(text);
         let shown = motion::enter(div().flex().justify_center().px_3().child(card), ("bot-toast", self.bots.toast_run), theme::FADE, |el, t| el.opacity(t));
-        Some(div().absolute().top(px(64.)).left_0().w_full().child(shown).into_any_element())
+        Some(div().absolute().top(px(header + 8.)).left_0().w_full().child(shown).into_any_element())
     }
 
     /// Окно бота или подтверждение ссылки.
@@ -484,13 +552,13 @@ impl Cielgram {
             cx.notify();
         };
         let sheet = match dialog {
-            Dialog::Alert(text) => mac::sheet(340.)
+            Dialog::Alert(text) => mac::sheet(theme::DIALOG_SMALL)
                 .child(div().id("bot-alert-text").max_h(px(320.)).overflow_y_scroll().child(text))
                 .child(mac::primary("bot-ok", "OK").on_click(cx.listener(move |this, _, _, cx| close(this, cx)))),
             Dialog::App(who, launch) => {
                 let (title, text) = Self::mini_question(&who);
-                mac::sheet(380.)
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                mac::sheet(theme::DIALOG)
+                    .child(div().text_center().font_weight(FontWeight::SEMIBOLD).child(title))
                     .child(div().text_sm().child(text))
                     .child(mac::primary("app-open", tr("Запустить", "Launch")).on_click(cx.listener(move |this, _, _, cx| {
                         this.bots.dialog = None;
@@ -500,8 +568,8 @@ impl Cielgram {
             }
             Dialog::Link(url) => {
                 let open = url.clone();
-                mac::sheet(380.)
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(tr("Открыть ссылку?", "Open this link?")))
+                mac::sheet(theme::DIALOG)
+                    .child(div().text_center().font_weight(FontWeight::SEMIBOLD).child(tr("Открыть ссылку?", "Open this link?")))
                     .child(div().id("bot-link-text").max_h(px(200.)).overflow_y_scroll().text_sm().text_color(c(theme::SUB)).child(url))
                     .child(mac::primary("bot-open", tr("Открыть", "Open")).on_click(cx.listener(move |this, _, window, cx| {
                         this.bots.dialog = None;

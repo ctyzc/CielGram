@@ -1,6 +1,7 @@
 //! Окно своих возможностей: раздел настроек «cielgram», подсказка над полем ввода, перевод
 //! перед отправкой, двойной щелчок и «был(а) в сети».
 
+use super::touch::Touch as _;
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
@@ -8,7 +9,7 @@ use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
 use super::{Cielgram, mac};
 use crate::{
     calc::{self, Found},
-    extras::{self, AvatarShape, Density, DoubleClick, IconSet, Tone, Wallpaper},
+    extras::{self, Density, DoubleClick, IconSet, Look, Tone, Wallpaper},
     lang::tr,
     model::{ChatKind, Cmd, Msg},
     rates,
@@ -68,6 +69,15 @@ pub(super) fn tick(cx: &mut Context<Cielgram>) {
 
 /// Цвета градиента фона переписки: сверху и снизу.
 fn gradient(w: Wallpaper) -> Option<(u32, u32)> {
+    if theme::light() {
+        return match w {
+            Wallpaper::Plain | Wallpaper::Picture => None,
+            Wallpaper::Blue => Some((0xc9dcf5, 0xe8f0fa)),
+            Wallpaper::Green => Some((0xcbe8d3, 0xebf6ee)),
+            Wallpaper::Violet => Some((0xdccff2, 0xf1ebfa)),
+            Wallpaper::Sunset => Some((0xf6d5d2, 0xfbeee0)),
+        };
+    }
     match w {
         Wallpaper::Plain | Wallpaper::Picture => None,
         Wallpaper::Blue => Some((0x10233d, 0x0b1220)),
@@ -91,33 +101,34 @@ pub(super) fn wallpaper() -> Option<Div> {
         layer
             .child(img(std::path::PathBuf::from(&now.picture)).size_full().rounded(px(theme::R_PANEL)).object_fit(ObjectFit::Cover))
             // Притемнение, чтобы на светлой картинке читались подписи.
-            .child(div().absolute().top_0().left_0().size_full().rounded(px(theme::R_PANEL)).bg(hsla(0., 0., 0., 0.35))),
+            .child(div().absolute().top_0().left_0().size_full().rounded(px(theme::R_PANEL)).bg(if theme::light() { hsla(0., 0., 1., 0.35) } else { hsla(0., 0., 0., 0.35) })),
     )
 }
 
 /// Кнопка выбора одного из вариантов.
-fn pill(id: (&'static str, usize), label: &str, chosen: bool) -> Stateful<Div> {
+pub(super) fn pill(id: (&'static str, usize), label: &str, chosen: bool) -> Stateful<Div> {
     div()
         .id(id)
         .px_2()
         .py_1()
         .rounded(px(theme::R_BUTTON))
-        .text_sm()
+        .text_size(theme::text(theme::T_BODY))
         .cursor_pointer()
         .text_color(c(theme::FG))
         .when(chosen, |d| d.bg(c(theme::DIALOG_ACTIVE)))
+        .wash(theme::glow(0.06))
         .child(label.to_string())
 }
 
 /// Строка карточки с рядом вариантов под подписью.
-fn choice(label: &str, pills: Vec<Stateful<Div>>) -> AnyElement {
-    div().px_3().py_2().child(div().child(label.to_string())).child(div().flex().flex_wrap().gap_1().children(pills)).into_any_element()
+pub(super) fn choice(label: &str, pills: Vec<Stateful<Div>>) -> AnyElement {
+    div().px_3().py_2().text_size(theme::text(theme::T_SETTING)).child(mac::spotted(label, div().child(label.to_string()))).child(div().mt_1().flex().flex_wrap().gap_1().children(pills)).into_any_element()
 }
 
 impl Cielgram {
     // ---- настройки ----
 
-    fn extra_toggle(&self, key: &'static str, label: &str, hint: &str, on: bool, set: fn(&mut extras::Extras, bool), cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn extra_toggle(&self, key: &'static str, label: &str, hint: &str, on: bool, set: fn(&mut extras::Extras, bool), cx: &mut Context<Self>) -> AnyElement {
         mac::row()
             .id(key)
             .cursor_pointer()
@@ -130,12 +141,17 @@ impl Cielgram {
             .into_any_element()
     }
 
-    fn extras_changed(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn extras_changed(&mut self, cx: &mut Context<Self>) {
         if !extras::get().translate_button {
             self.extra.draft = None;
         }
         if let Some(chat) = self.selected {
             self.ask_seen(chat);
+        }
+        if gpui_kit::component::Theme::global(cx).is_dark() == theme::light() {
+            crate::apply_look(cx);
+            // Отдельные окна чатов тоже перекрашиваются.
+            cx.refresh_windows();
         }
         // Время в пузырях могло измениться.
         self.refresh_list(false, false, cx);
@@ -143,6 +159,12 @@ impl Cielgram {
     }
 
     pub(super) fn extras_cards(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = self.own_cards(cx);
+        out.extend(self.tweak_cards(cx));
+        out
+    }
+
+    fn own_cards(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let now = extras::get();
 
         let mut input = vec![self.extra_toggle(
@@ -203,10 +225,12 @@ impl Cielgram {
             .into_iter()
             .enumerate()
             .map(|(i, (action, name))| {
-                pill(("x-double", i), name, now.double_click == action).on_click(cx.listener(move |_, _, _, cx| {
-                    extras::change(|e| e.double_click = action);
-                    cx.notify();
-                }))
+                mac::check_row(("x-double", i), name, now.double_click == action)
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        extras::change(|e| e.double_click = action);
+                        cx.notify();
+                    }))
+                    .into_any_element()
             })
             .collect();
 
@@ -220,16 +244,17 @@ impl Cielgram {
             .into_any_element(),
             mac::section_title(tr("Перевод", "Translation")).into_any_element(),
             mac::card(translation).into_any_element(),
+            mac::card(vec![self.translator_row(cx)]).into_any_element(),
             mac::note(tr(
-                "Переводит сам Telegram: набранный текст уходит ему, когда вы нажимаете кнопку.",
-                "Telegram does the translating: the typed text goes to Telegram when you press the button.",
+                "Текст уходит выбранному переводчику, только когда вы нажимаете «Перевести». Telegram без Premium переводит не всё; Google и Яндекс увидят текст сообщения.",
+                "The text goes to the chosen translator only when you press “Translate”. Telegram without Premium does not translate everything; Google and Yandex will see the text of the message.",
             ))
             .into_any_element(),
+            mac::section_title(tr("Двойной щелчок по сообщению", "Double click on a message")).into_any_element(),
+            mac::card(actions).into_any_element(),
             mac::section_title(tr("Сообщения и профиль", "Messages and profile")).into_any_element(),
             mac::card(vec![
-                choice(tr("Двойной щелчок по сообщению", "Double click on a message"), actions),
                 self.extra_toggle("x-seconds", tr("Время с секундами", "Time with seconds"), "", now.seconds, |e, v| e.seconds = v, cx),
-                self.extra_toggle("x-id", tr("ID в профиле", "ID in the profile"), tr("Щелчок по нему копирует", "Click it to copy"), now.show_id, |e, v| e.show_id = v, cx),
                 self.extra_toggle(
                     "x-seen",
                     tr("Когда был(а) в сети", "Last seen"),
@@ -244,7 +269,7 @@ impl Cielgram {
     }
 
     /// Одна настройка из нескольких вариантов: выбор сразу виден и записан.
-    fn options<T: Copy + PartialEq + 'static>(&self, key: &'static str, chosen: T, list: &[(T, &str)], set: fn(&mut extras::Extras, T), cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+    pub(super) fn options<T: Copy + PartialEq + 'static>(&self, key: &'static str, chosen: T, list: &[(T, &str)], set: fn(&mut extras::Extras, T), cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
         list.iter()
             .enumerate()
             .map(|(i, (value, name))| {
@@ -256,6 +281,26 @@ impl Cielgram {
                 }))
             })
             .collect()
+    }
+
+    /// Ползунок целых чисел. Вид меняется сразу, пока его тянут.
+    pub(super) fn points(&self, key: &'static str, label: &str, now: u8, range: std::ops::RangeInclusive<u8>, set: fn(&mut extras::Extras, u8), cx: &mut Context<Self>) -> AnyElement {
+        let (low, high) = (f32::from(*range.start()), f32::from(*range.end()));
+        let weak = cx.entity().downgrade();
+        let slider = mac::slider(
+            key,
+            (f32::from(now) - low) / (high - low),
+            move |at, window, cx| {
+                let v = (low + at * (high - low)).round() as u8;
+                let _ = weak.update(cx, |this, cx| {
+                    extras::change(|e| set(e, v));
+                    this.extras_changed(cx);
+                });
+                window.refresh();
+            },
+            |_, _| {},
+        );
+        mac::slider_row(label, now.to_string(), slider)
     }
 
     fn pick_wallpaper(&mut self, cx: &mut Context<Self>) {
@@ -275,13 +320,17 @@ impl Cielgram {
     }
 
     pub(super) fn custom_cards(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = self.shape_cards(cx);
+        out.extend(self.look_cards(cx));
+        out
+    }
+
+    fn shape_cards(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let now = extras::get();
-        let shapes = self.options("x-shape", now.avatar_shape, &[(AvatarShape::Circle, tr("Круг", "Circle")), (AvatarShape::Rounded, tr("Скруглённые", "Rounded")), (AvatarShape::Square, tr("Квадрат", "Square"))], |e, v| e.avatar_shape = v, cx);
-        let labels = extras::BUBBLE_RADII.map(|r| r.to_string());
-        let radii: Vec<(u8, &str)> = extras::BUBBLE_RADII.into_iter().zip(labels.iter().map(String::as_str)).collect();
-        let radii = self.options("x-radius", now.bubble_radius, &radii, |e, v| e.bubble_radius = v, cx);
         let sets = self.options("x-icons", now.icons, &[(IconSet::Thin, tr("Тонкие", "Thin")), (IconSet::Regular, tr("Обычные", "Regular")), (IconSet::Bold, tr("Жирные", "Bold"))], |e, v| e.icons = v, cx);
         let tones = self.options("x-tone", now.tone, &[(Tone::Graphite, tr("Графит", "Graphite")), (Tone::Black, tr("Чёрный", "Black")), (Tone::Navy, tr("Тёмно-синий", "Navy"))], |e, v| e.tone = v, cx);
+        let looks = self.options("x-look", now.look, &[(Look::Dark, tr("Тёмная", "Dark")), (Look::Light, tr("Светлая", "Light")), (Look::System, tr("Как в Windows", "As in Windows"))], |e, v| e.look = v, cx);
+        let shade = (!theme::light()).then(|| choice(tr("Цвет окна", "Window colour"), tones));
         let mut papers = self.options(
             "x-paper",
             now.wallpaper,
@@ -307,15 +356,15 @@ impl Cielgram {
         vec![
             mac::card(vec![sample]).into_any_element(),
             mac::section_title(tr("Цвета и текст", "Colours and text")).into_any_element(),
-            mac::card(vec![choice(tr("Цвет окна", "Window colour"), tones), accent, font_size]).into_any_element(),
+            mac::card([choice(tr("Тема", "Theme"), looks)].into_iter().chain(shade).chain([accent, font_size]).collect()).into_any_element(),
             mac::section_title(tr("Фон переписки", "Chat background")).into_any_element(),
             mac::card(vec![choice(tr("Фон", "Background"), papers)]).into_any_element(),
             mac::section_title(tr("Список чатов", "Chat list")).into_any_element(),
             mac::card(vec![choice(tr("Плотность", "Density"), densities)]).into_any_element(),
             mac::section_title(tr("Форма", "Shape")).into_any_element(),
             mac::card(vec![
-                choice(tr("Аватарки", "Avatars"), shapes),
-                choice(tr("Скругление сообщений", "Message corners"), radii),
+                self.points("x-avatar", tr("Скругление аватарок", "Avatar corners"), extras::avatar_points(), 0..=crate::tweaks::MAX_AVATAR, |e, v| e.tweaks.avatar_radius = Some(v), cx),
+                self.points("x-bubble", tr("Скругление сообщений", "Message corners"), extras::bubble_radius() as u8, 0..=crate::tweaks::MAX_BUBBLE, |e, v| e.bubble_radius = v, cx),
                 self.extra_toggle("x-tail", tr("Хвостик у сообщений", "Message tail"), tr("Острый угол со стороны отправителя", "A sharper corner on the sender's side"), now.tail, |e, v| e.tail = v, cx),
             ])
             .into_any_element(),
@@ -435,7 +484,8 @@ impl Cielgram {
     /// Кнопка в поле ввода: только если включена и есть что переводить.
     pub(super) fn translate_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let empty = self.compose.read(cx).value().trim().is_empty();
-        if !extras::get().translate_button || empty || self.editing.is_some() || !self.staged.is_empty() {
+        // Перевод идёт через серверы: из секретного чата туда ничего не уходит.
+        if !extras::get().translate_button || self.selected.is_some_and(crate::secret::is) || empty || self.editing.is_some() || !self.staged.is_empty() {
             return None;
         }
         Some(mac::icon_button("draft-translate", IconName::Languages).on_click(cx.listener(|this, _, _, cx| {
@@ -538,9 +588,9 @@ impl Cielgram {
         let Some(chat) = self.selected else { return };
         self.extra.draft = None;
         self.error = None;
-        self.compose.update(cx, |s, cx| s.set_value("", window, cx));
+        self.compose.update(cx, |s, cx| super::compose::put(s, "", window, cx));
         let reply_to = self.take_reply();
-        let _ = self.dispatch(Cmd::Send { chat, text, reply_to, quote: None });
+        let _ = self.dispatch(Cmd::Send { chat, text, reply_to, quote: None, plain: false });
         self.picked.set(None);
         cx.notify();
     }
@@ -563,8 +613,9 @@ impl Cielgram {
                 self.compose.update(cx, |s, cx| s.focus(window, cx));
             }
             DoubleClick::Like => {
-                let mine = m.reactions.iter().any(|r| r.emoji == "👍" && r.mine);
-                let _ = self.tg.cmds.send(Cmd::React { chat, id, emoji: "👍".into(), remove: mine, recent: false });
+                let quick = crate::options::quick_reaction();
+                let mine = m.reactions.iter().any(|r| r.emoji == quick && r.mine);
+                self.react(chat, id, quick, mine, false);
             }
             DoubleClick::Translate => self.translate_click(chat, id, &m.text, cx),
             DoubleClick::Copy => cx.write_to_clipboard(ClipboardItem::new_string(m.text.clone())),
@@ -585,6 +636,7 @@ impl Cielgram {
     /// Спрашивает состояние собеседника в личном чате.
     pub(super) fn ask_seen(&self, chat: i64) {
         let person = self.chats.iter().any(|c| c.id == chat && matches!(c.kind, ChatKind::Contact | ChatKind::NonContact));
+        let chat = self.secret_user(chat).unwrap_or(chat);
         if person && extras::get().last_seen {
             let _ = self.tg.cmds.send(Cmd::Seen { chat });
         }
@@ -603,7 +655,8 @@ impl Cielgram {
             return None;
         }
         let person = self.chats.iter().any(|c| c.id == chat && matches!(c.kind, ChatKind::Contact | ChatKind::NonContact));
-        let seen = *self.extra.seen.get(&chat).filter(|_| person)?;
+        let who = self.secret_user(chat).unwrap_or(chat);
+        let seen = *self.extra.seen.get(&who).filter(|_| person)?;
         Some(crate::seen::label(seen, now(), crate::model::local_offset_secs()))
     }
 }

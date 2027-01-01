@@ -8,6 +8,7 @@ use crate::{
 };
 use std::{io::BufReader, path::Path, time::Duration};
 
+use crate::ui::touch::Touch as _;
 use gpui_kit::*;
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Source, buffer::SamplesBuffer};
 
@@ -254,11 +255,11 @@ fn bars(packed: &[u8]) -> Vec<f32> {
 }
 
 /// Треугольник «играть»: рисуем сами, значок из набора только контурный, а эмодзи тут чужие.
-fn play_mark(color: Hsla) -> impl IntoElement {
+pub fn play_mark(size: f32, color: Hsla) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
+            let at = |x: f32, y: f32| bounds.origin + point(px(x * size / 16.), px(y * size / 16.));
             let mut path = PathBuilder::fill();
             path.move_to(at(3.0, 1.0));
             path.line_to(at(15.0, 8.0));
@@ -269,8 +270,8 @@ fn play_mark(color: Hsla) -> impl IntoElement {
             }
         },
     )
-    .w(px(16.))
-    .h(px(16.))
+    .w(px(size))
+    .h(px(size))
 }
 
 /// Карточка голосового или аудио: круглая кнопка, волна или полоса, время.
@@ -291,7 +292,7 @@ pub fn card(
         let bar = || div().w(px(4.)).h(px(14.)).rounded(px(1.)).bg(paper);
         div().flex().gap(px(4.)).child(bar()).child(bar()).into_any_element()
     } else {
-        play_mark(paper).into_any_element()
+        play_mark(16., paper).into_any_element()
     };
     let line = match wave {
         Some(wave) => div().flex().items_center().gap(px(1.)).h_full().children(bars(&wave).into_iter().enumerate().map(|(i, level)| {
@@ -310,7 +311,7 @@ pub fn card(
         .py_1()
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, click)
-        .child(div().size(px(44.)).flex_none().flex().items_center().justify_center().rounded_full().bg(ink).child(icon))
+        .child(div().size(px(40.)).flex_none().flex().items_center().justify_center().rounded_full().bg(ink).ink(0x808080).child(icon))
         .child(
             div()
                 .flex()

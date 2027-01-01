@@ -40,6 +40,7 @@ fn describe(peer: &tl::enums::Peer, users: &[tl::enums::User], chats: &[tl::enum
                 chat.name = [u.first_name.as_deref(), u.last_name.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" ");
                 chat.kind = if u.bot { ChatKind::Bot } else if u.contact { ChatKind::Contact } else { ChatKind::NonContact };
             }
+            chat.app = u.bot_has_main_app;
             chat.username = handle(u.username.as_deref(), u.usernames.as_deref());
             (u.access_hash.unwrap_or(0), false)
         }
@@ -81,6 +82,15 @@ pub(super) fn room(refs: &Refs, peer: &tl::enums::Peer, chats: &[tl::enums::Chat
     describe(peer, &[], chats).map(|f| remember(refs, f))
 }
 
+/// То же, но ничего не запоминает: чат уже известен.
+pub(super) fn seen_room(id: PeerId, chats: &[tl::enums::Chat]) -> Option<Found> {
+    let peer = match id.kind() {
+        grammers_session::types::PeerKind::Channel => tl::types::PeerChannel { channel_id: id.bare_id()? }.into(),
+        _ => tl::types::PeerChat { chat_id: id.bare_id()? }.into(),
+    };
+    describe(&peer, &[], chats).map(|(found, _)| found)
+}
+
 /// Группа обсуждения из ответа Telegram: запись для окна и ключ доступа в общих адресах.
 pub(super) fn discussion(refs: &Refs, peer: &tl::enums::Peer, chats: &[tl::enums::Chat]) -> Option<Found> {
     matches!(peer, tl::enums::Peer::Channel(_)).then(|| describe(peer, &[], chats)).flatten().map(|f| remember(refs, f))
@@ -107,13 +117,31 @@ async fn run_one(client: &Client, tx: &Tx, refs: &Refs, cmd: Cmd) -> anyhow::Res
             let _ = tx.send(Event::Found { query, list }).await;
         }
         Cmd::OpenLink { username, msg } => {
-            let missing = || anyhow::anyhow!(tf!("@{username} не найден", "@{username} not found"));
-            let request = tl::functions::contacts::ResolveUsername { username: username.clone(), referer: None };
-            let tl::enums::contacts::ResolvedPeer::Peer(all) = client.invoke(&request).await.map_err(|e| {
-                if e.to_string().contains("USERNAME_") { missing() } else { e.into() }
+            // Вместо имени бывает номер телефона: `t.me/+381…`.
+            let phone = username.strip_prefix('+');
+            let missing = || match phone {
+                Some(_) => anyhow::anyhow!(tr("По этому номеру никого не нашлось", "Nobody was found by this number")),
+                None => anyhow::anyhow!(tf!("@{username} не найден", "@{username} not found")),
+            };
+            let answer = match phone {
+                Some(phone) => client.invoke(&tl::functions::contacts::ResolvePhone { phone: phone.to_string() }).await,
+                None => client.invoke(&tl::functions::contacts::ResolveUsername { username: username.clone(), referer: None }).await,
+            };
+            let tl::enums::contacts::ResolvedPeer::Peer(all) = answer.map_err(|e| {
+                if ["USERNAME_", "PHONE_NOT_OCCUPIED"].iter().any(|k| e.to_string().contains(k)) { missing() } else { e.into() }
             })?;
             let found = remember(refs, describe(&all.peer, &all.users, &all.chats).ok_or_else(missing)?);
             let _ = tx.send(Event::Open { found: Box::new(found), msg }).await;
+        }
+        Cmd::Discuss { chat } => {
+            let peer = refs.lock().ok().and_then(|r| r.get(&chat).copied()).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
+            let tl::enums::messages::ChatFull::Full(full) = client.invoke(&tl::functions::channels::GetFullChannel { channel: peer.into() }).await?;
+            let linked = match &full.full_chat {
+                tl::enums::ChatFull::ChannelFull(c) => c.linked_chat_id,
+                _ => None,
+            };
+            let group = full.chats.into_iter().find(|c| matches!(c, tl::enums::Chat::Channel(c) if Some(c.id) == linked));
+            open_room(tx, refs, group.ok_or_else(|| anyhow::anyhow!(tr("У канала больше нет обсуждения", "The channel has no discussion any more")))?).await?;
         }
         Cmd::Join { chat } => {
             let peer = refs.lock().ok().and_then(|r| r.get(&chat).copied()).ok_or_else(|| anyhow::anyhow!(tr("чат не найден", "chat not found")))?;
@@ -161,7 +189,7 @@ async fn run_one(client: &Client, tx: &Tx, refs: &Refs, cmd: Cmd) -> anyhow::Res
         }
         Cmd::AcceptInvite(Invite::Stickers(name)) => {
             client.invoke(&tl::functions::messages::InstallStickerSet { stickerset: by_name(name.clone()), archived: false }).await?;
-            let _ = tx.send(Event::StickersAdded(name)).await;
+            let _ = tx.send(Event::StickersChanged).await;
         }
         _ => {}
     }

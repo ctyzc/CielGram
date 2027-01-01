@@ -59,6 +59,9 @@ struct Entry {
     visible: bool,
 }
 
+/// Последний кадр броска: дольше он на экране не бывает.
+const REST: Duration = Duration::from_secs(1 << 30);
+
 #[derive(Default)]
 pub struct Stickers(RefCell<State>);
 
@@ -123,13 +126,16 @@ impl Stickers {
 
     /// Двигает видимые стикеры. Возвращает: кадры, которые пора выгрузить из памяти окна;
     /// надо ли перерисовать окно; когда позвать снова.
-    pub fn tick(&self) -> (Vec<Arc<RenderImage>>, bool, Duration) {
+    /// `play` выключен — стикер застывает на первом кадре.
+    pub fn tick(&self, play: bool) -> (Vec<Arc<RenderImage>>, bool, Duration) {
         let State { all, bad, .. } = &mut *self.0.borrow_mut();
         let now = Instant::now();
         let (mut old, mut changed, mut wait) = (Vec::new(), false, IDLE);
         all.retain(|path, e| {
             let mut keep = now.duration_since(e.seen) < KEEP;
-            if keep && e.visible && now >= e.due {
+            if !play && e.image.is_some() {
+                e.fresh = now;
+            } else if keep && e.visible && now >= e.due {
                 match e.frames.try_recv() {
                     Ok(f) => {
                         // Сильно отставший стикер не догоняет пропущенное, а идёт дальше с этого места.
@@ -211,14 +217,16 @@ fn spawn(path: PathBuf, side: u32) -> Option<mpsc::Receiver<Frame>> {
 /// Крутит стикер по кругу, пока кадры кому-то нужны.
 fn play(path: &Path, side: u32, tx: &mpsc::SyncSender<Frame>) -> anyhow::Result<()> {
     match path.extension().and_then(|e| e.to_str()) {
-        Some("tgs") => tgs(&read(path)?, side, |f| tx.send(f).is_ok()),
+        // Кубик падает один раз и лежит.
+        Some("tgs") if path.file_stem().and_then(|s| s.to_str()).is_some_and(|s| s.ends_with("_dice")) => tgs(&read(path)?, side, true, |f| tx.send(f).is_ok()),
+        Some("tgs") => tgs(&read(path)?, side, false, |f| tx.send(f).is_ok()),
         Some("webm") => webm(&read(path)?, side, |f| tx.send(f).is_ok()),
         _ => Ok(()),
     }
 }
 
 /// TGS: кадры рисуются по одному, не чаще тридцати в секунду.
-fn tgs(file: &[u8], side: u32, mut send: impl FnMut(Frame) -> bool) -> anyhow::Result<()> {
+fn tgs(file: &[u8], side: u32, once: bool, mut send: impl FnMut(Frame) -> bool) -> anyhow::Result<()> {
     let mut json = String::new();
     flate2::read::GzDecoder::new(file).take(MAX_JSON as u64 + 1).read_to_string(&mut json)?;
     anyhow::ensure!(json.len() <= MAX_JSON, "слишком большой файл");
@@ -242,10 +250,11 @@ fn tgs(file: &[u8], side: u32, mut send: impl FnMut(Frame) -> bool) -> anyhow::R
                 }
                 px.swap(0, 2);
             }
+            at += step;
+            let len = if once && at >= to { REST } else { len };
             if !send(Frame { w, h, data, len }) {
                 return Ok(());
             }
-            at += step;
         }
     }
 }
@@ -498,7 +507,7 @@ mod tests {
     fn tgs_moves_and_is_transparent() {
         patient();
         let file = include_bytes!("../assets/demo-sticker.tgs");
-        let got = take(|send| tgs(file, 320, send), 20);
+        let got = take(|send| tgs(file, 320, false, send), 20);
         assert_eq!((got[0].w, got[0].h), (320, 320));
         assert_eq!(alpha(&got[0], 2, 2), 0);
         assert!(got[0].data != got[15].data);
@@ -513,7 +522,7 @@ mod tests {
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), Default::default());
         gz.write_all(json.as_bytes())?;
         let mut got = None;
-        tgs(&gz.finish()?, 320, |f| {
+        tgs(&gz.finish()?, 320, false, |f| {
             got = Some(f);
             false
         })?;
@@ -597,7 +606,7 @@ mod tests {
         let cases: [(&[u8], Run); 2] = [
             (include_bytes!("../assets/demo-sticker.tgs"), |f| {
                 let mut left = 3;
-                tgs(f, 320, |_| { left -= 1; left > 0 })
+                tgs(f, 320, false, |_| { left -= 1; left > 0 })
             }),
             (include_bytes!("../assets/demo-sticker.webm"), |f| {
                 let mut left = 40;
@@ -619,7 +628,7 @@ mod tests {
             let mut gz = flate2::write::GzEncoder::new(Vec::new(), Default::default());
             gz.write_all(json)?;
             let mut left = 3;
-            tgs(&gz.finish()?, 320, |_| { left -= 1; left > 0 })
+            tgs(&gz.finish()?, 320, false, |_| { left -= 1; left > 0 })
         };
         for (file, run) in cases.into_iter().chain([(&json[..], text)]) {
             for round in 0..300 {
@@ -685,7 +694,7 @@ mod tests {
         let started = std::time::Instant::now();
         while !stickers.0.borrow().bad.contains(&path) && started.elapsed() < std::time::Duration::from_secs(60) {
             std::thread::sleep(std::time::Duration::from_millis(10));
-            stickers.tick();
+            stickers.tick(true);
             // Как окно: пока стикер на экране, он заявляет о себе, иначе его забудут.
             stickers.show(&path);
         }
@@ -699,7 +708,7 @@ mod tests {
     #[test]
     fn a_frame_over_the_time_limit_is_refused() {
         TEST_SLOW.set(Some(std::time::Duration::ZERO));
-        assert!(tgs(include_bytes!("../assets/demo-sticker.tgs"), 320, |_| false).is_err());
+        assert!(tgs(include_bytes!("../assets/demo-sticker.tgs"), 320, false, |_| false).is_err());
         if crate::vp9::has_vp9() {
             assert!(webm(include_bytes!("../assets/demo-sticker.webm"), 320, |_| false).is_err());
         }
@@ -707,7 +716,7 @@ mod tests {
 
     #[test]
     fn broken_files_are_errors_not_panics() {
-        assert!(tgs(b"not gzip", 320, |_| false).is_err());
+        assert!(tgs(b"not gzip", 320, false, |_| false).is_err());
         assert!(webm(b"\x1a\x45\xdf\xa3junk", 320, |_| false).is_err());
         assert!(demux(&[0x18, 0x53, 0x80, 0x67, 0xff, 0x1f, 0x43, 0xb6, 0x75, 0xff, 0xa3, 0x81]).is_empty());
     }

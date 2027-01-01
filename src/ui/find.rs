@@ -1,5 +1,6 @@
 //! Поиск по всему Telegram, переход по ссылке `t.me` и кнопка «Вступить».
 
+use super::touch::Touch as _;
 use super::*;
 
 /// Открывать ли пришедший в ответ чат. `asked` — что было открыто, когда просили.
@@ -31,7 +32,7 @@ impl Cielgram {
     pub(super) fn found_rows(&self, query: &str, listed: &[&Chat]) -> Vec<Chat> {
         let query = query.trim().trim_start_matches('@');
         let Some((asked, list)) = &self.found else { return Vec::new() };
-        if self.folder != 0 || asked != query {
+        if self.folder == super::ARCHIVE || asked != query {
             return Vec::new();
         }
         list.iter()
@@ -69,7 +70,10 @@ impl Cielgram {
         if let Some(found) = found {
             self.add_found(found);
         }
-        self.open_chat(id, window, cx);
+        // Чат уже открыт в отдельном окне: выводим его вперёд.
+        if !self.show_apart(id, cx) {
+            self.open_chat(id, window, cx);
+        }
     }
 
     /// Открытая ссылка на сообщение: переходим к нему, когда переписка пришла.
@@ -88,22 +92,35 @@ impl Cielgram {
             let _ = self.tg.cmds.send(Cmd::CheckInvite(link));
             return true;
         }
-        let Some((username, msg)) = crate::find::public_link(url) else { return false };
-        match self.chats.iter().find(|c| c.username.eq_ignore_ascii_case(&username)).map(|c| c.id) {
-            Some(id) => {
-                let same = self.selected == Some(id);
-                self.jump_after = msg.map(|msg| (id, msg));
-                self.open_chat(id, window, cx);
-                if same {
-                    self.finish_jump(id, cx);
-                }
+        // Ссылка для участников. Страница в браузере чужой закрытый чат тоже не покажет.
+        if let Some((id, msg)) = crate::find::private_link(url) {
+            if !self.chats.iter().any(|c| c.id == id) {
+                self.toast(tr("Это закрытый чат, вас в нём нет", "This is a private chat you are not in").into(), cx);
+                return true;
             }
+            self.open_at(id, Some(msg), window, cx);
+            return true;
+        }
+        let phone = crate::find::phone_link(url).map(|phone| (phone, None));
+        let Some((username, msg)) = phone.or_else(|| crate::find::public_link(url)) else { return false };
+        match self.chats.iter().find(|c| c.username.eq_ignore_ascii_case(&username)).map(|c| c.id) {
+            Some(id) => self.open_at(id, msg, window, cx),
             None => {
                 self.asked = Some(self.selected);
                 let _ = self.tg.cmds.send(Cmd::OpenLink { username, msg });
             }
         }
         true
+    }
+
+    fn open_at(&mut self, id: i64, msg: Option<i32>, window: &mut Window, cx: &mut Context<Self>) {
+        let same = self.selected == Some(id);
+        self.jump_after = msg.map(|msg| (id, msg));
+        self.open_chat(id, window, cx);
+        // У форума общей истории нет, ждать её незачем: тему найдём по самому сообщению.
+        if same || self.is_forum(id) {
+            self.finish_jump(id, cx);
+        }
     }
 
     /// Вопрос перед вступлением по приглашению или добавлением набора.
@@ -117,9 +134,9 @@ impl Cielgram {
             Invite::Chat(_) => (tf!("Группа, участников: {n}", "Group, members: {n}"), tr("Вступить", "Join")),
             Invite::Stickers(_) => (tf!("Набор стикеров: {n}", "Sticker set: {n}"), tr("Добавить", "Add")),
         };
-        let card = mac::sheet(340.)
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(preview.title))
-            .child(div().text_sm().text_color(c(theme::SUB)).child(text))
+        let card = mac::sheet(theme::DIALOG_SMALL)
+            .child(div().text_center().font_weight(FontWeight::SEMIBOLD).child(preview.title))
+            .child(div().text_center().text_sm().text_color(c(theme::SUB)).child(text))
             .child(mac::primary("invite-yes", button).on_click(cx.listener(move |this, _, _, cx| {
                 this.invite = None;
                 this.asked = Some(this.selected);
@@ -139,12 +156,38 @@ impl Cielgram {
         if self.comments.on(chat) {
             return div().flex_none().px_3().pt_2().pb_3().flex().justify_center().text_sm().text_color(c(theme::SUB)).child(tr("Писать в это обсуждение нельзя", "You cannot write in this discussion"));
         }
+        let linked = self.info.get(&chat).map_or(0, |i| i.linked);
+        let discuss = match crate::extras::tweak(|t| t.channel_button) {
+            crate::tweaks::ChannelButton::Hide => return div().flex_none().h(px(12.)),
+            crate::tweaks::ChannelButton::Mute => false,
+            crate::tweaks::ChannelButton::Discuss => linked != 0,
+        };
         let muted = self.chats.iter().any(|c| c.id == chat && c.muted);
-        let label = if muted { tr("Включить звук", "Unmute") } else { tr("Выключить звук", "Mute") };
-        div().flex_none().px_3().pt_1().pb_2().flex().justify_center().child(self.pill("readonly-mute", label, cx, move |this, _, cx| {
-            let _ = this.tg.cmds.send(Cmd::Mute { chat, on: !muted });
-            cx.notify();
-        }))
+        let label = if discuss { tr("Обсуждение", "Discuss") } else if muted { tr("Включить звук", "Unmute") } else { tr("Выключить звук", "Mute") };
+        // Кнопка-«таблетка» по центру, как в канале на macOS.
+        div().flex_none().px_3().pt_1().pb_3().flex().justify_center().child(
+            mac::capsule()
+                .id("readonly-mute")
+                .min_w(px(130.))
+                .h(px(40.))
+                .px_4()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .cursor_pointer()
+                .ink(theme::FG)
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if discuss {
+                        this.asked = Some(this.selected);
+                        this.send_cmd(Cmd::Discuss { chat });
+                    } else {
+                        this.send_cmd(Cmd::Mute { chat, on: !muted });
+                    }
+                    cx.notify();
+                })),
+        )
     }
 
     /// Вместо поля ввода там, где меня нет.

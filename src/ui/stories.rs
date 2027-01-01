@@ -1,5 +1,6 @@
 //! Истории в окне: ряд над списком чатов, кольца вокруг аватаров и просмотр.
 
+use super::touch::{self, Touch as _};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -7,7 +8,8 @@ use std::{
 };
 
 use gpui_kit::{
-    component::input::{Input, InputEvent, InputState},
+    assets::IconName,
+    component::input::{InputEvent, InputState},
     prelude::FluentBuilder as _,
     *,
 };
@@ -29,7 +31,6 @@ const TAP: Duration = Duration::from_millis(250);
 const REACTIONS: [&str; 6] = ["❤️", "🔥", "👍", "😂", "😮", "😢"];
 /// Кольцо непросмотренных: сверху и снизу.
 const RING: (u32, u32) = (0x34c76f, 0x3da1fd);
-const RING_SEEN: u32 = 0x4a4a4a;
 
 fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
@@ -93,7 +94,7 @@ pub(super) struct Stories {
     failed: HashMap<(i64, i32), String>,
     viewer: Option<Viewer>,
     /// Меню «скрыть» у человека в ряду.
-    menu: Option<(i64, Point<Pixels>)>,
+    pub(super) menu: Option<(i64, Point<Pixels>)>,
     /// Прокрутка списка чатов: по ней ряд сворачивается в шапку.
     pub scroll: ScrollHandle,
     /// Стоит ли ряд историй над списком чатов (сдвигает строки вниз).
@@ -139,7 +140,7 @@ impl Stories {
         self.viewer.is_some()
     }
 
-    fn person(&self, id: i64) -> Option<&Person> {
+    pub(super) fn person(&self, id: i64) -> Option<&Person> {
         self.people.iter().find(|p| p.id == id)
     }
 
@@ -170,7 +171,7 @@ fn allowed() -> bool {
 
 /// Аватар в кольце. Пустое место между кольцом и фото — цвета подложки.
 fn ringed(id: i64, name: &str, picture: Option<PathBuf>, size: f32, unseen: bool, backdrop: u32) -> Div {
-    let radius = crate::extras::avatar_shape().radius(size);
+    let radius = crate::extras::avatar_radius(size);
     let inner = size - 4.;
     div()
         .size(px(size))
@@ -183,7 +184,7 @@ fn ringed(id: i64, name: &str, picture: Option<PathBuf>, size: f32, unseen: bool
             if unseen {
                 d.bg(linear_gradient(180., linear_color_stop(c(RING.0), 0.), linear_color_stop(c(RING.1), 1.)))
             } else {
-                d.bg(c(RING_SEEN))
+                d.bg(c(theme::RING_SEEN))
             }
         })
         .child(
@@ -192,7 +193,7 @@ fn ringed(id: i64, name: &str, picture: Option<PathBuf>, size: f32, unseen: bool
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(crate::extras::avatar_shape().radius(inner)))
+                .rounded(px(crate::extras::avatar_radius(inner)))
                 .bg(c(backdrop))
                 .child(mac::avatar(id, name, picture, size - 8.)),
         )
@@ -309,7 +310,24 @@ impl Cielgram {
 
     pub(super) fn open_stories(&mut self, peer: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.stories.person(peer).and_then(Person::start) else { return };
-        self.start_viewer((peer, id), false, window, cx);
+        self.view_story((peer, id), false, window, cx);
+    }
+
+    /// Чужую историю автор увидит просмотренной: если просили, сначала предлагаем призрака.
+    fn view_story(&mut self, at: (i64, i32), posted: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let now = crate::ghost::get();
+        if !now.story_question || now.stories.on || self.schedule.own.contains(&at.0) {
+            return self.start_viewer(at, posted, window, cx);
+        }
+        self.ask_either(
+            tr("Открыть незаметно? Автор увидит вас среди посмотревших, если просмотр историй не скрыт", "Open unseen? The author will see you among the viewers unless story views are hidden").into(),
+            (tr("Незаметно", "Unseen"), move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                crate::ghost::change(|g| g.stories.on = true);
+                this.start_viewer(at, posted, window, cx);
+            }),
+            (tr("Как обычно", "As usual"), move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| this.start_viewer(at, posted, window, cx)),
+            cx,
+        );
     }
 
     fn start_viewer(&mut self, at: (i64, i32), posted: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -459,7 +477,7 @@ impl Cielgram {
             v.reported = true;
             let (peer, id) = v.at;
             if v.posted {
-                if let Some(p) = self.stories.profile.as_ref().filter(|p| stories::may_report(settings::ghost(), p.me)) {
+                if let Some(p) = self.stories.profile.as_ref().filter(|p| stories::may_report(crate::ghost::stories(), p.me)) {
                     // Ещё не истёкшая отмечается и как обычная.
                     if p.stories.iter().any(|s| s.id == id && s.expires > now()) {
                         self.story_send(Request::Seen { peer, id });
@@ -469,7 +487,7 @@ impl Cielgram {
             } else if let Some(p) = self.stories.people.iter_mut().find(|p| p.id == peer) {
                 // Локально кольцо гаснет и в режиме призрака.
                 p.read = p.read.max(id);
-                if stories::may_report(settings::ghost(), p.me) {
+                if stories::may_report(crate::ghost::stories(), p.me) {
                     self.story_send(Request::Seen { peer, id });
                 }
             }
@@ -542,7 +560,7 @@ impl Cielgram {
         cx.notify();
     }
 
-    fn hide_stories(&mut self, peer: i64, hidden: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn hide_stories(&mut self, peer: i64, hidden: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.story_send(Request::Hide { peer, hidden });
         self.stories.menu = None;
         if self.stories.viewer.as_ref().is_some_and(|v| v.at.0 == peer) {
@@ -600,7 +618,7 @@ impl Cielgram {
                         cx.notify();
                     }
                 }))
-                .child(ringed(id, &p.name, picture, 50., p.unseen(), theme::PANEL))
+                .child(ringed(id, &p.name, picture, 50., p.unseen(), theme::PANEL).ink(0xffffff))
                 .child(
                     div()
                         .w_full()
@@ -668,10 +686,11 @@ impl Cielgram {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.audio.stop();
                     this.stop_circle(cx);
-                    this.start_viewer((chat, id), true, window, cx);
+                    this.view_story((chat, id), true, window, cx);
                 }))
                 .children(picture.map(|p| img(crate::photo::file(p)).w(px(96.)).h(px(160.)).object_fit(ObjectFit::Cover)))
-                .children(video.then(|| div().absolute().right(px(6.)).bottom(px(4.)).text_xs().text_color(hsla(0., 0., 1., 0.95)).child("▶")))
+                .children(video.then(|| div().absolute().right(px(6.)).bottom(px(6.)).child(crate::audio::play_mark(12., hsla(0., 0., 1.0, 0.95)))))
+                .ink(0xffffff)
         });
         let more = (person.stories.len() as i32) < self.stories.total;
         let before = person.stories.last().map_or(0, |s| s.id);
@@ -695,54 +714,11 @@ impl Cielgram {
         out
     }
 
-    pub(super) fn story_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (id, pos) = self.stories.menu?;
-        let person = self.stories.person(id)?;
-        let (name, hidden) = (person.name.clone(), person.hidden);
-        let text = if hidden { tf!("Вернуть истории: {name}", "Unhide stories: {name}") } else { tf!("Скрыть истории: {name}", "Hide stories: {name}") };
-        Some(
-            deferred(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                        this.stories.menu = None;
-                        cx.notify();
-                    }))
-                    .child(
-                        anchored().position(pos).snap_to_window().child(motion::enter(
-                            div()
-                                .id("story-hide")
-                                .px_3()
-                                .py_2()
-                                .rounded(px(theme::R_BOX))
-                                .bg(c(theme::PANEL))
-                                .border_1()
-                                .border_color(c(theme::BORDER))
-                                .text_sm()
-                                .cursor_pointer()
-                                .hover(|s| s.bg(c(theme::DIALOG_OVER)))
-                                .occlude()
-                                .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.hide_stories(id, !hidden, window, cx);
-                                }))
-                                .child(text),
-                            "story-menu",
-                            theme::MENU,
-                            |el, t| el.opacity(t),
-                        )),
-                    ),
-            )
-            .with_priority(10)
-            .into_any_element(),
-        )
+    pub(super) fn story_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        theme::at_night(|| self.story_overlay_dark(window, cx))
     }
 
-    pub(super) fn story_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn story_overlay_dark(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let at = self.stories.viewer.as_ref()?.at;
         let posted = self.stories.viewer.as_ref()?.posted;
         let person = self.stories.list().iter().find(|p| p.id == at.0)?.clone();
@@ -799,7 +775,7 @@ impl Cielgram {
         }));
         let picture = person.avatar.clone().or_else(|| self.avatars.get(&at.0).cloned());
         let button = |id: &'static str| {
-            div().id(id).px_3().py_1().rounded(px(10.)).bg(white(0.12)).hover(|s| s.bg(white(0.24))).cursor_pointer().text_sm()
+            div().id(id).px_3().py_1().rounded_full().bg(white(0.12)).wash(white(0.12)).cursor_pointer().text_sm()
         };
         let (peer, me, hidden) = (person.id, person.me, person.hidden);
         let header = div()
@@ -830,7 +806,9 @@ impl Cielgram {
                     }))
                     .child(if deleting { tr("Точно удалить?", "Delete for good?") } else { tr("Удалить", "Delete") })
             }))
-            .child(button("story-close").on_click(cx.listener(|this, _, window, cx| this.close_story(window, cx))).child("✕"));
+            .child(
+                button("story-close").px(px(6.)).py(px(6.)).rounded_full().on_click(cx.listener(|this, _, window, cx| this.close_story(window, cx))).child(mac::icon(IconName::X, 16., 0xffffff)),
+            );
 
         let frame = div()
             .id("story-frame")
@@ -895,7 +873,7 @@ impl Cielgram {
                 .rounded_full()
                 .cursor_pointer()
                 .when(on, |d| d.bg(white(0.25)))
-                .hover(|s| s.bg(white(0.15)))
+                .wash(white(0.15))
                 .on_click(cx.listener(move |this, _, _, cx| this.story_react(emoji, cx)))
                 .child(emoji)
         }));
@@ -903,10 +881,10 @@ impl Cielgram {
             .flex()
             .items_center()
             .gap_2()
-            .child(div().flex_1().min_w_0().rounded_full().px_3().py_1().bg(white(0.1)).child(Input::new(&self.stories.reply).appearance(false).bordered(false)))
+            .child(div().flex_1().min_w_0().rounded_full().px_3().py_1().bg(white(0.1)).child(mac::plain(&self.stories.reply)))
             .child(button("story-send").on_click(cx.listener(|this, _, window, cx| this.story_reply(window, cx))).child(tr("Отправить", "Send")));
         let hint = note.or_else(|| {
-            (settings::ghost() && !me).then(|| tr("Просмотр не отмечается. Ответ и реакция выдадут вас.", "The view is not reported. A reply or reaction gives you away.").to_string())
+            (crate::ghost::stories() && !me).then(|| tr("Просмотр не отмечается. Ответ и реакция выдадут вас.", "The view is not reported. A reply or reaction gives you away.").to_string())
         });
 
         let column = div()
@@ -924,7 +902,7 @@ impl Cielgram {
             .children((!me).then_some(answer))
             .children(hint.map(|h| div().text_xs().text_center().text_color(white(0.55)).child(h)));
 
-        let arrow = |id: &'static str, glyph: &'static str, by: isize, whole: bool, cx: &mut Context<Self>| {
+        let arrow = |id: &'static str, glyph: IconName, by: isize, whole: bool, cx: &mut Context<Self>| {
             div()
                 .id(id)
                 .size(px(40.))
@@ -933,10 +911,9 @@ impl Cielgram {
                 .justify_center()
                 .rounded_full()
                 .bg(white(0.12))
-                .hover(|s| s.bg(white(0.24)))
+                .wash(white(0.12))
                 .cursor_pointer()
-                .text_xl()
-                .child(glyph)
+                .child(touch::icon(glyph, 20., 0xffffff))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
                     this.story_step(by, whole, window, cx);
@@ -951,8 +928,8 @@ impl Cielgram {
                 .flex_col()
                 .items_center()
                 .gap_3()
-                .child(arrow(one, if by < 0 { "‹" } else { "›" }, by, false, cx))
-                .children(person.then(|| arrow(many, if by < 0 { "«" } else { "»" }, by, true, cx)))
+                .child(arrow(one, if by < 0 { IconName::ChevronLeft } else { IconName::ChevronRight }, by, false, cx))
+                .children(person.then(|| arrow(many, if by < 0 { IconName::ChevronsLeft } else { IconName::ChevronsRight }, by, true, cx)))
         };
         let (left, right) = (side(-1, cx), side(1, cx));
 

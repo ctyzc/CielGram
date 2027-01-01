@@ -29,11 +29,27 @@ fn peers() -> MutexGuard<'static, HashMap<i64, PeerRef>> {
     PEERS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
+pub(super) fn address(chat: i64) -> Option<PeerRef> {
+    peers().get(&chat).copied()
+}
+
+/// Имена всех, кто упомянут в ответе; заодно запоминает их адреса.
+pub(super) fn names(users: Vec<tl::enums::User>, chats: Vec<tl::enums::Chat>) -> HashMap<i64, String> {
+    let people = users.into_iter().filter_map(user).map(|(p, _)| (p.id, p.name));
+    people.chain(chats.into_iter().filter_map(chat).map(|(id, _, title)| (id, title))).collect()
+}
+
 /// Запоминает человека; отдаёт его и пометку «это я».
 fn user(raw: tl::enums::User) -> Option<(Person, bool)> {
     let tl::enums::User::User(u) = raw else { return None };
     let id = PeerId::user(u.id)?;
-    peers().insert(id.bot_api_dialog_id_unchecked(), PeerRef { id, auth: PeerAuth::from_hash(u.access_hash.unwrap_or(0)) });
+    // Ключ «урезанного» человека не годится для запросов: полученный раньше настоящий им не затираем.
+    let (key, known) = (id.bot_api_dialog_id_unchecked(), PeerRef { id, auth: PeerAuth::from_hash(u.access_hash.unwrap_or(0)) });
+    if u.min {
+        peers().entry(key).or_insert(known);
+    } else {
+        peers().insert(key, known);
+    }
     let name = [u.first_name.unwrap_or_default(), u.last_name.unwrap_or_default()].join(" ").trim().to_string();
     let name = if u.deleted || name.is_empty() { tr("Удалённый аккаунт", "Deleted account").to_string() } else { name };
     Some((Person { id: u.id, name }, u.is_self))
@@ -116,6 +132,9 @@ fn input_key(key: Key) -> tl::enums::InputPrivacyKey {
         Key::About => K::About,
         Key::Birthday => K::Birthday,
         Key::FindByPhone => K::AddedByPhone,
+        Key::Direct => K::PhoneP2P,
+        Key::Gifts => K::StarGiftsAutoSave,
+        Key::Music => K::SavedMusic,
     }
 }
 
@@ -315,7 +334,7 @@ impl Default for Demo {
         let rules = |audience, allow: &[Who], deny: &[Who]| Rules { audience, allow: allow.to_vec(), deny: deny.to_vec(), extra: Vec::new() };
         Self {
             sessions: vec![
-                session(0, "cielgram 0.1.0", "PC, Windows 11", "Белград", "Сербия", 0),
+                session(0, "CielGram 0.1.0", "PC, Windows 11", "Белград", "Сербия", 0),
                 session(1, "Telegram Android 12.1", "Pixel 9, Android 16", "Белград", "Сербия", 4_000),
                 session(2, "Telegram Desktop 6.2", "Ноутбук, Windows 11", "Нови-Сад", "Сербия", 90_000),
                 session(3, "Telegram Web 2.0", "Chrome, Linux", "Берлин", "Германия", 900_000),
@@ -331,6 +350,9 @@ impl Default for Demo {
                 (Key::About, rules(Audience::Everybody, &[], &[])),
                 (Key::Birthday, rules(Audience::Contacts, &[], &[])),
                 (Key::FindByPhone, rules(Audience::Everybody, &[], &[])),
+                (Key::Direct, rules(Audience::Contacts, &[], &[])),
+                (Key::Gifts, rules(Audience::Everybody, &[], &[])),
+                (Key::Music, rules(Audience::Everybody, &[], &[])),
             ]),
             blocked: vec![person(201, "Спамер"), person(202, "Незнакомец")],
             contacts: vec![person(101, "Анна"), person(102, "Борис"), person(103, "Вера"), person(104, "Глеб")],

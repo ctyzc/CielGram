@@ -12,7 +12,7 @@ use crate::model::{Event, Msg};
 const BIG: i64 = 999;
 
 fn msg(chat: i64, id: i32) -> Msg {
-    Msg { id, chat_id: chat, outgoing: false, sender: "Участник".into(), text: format!("Входящее сообщение номер {id}, обычной длины"), date: 1_790_000_100, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None }
+    Msg { id, chat_id: chat, outgoing: false, sender: "Участник".into(), text: format!("Входящее сообщение номер {id}, обычной длины"), date: 1_790_000_100, reply_to: None, edited: false, spans: Vec::new(), reactions: Vec::new(), service: None, read: false, media: None, forwarded: None, deleted: false, history: Vec::new(), history_at: Vec::new(), link: None, group: None, topic: 0, sender_id: 0, views: 0, signature: String::new(), markup: None, thread: 0, replies: None, quote: None, silent: false, forwards: 0, about: None }
 }
 
 pub(super) fn start(window: &mut Window, cx: &mut Context<Cielgram>) {
@@ -87,7 +87,7 @@ pub(super) fn start(window: &mut Window, cx: &mut Context<Cielgram>) {
         report += &bench::recorded("typing");
         let typed = this.update(cx, |this, cx| this.compose.read(cx).value().len()).unwrap_or(0);
         report += &format!("typed chars: {typed}\n");
-        let _ = act!(|this, window, cx| this.compose.update(cx, |s, cx| s.set_value("", window, cx)));
+        let _ = act!(|this, window, cx| this.compose.update(cx, |s, cx| super::compose::put(s, "", window, cx)));
 
         // Входящие подряд: в открытый чат и в другие.
         for (name, other) in [("incoming into open chat", false), ("incoming into other chats", true)] {
@@ -111,7 +111,7 @@ pub(super) fn start(window: &mut Window, cx: &mut Context<Cielgram>) {
         // Картинки, доезжающие по одной, как при прокрутке настоящего чата.
         bench::record();
         let mut handled = Vec::new();
-        let path = std::env::temp_dir().join("cielgram-rs-demo-photo-26.png");
+        let path = std::env::temp_dir().join("CielGram-demo-photo-26.png");
         for i in 0..100 {
             let id = 20_000 - i * 15;
             let at = Instant::now();

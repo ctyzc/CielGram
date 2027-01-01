@@ -21,7 +21,7 @@ fn counts(chat: i64) -> [i32; 5] {
 fn msg(chat: i64, tab: Tab, n: i32) -> Msg {
     // Больший номер — более новое сообщение.
     let id = BASE + tab.index() as i32 * 1000 + counts(chat)[tab.index()] - n;
-    let mk = |kind, label: &str, size, duration, w, h| Some(MediaInfo { kind, label: label.into(), size, w, h, duration, animated: false, poll: None, waveform: Vec::new(), round: false, unplayed: false });
+    let mk = |kind, label: &str, size, duration, w, h| Some(MediaInfo { kind, label: label.into(), size, w, h, duration, animated: false, poll: None, waveform: Vec::new(), round: false, unplayed: false, card: None, spoiler: false, once: 0 });
     let media = match tab {
         Tab::Media if n % 7 == 2 => mk(MediaKind::Video, "", 48_000, 4, 320, 240),
         Tab::Media => mk(MediaKind::Photo, "", 240_000, 0, 1280, 960),
@@ -67,7 +67,7 @@ fn msg(chat: i64, tab: Tab, n: i32) -> Msg {
         signature: String::new(),
         markup: Default::default(),
         thread: 0,
-        replies: None, quote: None,
+        replies: None, quote: None, silent: false, forwards: 0, about: None,
     }
 }
 
@@ -77,7 +77,7 @@ async fn preview(tx: &Tx, chat: i64, m: &Msg) {
         // Крупный снимок в отладочной сборке рисуется долго: готовый берётся с диска.
         Some(MediaKind::Photo) => {
             let n = 26 + m.id % 5;
-            let ready = std::env::temp_dir().join(format!("cielgram-rs-demo-photo-{n}.png"));
+            let ready = std::env::temp_dir().join(format!("CielGram-demo-photo-{n}.png"));
             if ready.exists() { Some(ready) } else { demo_photo(n) }
         }
         Some(MediaKind::Video) => demo_video().and_then(|v| {

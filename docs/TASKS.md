@@ -30,5 +30,9 @@ Done tasks are kept as one line each; their history is in git.
 **Done when:** `cargo test` covers emoji and Cyrillic offsets.
 
 ## 23. Video calls / Видеозвонки
-**What:** add video to one-to-one calls, then group calls. Start with a short design note in the issue.
+**What:** video in one-to-one calls is in (`src/calls/engine.rs`, `src/ui/call_window.rs`); it has not been checked against an official client yet. Voice chats of groups are in too (`src/calls/group.rs`), equally unchecked; broadcasts and conference calls are not.
 **Done when:** a video call with an official client shows both pictures.
+
+## 24. Secret chats against official clients / Секретные чаты с официальными клиентами
+**What:** secret chats are in (`src/secret`, `src/tg/secret.rs`), tested only between two copies of our own code.
+**Done when:** a chat with Telegram for Android or iOS works both ways: the key pictures match, text, photos, files and voice messages arrive, a timer removes messages on both sides, and the chat survives 100 messages (the key changes) and a restart.

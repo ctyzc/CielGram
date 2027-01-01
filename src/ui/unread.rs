@@ -1,6 +1,7 @@
 //! Непрочитанное: черта в переписке, отметка «прочитано» по тому, что было на экране,
 //! и круглая кнопка вниз со счётчиком.
 
+use super::touch::Touch as _;
 use std::collections::HashMap;
 
 use gpui_kit::{assets::IconName, component::Icon};
@@ -55,6 +56,16 @@ impl Reading {
         }
     }
 
+    /// Запрос не удался: продолжение можно просить снова.
+    pub(super) fn retry(&mut self) {
+        self.newer = None;
+    }
+
+    /// Отметки прочтения для второго окна.
+    pub(super) fn copy_marks(&mut self, from: &Self) {
+        self.marks = from.marks.clone();
+    }
+
     fn held(&self, chat: i64) -> bool {
         self.held == Some(chat)
     }
@@ -99,15 +110,19 @@ fn left(unread: i32, msgs: &[Msg], mark: i32, id: i32, newest: bool) -> i32 {
 
 /// Черта над первым непрочитанным.
 pub(super) fn line() -> Div {
-    div().w_full().flex().justify_center().py_1().mb_1().bg(c(theme::DIALOG_OVER)).text_xs().text_color(c(theme::SUB)).child(tr("Непрочитанные сообщения", "Unread messages"))
+    div().w_full().px_3().py_1().child(
+        div().h(px(20.)).w_full().flex().items_center().justify_center().rounded(px(7.)).bg(c(theme::IN_BG)).text_size(theme::text(12.)).text_color(c(theme::SUB))
+            .child(tr("Непрочитанные сообщения", "Unread messages")),
+    )
 }
 
-/// Следит, побывала ли строка на экране: видеть надо её низ, а окно должно быть активным.
-pub(super) fn watch(row: AnyElement, chat: i64, id: i32, this: WeakEntity<Cielgram>) -> AnyElement {
+/// Следит, побывала ли строка на экране: видеть надо её низ (не под шапкой высотой `header`),
+/// а окно должно быть активным.
+pub(super) fn watch(row: AnyElement, chat: i64, id: i32, header: f32, this: WeakEntity<Cielgram>) -> AnyElement {
     let probe = canvas(
         move |bounds, window, _| {
             let view = window.content_mask().bounds;
-            if bounds.bottom() <= view.bottom() + px(8.) && bounds.bottom() > view.top() + px(8.) {
+            if bounds.bottom() <= view.bottom() + px(8.) && bounds.bottom() > view.top() + px(header + 8.) {
                 let this = this.clone();
                 window.on_next_frame(move |_, cx| {
                     this.update(cx, |this, cx| this.saw(chat, id, cx)).ok();
@@ -123,12 +138,12 @@ pub(super) fn watch(row: AnyElement, chat: i64, id: i32, this: WeakEntity<Cielgr
     div().relative().w_full().child(row).child(probe).into_any_element()
 }
 
-/// Демо-окно открывается без фокуса: для проверки непрочитанного он не нужен.
-fn looking() -> bool {
-    window_focused() || crate::tg::demo_unread()
-}
-
 impl Cielgram {
+    /// Демо-окно открывается без фокуса: для проверки непрочитанного он не нужен.
+    fn looking(&self) -> bool {
+        self.focused() || (crate::tg::demo_unread() && !self.peeking())
+    }
+
     /// Открывают чат: запоминаем, что в нём не прочитано.
     pub(super) fn want_unread(&mut self, chat: i64) {
         self.reading.line = None;
@@ -142,7 +157,7 @@ impl Cielgram {
     /// Пришло, пока окно было не на виду: черта встаёт над первым таким сообщением.
     pub(super) fn note_unread(&mut self, chat: i64, id: i32) {
         let first = self.chats.iter().any(|c| c.id == chat && c.unread <= 1);
-        if self.selected == Some(chat) && !self.threaded(chat) && !looking() && first {
+        if self.selected == Some(chat) && !self.threaded(chat) && !self.looking() && first {
             self.reading.line = Some((chat, id));
         }
     }
@@ -154,7 +169,9 @@ impl Cielgram {
         let Some(msgs) = self.msgs.get(&chat) else { return };
         let mut mark = self.reading.mark(chat);
         if mark == 0 {
-            mark = guess_mark(msgs, unread);
+            // В секретном чате служебные строки в счёт не идут.
+            let counted: Vec<Msg> = if crate::secret::is(chat) { msgs.iter().filter(|m| m.service.is_none()).cloned().collect() } else { Vec::new() };
+            mark = guess_mark(if counted.is_empty() { msgs } else { &counted }, unread);
             self.reading.advance(chat, mark);
         }
         // Начало непрочитанного старше загруженного: берём окно вокруг отметки.
@@ -190,7 +207,13 @@ impl Cielgram {
         if self.selected != Some(chat) || msgs.is_empty() || self.threaded(chat) {
             return;
         }
-        self.msgs.insert(chat, msgs);
+        let last = msgs.last().map_or(0, |m| m.id);
+        let old = self.msgs.insert(chat, msgs).unwrap_or_default();
+        if end {
+            // Пришедшее, пока ждали ответа, в него не попало.
+            let live = old.into_iter().filter(|m| m.id > last && self.live.contains(&(chat, m.id)));
+            self.msgs.entry(chat).or_default().extend(live);
+        }
         self.restore(chat, false);
         self.loaded.insert(chat);
         self.ready.insert(chat);
@@ -209,7 +232,7 @@ impl Cielgram {
     /// Долистали до конца куска: просим продолжение.
     pub(super) fn load_newer(&mut self) {
         let Some(chat) = self.selected else { return };
-        if !self.detached.contains(&chat) || !self.ready.contains(&chat) || self.threaded(chat) {
+        if !self.detached.contains(&chat) || !self.ready.contains(&chat) || self.comments.on(chat) || self.shows_topics(chat) {
             return;
         }
         let Some(after) = self.msgs.get(&chat).and_then(|l| l.last()).map(|m| m.id) else { return };
@@ -217,15 +240,22 @@ impl Cielgram {
             return;
         }
         self.reading.newer = Some((chat, after));
-        let _ = self.tg.cmds.send(Cmd::Newer { chat, after });
+        let _ = self.tg.cmds.send(match self.open_topic(chat) {
+            Some(topic) => Cmd::TopicNewer { chat, topic, after },
+            None => Cmd::Newer { chat, after },
+        });
     }
 
     pub(super) fn on_newer(&mut self, chat: i64, after: i32, msgs: Vec<Msg>, end: bool, cx: &mut Context<Self>) {
-        if self.reading.newer != Some((chat, after)) || !self.detached.contains(&chat) || self.threaded(chat) {
+        if self.reading.newer != Some((chat, after)) || !self.detached.contains(&chat) || self.comments.on(chat) {
             return;
         }
         self.reading.newer = None;
         let Some(list) = self.msgs.get_mut(&chat).filter(|l| l.last().is_some_and(|m| m.id == after)) else { return };
+        // Пока ждали ответа, пришло ещё: в оторванную ленту оно не легло, конец ещё впереди.
+        let last = msgs.last().map(|m| m.id);
+        let top = self.chats.iter().find(|c| c.id == chat).map_or(0, |c| c.top);
+        let end = end && !last.is_some_and(|last| top > last && self.live.contains(&(chat, top)));
         list.extend(msgs);
         if end {
             self.detached.remove(&chat);
@@ -253,7 +283,7 @@ impl Cielgram {
     /// Входящее `id` было на экране.
     pub(super) fn saw(&mut self, chat: i64, id: i32, cx: &mut Context<Self>) {
         let mark = self.reading.mark(chat);
-        if self.selected != Some(chat) || id <= mark || !looking() || self.threaded(chat) || self.under_something() || self.settings_open || self.info_open {
+        if self.selected != Some(chat) || id <= mark || !self.looking() || self.threaded(chat) || self.under_something() || self.settings_open || self.info_open {
             return;
         }
         // Пока не нашли, откуда читать, отметку не двигаем: иначе черта пропадёт. То же, пока
@@ -271,7 +301,7 @@ impl Cielgram {
         if self.chats.iter().any(|c| c.id == chat && c.unread == 0) {
             self.see_mentions(chat, false);
         }
-        crate::tray::badge(crate::badges::total(&self.chats, &self.mentions));
+        self.show_badge();
         // Строки на экране отмечаются разом: одна отправка на всю прокрутку за полсекунды.
         let idle = self.reading.queued.is_empty();
         self.reading.queued.insert(chat, id);
@@ -305,22 +335,24 @@ impl Cielgram {
                 }
                 cx.notify();
             });
-            move |shown| mac::capsule()
-                .id("to-bottom")
+            // Счётчик рядом с кнопкой, а не внутри: кромка кнопки рисуется поверх её содержимого.
+            move |shown| div()
                 .absolute()
                 .right(px(16.))
                 .bottom(px(10. - (1. - shown) * 12.))
                 .opacity(shown.clamp(0., 1.))
-                .size(px(42.))
+                .child(mac::capsule()
+                .id("to-bottom")
+                .size(px(theme::CAPSULE))
                 .rounded_full()
                 .flex()
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
                 .occlude()
-                .hover(|s| s.bg(c(theme::DIALOG_OVER)))
+                .wash(c(theme::DIALOG_OVER))
                 .on_click(move |event, window, cx| click(event, window, cx))
-                .child(Icon::new(IconName::ArrowDown).size_5())
+                .child(Icon::new(IconName::ArrowDown).size_5()))
                 .children((unread > 0).then(|| {
                     div()
                         .absolute()
@@ -341,7 +373,12 @@ impl Cielgram {
                 }))
                 .into_any_element()
         });
-        div().relative().size_full().child(list).child(button).into_any_element()
+        // Строка, обрезанная полем ввода, гаснет, а не обрывается. На своём фоне затемнение было бы видно.
+        let fade = (away && extras::wallpaper().is_none()).then(|| {
+            let back = c(theme::BACKDROP);
+            div().absolute().left_0().right_0().bottom_0().h(px(18.)).bg(linear_gradient(180., linear_color_stop(Hsla { a: 0., ..back }, 0.), linear_color_stop(back, 1.)))
+        });
+        div().relative().size_full().child(list).children(fade).child(button).into_any_element()
     }
 }
 

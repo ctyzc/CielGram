@@ -1,10 +1,11 @@
 //! Альбом: фото и видео, отправленные группой, в одном пузыре сеткой.
 
+use super::touch::Touch as _;
 use crate::lang::tr;
 use gpui_kit::*;
 
 use super::{Cielgram, MediaState, media_press};
-use crate::model::{MediaKind, Msg};
+use crate::model::{Cmd, MediaInfo, MediaKind, Msg};
 
 pub(super) const WIDTH: f32 = 400.;
 const GAP: f32 = 3.;
@@ -75,8 +76,26 @@ pub(super) fn grid(members: &[Msg], st: &MediaState, weak: &WeakEntity<Cielgram>
     div().flex().flex_col().gap(px(GAP)).children(lines.collect::<Vec<_>>()).into_any_element()
 }
 
-fn round<E: Styled>(el: E, c: Corners<Pixels>) -> E {
+pub(super) fn round<E: Styled>(el: E, c: Corners<Pixels>) -> E {
     el.rounded_tl(c.top_left).rounded_tr(c.top_right).rounded_br(c.bottom_right).rounded_bl(c.bottom_left)
+}
+
+/// Длина видео, а если оно ещё не скачано и место есть, то и размер.
+fn note(i: &MediaInfo, sized: bool) -> String {
+    let what = match (i.animated, i.duration) {
+        (true, _) => "GIF".to_string(),
+        (_, 0) => tr("Видео", "Video").to_string(),
+        (_, d) => super::fmt_duration(d),
+    };
+    if sized && i.size > 0 && !i.animated { format!("{what} · {}", crate::model::fmt_size(i.size)) } else { what }
+}
+
+impl Cielgram {
+    fn want_frame(&mut self, key: (i64, i32)) {
+        if self.media.borrow_mut().framed.insert(key) {
+            let _ = self.tg.cmds.send(Cmd::VideoFrame { chat: key.0, id: key.1 });
+        }
+    }
 }
 
 /// Плитка: клик открывает именно этот снимок, правый клик даёт его меню.
@@ -84,11 +103,16 @@ pub(super) fn tile(m: &Msg, (w, h): (f32, f32), st: &MediaState, weak: &WeakEnti
     let key = (m.chat_id, m.id);
     let id = m.id;
     let video = m.media.as_ref().filter(|i| i.kind == MediaKind::Video);
-    let mut note = video.map(|i| super::fmt_duration(i.duration));
+    let closed = m.media.as_ref().filter(|i| super::veil::hidden(i, key, st));
+    let playing = video.filter(|i| closed.is_none() && i.animated && crate::extras::option(|o| o.play_gifs)).and_then(|_| st.gifs.show(key));
+    let mut note = video.map(|i| note(i, w >= 180. && !st.done.contains_key(&key)));
     if let Some(p) = st.progress.get(&key) {
         note = Some(tf!("{p}% · отменить", "{p}% · cancel"));
     } else if st.busy.contains(&key) {
         note = Some(tr("загрузка…", "loading…").into());
+    }
+    if let Some(text) = closed.and_then(super::veil::once_note).filter(|_| note.is_none() || video.is_some() && !st.busy.contains(&key)) {
+        note = Some(text);
     }
     if m.deleted {
         note = Some(format!("{} {}", tr("удалено", "deleted"), note.unwrap_or_default()).trim_end().to_string());
@@ -105,31 +129,55 @@ pub(super) fn tile(m: &Msg, (w, h): (f32, f32), st: &MediaState, weak: &WeakEnti
         .bg(hsla(0., 0., 0.5, 0.15))
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, media_press(m.chat_id, id, weak.clone()))
-        .on_mouse_down(MouseButton::Right, move |ev, _, cx| {
+        .on_mouse_down(MouseButton::Right, move |ev, window, cx| {
             cx.stop_propagation();
-            let pos = ev.position;
-            menu.update(cx, |this, cx| this.open_menu(id, pos, cx)).ok();
+            let (pos, held) = (ev.position, ev.modifiers);
+            menu.update(cx, |this, cx| this.open_menu(id, pos, held, window, cx)).ok();
         });
     let holder = round(holder, corners);
-    let holder = match st.previews.get(&key) {
-        Some(p) => {
+    let still = playing.is_none();
+    let blurred = video.is_some_and(|i| !i.animated) && !st.framed.contains(&key) && !st.previews.get(&key).is_some_and(|p| p.to_string_lossy().ends_with(crate::video::FRAME));
+    let holder = match (playing, st.previews.get(&key)) {
+        _ if closed.is_some() => {
+            let path = st.previews.get(&key).filter(|_| closed.is_some_and(|i| i.once == 0)).cloned();
+            let picture = img(crate::photo::veiled(path, w, h)).absolute().top_0().left_0().w(px(w)).h(px(h)).object_fit(ObjectFit::Cover);
+            holder.child(round(picture, corners))
+        }
+        (Some(frame), _) => {
+            let picture = img(ImageSource::from(frame)).absolute().top_0().left_0().w(px(w)).h(px(h)).object_fit(ObjectFit::Cover);
+            holder.child(round(picture, corners))
+        }
+        (None, Some(p)) => {
             let picture = img(crate::photo::source(p.clone(), w, h)).absolute().top_0().left_0().w(px(w)).h(px(h)).object_fit(ObjectFit::Cover);
             holder.child(round(picture, corners))
         }
-        None => holder.child(super::mac::icon(if video.is_some() { gpui_kit::assets::IconName::Film } else { gpui_kit::assets::IconName::Image }, 24., crate::theme::SUB)),
+        (None, None) if video.is_some() => holder,
+        (None, None) => holder.child(super::mac::icon(gpui_kit::assets::IconName::Image, 24., crate::theme::SUB)),
     };
     // Запоминаем, где плитка оказалась на экране: просмотр открывает фото оттуда.
     let places = st.places.clone();
-    let holder = holder.child(canvas(move |bounds, _, _| {
+    let app = weak.clone();
+    let holder = holder.child(canvas(move |bounds, window, _| {
         places.borrow_mut().insert(key, bounds);
+        // Чёткий кадр нужен только тому, что действительно на экране.
+        if blurred && window.content_mask().bounds.intersects(&bounds) {
+            window.on_next_frame(move |_, cx| {
+                app.update(cx, |this, _| this.want_frame(key)).ok();
+            });
+        }
     }, |_, _, _, _| {}).absolute().top_0().left_0().size_full());
     holder
-        .children(video.map(|_| {
-            div().absolute().size(px(40.)).flex().items_center().justify_center().rounded_full().bg(hsla(0., 0., 0.0, 0.55)).text_color(hsla(0., 0., 1.0, 0.95)).child("▶")
+        .children(closed.filter(|i| i.once > 0).map(|_| {
+            div().absolute().size(px(48.)).flex().items_center().justify_center().rounded_full().bg(hsla(0., 0., 0.0, 0.5)).child(super::mac::icon(gpui_kit::assets::IconName::Flame, 24., 0xffffff))
+        }))
+        .children(video.filter(|_| still && closed.is_none()).map(|_| {
+            div().absolute().size(px(40.)).flex().items_center().justify_center().rounded_full().bg(hsla(0., 0., 0.0, 0.55)).child(crate::audio::play_mark(17., hsla(0., 0., 1.0, 0.95)))
         }))
         .children(note.map(|n| {
-            div().absolute().left(px(6.)).bottom(px(6.)).px_2().rounded_full().bg(hsla(0., 0., 0.0, 0.55)).text_xs().text_color(hsla(0., 0., 1.0, 0.95)).child(n)
+            div().absolute().left(px(6.)).top(px(6.)).max_w(px(w - 12.)).truncate().px_2().rounded_full().bg(hsla(0., 0., 0.0, 0.55)).text_xs().text_color(hsla(0., 0., 1.0, 0.95)).child(n)
         }))
+        // Поверх снимка: под ним подсветки не видно.
+        .ink(0xffffff)
         .into_any_element()
 }
 

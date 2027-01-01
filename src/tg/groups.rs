@@ -31,14 +31,20 @@ pub(super) fn remember(user: tl::enums::User) -> Option<(Person, bool)> {
     let tl::enums::User::User(u) = user else { return None };
     let id = PeerId::user(u.id)?;
     let auth = PeerAuth::from_hash(u.access_hash.unwrap_or(0));
-    people().insert(u.id, PeerRef { id, auth });
+    // У «урезанного» человека ключ другой: полученный раньше настоящий им не затираем.
+    let known = PeerRef { id, auth };
+    if u.min {
+        people().entry(u.id).or_insert(known);
+    } else {
+        people().insert(u.id, known);
+    }
     let name = [u.first_name.unwrap_or_default(), u.last_name.unwrap_or_default()].join(" ").trim().to_string();
     let name = if u.deleted || name.is_empty() { tr("Удалённый аккаунт", "Deleted account").to_string() } else { name };
     Some((Person { id: u.id, name }, u.is_self))
 }
 
-/// Фото всех контактов, а не только тех, с кем есть переписка.
-fn want_photos(client: &Client, tx: &Tx, users: &[tl::enums::User]) {
+/// Фото людей, а не только тех, с кем есть переписка.
+pub(super) fn want_photos(client: &Client, tx: &Tx, users: &[tl::enums::User]) {
     let Some(mut avatars) = super::data().map(|d| super::Avatars::new(&d)) else { return };
     for raw in users {
         let tl::enums::User::User(u) = raw else { continue };
@@ -72,6 +78,14 @@ pub(super) async fn mentions(client: &Client, tx: &Tx, chat: i64, peer: PeerRef)
 
 pub(super) fn person(id: i64) -> anyhow::Result<PeerRef> {
     people().get(&id).copied().context(tr("человек не найден, откройте список ещё раз", "person not found, open the list again"))
+}
+
+/// То же, но годится и тот, кого видели только в сообщении: например, в присланном контакте.
+pub(super) async fn met(id: i64) -> anyhow::Result<PeerRef> {
+    match person(id) {
+        Ok(found) => Ok(found),
+        Err(e) => super::faces::known(id).await.ok_or(e),
+    }
 }
 
 pub(super) async fn run(client: Client, tx: Tx, refs: Refs, request: Request) -> bool {
@@ -124,7 +138,7 @@ async fn handle(client: &Client, tx: &Tx, refs: &Refs, request: Request) -> anyh
             Reply::Contacts(list)
         }
         Request::Open { user, name } => {
-            let found = person(user)?;
+            let found = met(user).await?;
             if let Ok(mut r) = refs.lock() {
                 r.entry(user).or_insert(found);
             }
@@ -311,12 +325,13 @@ pub(super) fn new_chat(id: i64, name: String, channel: bool) -> Chat {
         unread: 0,
         top: 0,
         kind: if channel { ChatKind::Channel } else { ChatKind::Group },
-        read_outbox: 0,
+        last_out: false, read_outbox: 0,
         username: String::new(),
         pinned: false,
         muted: false,
         archived: false,
         unread_mark: false,
+        app: false,
         forum: false,
     }
 }

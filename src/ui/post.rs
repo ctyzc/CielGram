@@ -1,9 +1,10 @@
 //! Как в Telegram: ответ с именем и миниатюрой, шапка закреплённого, кнопка пересылки у поста
 //! канала и догрузка сообщений, на которые отвечают.
 
+use super::touch::{self, Touch as _};
 use std::path::PathBuf;
 
-use gpui_kit::{assets::IconName, *};
+use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
 
 use super::{Cielgram, MediaState, mac};
 use crate::lang::tr;
@@ -41,7 +42,8 @@ fn square(path: PathBuf, size: f32) -> impl IntoElement {
 
 /// Рамка ответа: полоса слева, бледная подложка, миниатюра, имя и строка сообщения.
 pub(super) fn quote(q: Quoted, outgoing: bool, weak: &WeakEntity<Cielgram>) -> Div {
-    let ink = if outgoing { theme::out_date() } else { mac::colors(q.seed).0 };
+    let plain = crate::extras::tweak(|t| t.plain_replies);
+    let ink = if outgoing { theme::out_date() } else if plain { theme::SUB } else { mac::colors(q.seed).0 };
     let id = q.id;
     let weak = weak.clone();
     div()
@@ -52,8 +54,9 @@ pub(super) fn quote(q: Quoted, outgoing: bool, weak: &WeakEntity<Cielgram>) -> D
         .gap_2()
         .rounded(px(6.))
         .overflow_hidden()
-        .bg(c(ink).opacity(0.13))
+        .map(|d| if outgoing && theme::out_dark() { d.bg(c(theme::OUT_QUOTE)) } else { d.bg(c(ink).opacity(0.13)) })
         .cursor_pointer()
+        .ink(0x808080)
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {
             // 0: сообщение из другого чата, прокручивать не к чему.
             if id != 0 {
@@ -89,31 +92,31 @@ pub(super) fn forward_button(chat: i64, id: i32, weak: &WeakEntity<Cielgram>) ->
         .justify_center()
         .bg(c(theme::IN_BG))
         .cursor_pointer()
-        .hover(|s| s.bg(c(theme::DIALOG_ACTIVE)))
+        .wash(c(theme::DIALOG_ACTIVE))
         .on_mouse_down(MouseButton::Left, move |_, window, cx| {
             cx.stop_propagation();
             weak.update(cx, |this, cx| this.forward_post(chat, id, window, cx)).ok();
         })
-        .child(mac::icon(IconName::Forward, 16., theme::FG))
+        .child(touch::icon(IconName::Forward, 16., theme::FG))
         .into_any_element()
 }
 
 /// Шапка закреплённого сообщения: полоса, миниатюра, заголовок и строка.
-pub(super) fn pinned(text: String, thumb: Option<PathBuf>) -> Div {
+pub(super) fn pinned(text: String, thumb: Option<PathBuf>, list: impl IntoElement) -> Div {
     div()
         .flex()
         .items_center()
         .gap_2()
-        .child(div().flex_none().w(px(2.)).h(px(34.)).rounded_full().bg(c(theme::FG)))
-        .children(thumb.map(|path| square(path, 34.)))
+        .child(div().flex_none().w(px(2.)).h(px(28.)).rounded_full().bg(c(theme::FG)))
+        .children(thumb.map(|path| square(path, 28.)))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(c(theme::FG)).child(tr("Закреплённое сообщение", "Pinned message")))
+                .child(div().truncate().font_weight(FontWeight::SEMIBOLD).text_color(c(theme::FG)).child(tr("Закреплённое сообщение", "Pinned message")))
                 .child(div().truncate().child(text)),
         )
-        .child(mac::icon(IconName::Pin, 16., theme::DIALOG_TEXT).flex_none())
+        .child(list)
 }
 
 impl Cielgram {

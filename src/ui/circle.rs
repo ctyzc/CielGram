@@ -59,7 +59,7 @@ fn arc(part: f32, radius: f32) -> Vec<(f32, f32)> {
         .collect()
 }
 
-fn ring(part: f32, ink: u32) -> impl IntoElement {
+pub(super) fn ring(part: f32, ink: u32) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
@@ -118,7 +118,7 @@ pub(super) fn bubble(
     // «Играть» поверх стоящего и стоящего на паузе; у идущего ничего лишнего.
     let play = playing.is_none_or(|s| s.paused).then(|| {
         div().absolute().inset_0().flex().items_center().justify_center().child(
-            div().size(px(48.)).flex().items_center().justify_center().rounded_full().bg(hsla(0., 0., 0.0, 0.55)).text_color(hsla(0., 0., 1.0, 0.95)).child("▶"),
+            div().size(px(48.)).flex().items_center().justify_center().rounded_full().bg(hsla(0., 0., 0.0, 0.55)).child(audio::play_mark(20., hsla(0., 0., 1.0, 0.95))),
         )
     });
     let badge = div()
