@@ -289,35 +289,35 @@ impl Cielgram {
         static PICTURES: std::sync::LazyLock<Vec<std::sync::Arc<Image>>> = std::sync::LazyLock::new(|| {
             (0..crate::appicon::LOOKS.len())
                 .filter_map(|look| {
-                    let mut png = std::io::Cursor::new(Vec::new());
-                    crate::appicon::picture(look, 96)?.write_to(&mut png, image::ImageFormat::Png).ok()?;
-                    Some(std::sync::Arc::new(Image::from_bytes(ImageFormat::Png, png.into_inner())))
+                    let png = crate::appicon::png(&crate::appicon::picture(look, 128)?)?;
+                    Some(std::sync::Arc::new(Image::from_bytes(ImageFormat::Png, png)))
                 })
                 .collect()
         });
         let now = crate::appicon::chosen();
-        let items = PICTURES.iter().zip(crate::appicon::LOOKS).enumerate().map(|(i, (picture, (ru, en, ..)))| {
+        let items = PICTURES.iter().zip(&crate::appicon::LOOKS).enumerate().map(|(i, (picture, look))| {
+            // Обводка выбранного повторяет круг самого значка.
+            let ring = if i == now { c(theme::ACCENT) } else { gpui_kit::transparent_black() };
             div()
                 .id(("tw-icon", i))
-                .w(px(76.))
+                .w(px(84.))
                 .py_2()
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap_1()
+                .gap_1p5()
                 .rounded(px(12.))
                 .cursor_pointer()
-                .lit(i == now, c(theme::DIALOG_ACTIVE))
                 .wash(c(theme::DIALOG_OVER))
                 .on_click(cx.listener(move |_, _, _, cx| {
-                    extras::change(|e| e.tweaks.app_icon = i as u8);
+                    extras::change(|e| e.tweaks.icon_look = i as u8);
                     crate::appicon::apply();
                     cx.notify();
                 }))
-                .child(img(picture.clone()).size(px(44.)))
-                .child(div().text_size(theme::text(11.)).text_color(c(theme::SUB)).child(tr(ru, en)))
+                .child(div().p(px(2.)).rounded_full().border_2().border_color(ring).child(img(picture.clone()).size(px(56.))))
+                .child(div().text_size(theme::text(12.)).text_color(c(if i == now { theme::FG } else { theme::SUB })).child(tr(look.ru, look.en)))
         });
-        mac::card(vec![div().p_2().flex().flex_wrap().gap_1().children(items).into_any_element()]).into_any_element()
+        mac::card(vec![div().p_2().flex().flex_wrap().justify_center().gap_1().children(items).into_any_element()]).into_any_element()
     }
 
     pub(super) fn page_row(&self, key: &'static str, title: &str, value: String, sub: Sub, cx: &mut Context<Self>) -> AnyElement {
@@ -414,7 +414,7 @@ impl Cielgram {
             .into_any_element(),
             mac::section_title(tr("Значок программы", "App icon")).into_any_element(),
             self.icon_card(cx),
-            mac::note(tr("Меняется на панели задач, в Alt+Tab и в трее. Значок файла и ярлыка в Windows остаётся прежним.", "Changes on the taskbar, in Alt+Tab and in the tray. The icon of the file and its shortcut stays the same in Windows.")).into_any_element(),
+            mac::note(tr("Меняется сразу: на панели задач, в Alt+Tab, в трее и на ярлыках CielGram. Значок самого файла в Проводнике остаётся прежним.", "Changes at once on the taskbar, in Alt+Tab, in the tray and on CielGram shortcuts. The icon of the file itself stays the same.")).into_any_element(),
             mac::section_title(tr("Детали", "Details")).into_any_element(),
             mac::card(vec![
                 self.tweak_toggle("tw-same", tr("Одинаковые аватарки у групп с темами", "Same avatar corners for forums"), tr("Иначе у групп с темами квадрат со скруглением", "Otherwise forums have rounded squares"), t.same_radius, |t, v| t.same_radius = v, cx),
