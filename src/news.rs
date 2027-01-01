@@ -22,7 +22,7 @@ pub const ITEMS: &[Item] = &[
         title: ("12 значков на выбор", "12 icons to choose from"),
         text: (
             "«Кастомизация» в настройках. Значок меняется сразу, и на панели задач тоже.",
-            "“Appearance” in Settings. The icon changes at once, on the taskbar too.",
+            "“Customisation” in Settings. The icon changes at once, on the taskbar too.",
         ),
     },
     Item {
@@ -36,7 +36,7 @@ pub const ITEMS: &[Item] = &[
         title: ("Темы как в Telegram", "Themes like in Telegram"),
         text: (
             "Готовые карточки, Liquid Glass из CielMusic и свой цвет в «Кастомизации». Тему Telegram Desktop можно загрузить из файла, чата или по ссылке.",
-            "Ready-made cards, Liquid Glass from CielMusic and your own colour in “Appearance”. A Telegram Desktop theme can be loaded from a file, a chat or a link.",
+            "Ready-made cards, Liquid Glass from CielMusic and your own colour in “Customisation”. A Telegram Desktop theme can be loaded from a file, a chat or a link.",
         ),
     },
 ];
