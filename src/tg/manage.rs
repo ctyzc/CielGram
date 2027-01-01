@@ -780,7 +780,7 @@ fn demo_room(chat: i64, channel: bool, title: String) -> Room {
             slow: 0,
             reactions: Reactions::All,
             emojis: ["👍", "👎", "❤", "🔥", "🥰", "👏", "😁", "🤔", "🤯", "😱", "🎉", "🤩"].map(String::from).to_vec(),
-            forum: false,
+            forum: chat == 2 && std::env::var_os("CIEL_DEMO_FORUM").is_some(),
             requests: 2,
         },
         links: vec![

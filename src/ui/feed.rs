@@ -17,8 +17,20 @@ pub(super) struct FeedState {
     top: f32,
     /// На сколько сдвинуть ленту после ближайшей раскладки: высоты строк выше известны только тогда.
     shift: f32,
+    /// Сколько кадров ещё плавно едем вниз; 0 — не едем.
+    glide: u8,
     /// О чём наблюдатели уже знают: прокручено ли вверх и держимся ли конца.
     told: Cell<Option<(bool, bool)>>,
+}
+
+/// Дольше не едем: остаток проходится одним прыжком.
+const GLIDE_FRAMES: u8 = 40;
+/// Дальше стольких строк от конца сначала прыгаем ближе: ехать через всю переписку незачем.
+const GLIDE_ROWS: usize = 12;
+
+/// Сколько проехать за кадр, когда до конца осталось `left`: быстро вначале, мягко в конце.
+fn glide_step(left: f32) -> f32 {
+    (left * 0.22).max(14.)
 }
 
 /// Куда встать после вставки `count` строк перед первой, на которой стояли со смещением `into`.
@@ -36,9 +48,15 @@ impl FeedState {
         list.set_scroll_handler(move |_, _, cx| {
             let weak = weak.clone();
             // Список в это время занят, спрашиваем его потом.
-            cx.defer(move |cx| Self::tell(&weak, cx));
+            cx.defer(move |cx| {
+                // Человек крутит сам — больше не везём.
+                if let Some(this) = weak.upgrade() {
+                    this.update(cx, |s, _| s.glide = 0);
+                }
+                Self::tell(&weak, cx);
+            });
         });
-        Self { list, top: 0., shift: 0., told: Cell::new(None) }
+        Self { list, top: 0., shift: 0., glide: 0, told: Cell::new(None) }
     }
 
     /// Сообщает наблюдателям, только когда прокрутка что-то сменила: иначе окно
@@ -75,6 +93,7 @@ impl FeedState {
 
     pub(super) fn reset(&mut self, count: usize, cx: &mut Context<Self>) {
         self.shift = 0.;
+        self.glide = 0;
         self.list.reset(count);
         self.list.set_follow_mode(FollowMode::Tail);
         cx.notify();
@@ -145,13 +164,44 @@ impl FeedState {
             return false;
         }
         self.shift = 0.;
+        self.glide = 0;
         self.list.scroll_to(to);
         cx.notify();
         true
     }
 
+    /// Плавно вниз, как по щелчку на уже открытый чат в Telegram.
+    pub(super) fn glide_to_end(&mut self, cx: &mut Context<Self>) {
+        if !self.is_scrolled_up() || cx.reduce_motion() {
+            return self.scroll_to_end(cx);
+        }
+        self.shift = 0.;
+        let near = self.list.item_count().saturating_sub(GLIDE_ROWS);
+        if self.list.logical_scroll_top().item_ix < near {
+            self.list.scroll_to(ListOffset { item_ix: near, offset_in_item: px(0.) });
+        }
+        self.glide = GLIDE_FRAMES;
+        cx.notify();
+    }
+
+    /// Один кадр пути вниз.
+    fn glide_on(&mut self, cx: &mut Context<Self>) {
+        if self.glide == 0 {
+            return;
+        }
+        self.glide -= 1;
+        let left = f32::from(self.list.max_offset_for_scrollbar().y + self.list.scroll_px_offset_for_scrollbar().y);
+        if self.glide == 0 || self.list.is_scrolled_to_end().unwrap_or(false) || self.list.is_following_tail() {
+            self.scroll_to_end(cx);
+        } else {
+            self.list.scroll_by(px(glide_step(left.max(0.))));
+            cx.notify();
+        }
+    }
+
     pub(super) fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
         self.shift = 0.;
+        self.glide = 0;
         self.list.set_follow_mode(FollowMode::Tail);
         cx.notify();
     }
@@ -213,6 +263,10 @@ pub(super) fn feed(state: &Entity<FeedState>, mut row: impl FnMut(usize, &mut Wi
             });
         });
     }
+    if state.read(cx).glide != 0 {
+        let state = state.clone();
+        window.on_next_frame(move |_, cx| state.update(cx, |s, cx| s.glide_on(cx)));
+    }
     let count = list_state.item_count();
     let rows = list(list_state.clone(), move |ix, window, cx| {
         div()
@@ -239,7 +293,19 @@ pub(super) fn feed(state: &Entity<FeedState>, mut row: impl FnMut(usize, &mut Wi
 
 #[cfg(test)]
 mod tests {
-    use super::after_prepend;
+    use super::{after_prepend, glide_step};
+
+    #[test]
+    fn the_way_down_ends_within_a_second() {
+        // Двенадцать высоких сообщений: с запасом в полсекунды на 60 кадрах.
+        let mut left = 3000_f32;
+        let mut frames = 0;
+        while left > 0. {
+            left -= glide_step(left);
+            frames += 1;
+        }
+        assert!(frames < super::GLIDE_FRAMES as usize, "{frames}");
+    }
 
     #[test]
     fn older_messages_do_not_move_what_is_on_screen() {

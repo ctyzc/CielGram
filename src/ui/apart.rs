@@ -234,7 +234,7 @@ impl Cielgram {
                     closing
                         .update(cx, |view, cx| {
                             view.keep_draft(cx);
-                            view.flush_read();
+                            view.flush_read(cx);
                             view.close_video(cx);
                         })
                         .ok();
@@ -255,7 +255,7 @@ impl Cielgram {
             if let Some(view) = out.view.upgrade() {
                 view.update(cx, |view, cx| {
                     view.keep_draft(cx);
-                    view.flush_read();
+                    view.flush_read(cx);
                     view.close_video(cx);
                 });
             }
