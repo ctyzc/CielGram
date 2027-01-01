@@ -70,8 +70,17 @@ impl Cielgram {
         if let Some(found) = found {
             self.add_found(found);
         }
-        // Чат уже открыт в отдельном окне: выводим его вперёд.
-        if !self.show_apart(id, cx) {
+        // Щелчок по уже открытому чату — вниз, к последним сообщениям.
+        let reading = self.selected == Some(id) && !self.settings_open && !self.info_open && !self.search_open && !self.comments.on(id) && !self.shows_topics(id);
+        if reading {
+            if self.detached.contains(&id) {
+                self.back_to_latest(id, cx);
+            } else {
+                self.scroller.update(cx, |s, cx| s.glide_to_end(cx));
+            }
+            self.mark_seen(cx);
+        } else if !self.show_apart(id, cx) {
+            // Чат, открытый в отдельном окне, выводится вперёд.
             self.open_chat(id, window, cx);
         }
     }

@@ -441,6 +441,15 @@ pub(super) async fn demo(cmd: &Cmd, tx: &Tx, sent: &mut i32) -> bool {
             let drafts = vec![(200, "Черновик с телефона".to_string())];
             let _ = tx.send(Event::Topics { chat: *chat, list, drafts, all: true }).await;
         }
+        // Вся группа одной лентой: темы вперемешку, как отдаёт Telegram.
+        Cmd::OpenChat(chat) if *chat == CHAT => {
+            let msgs = [(3, 0), (4, 0), (101, 100), (102, 100), (201, 200), (103, 100), (5, 0), (104, 100), (202, 200), (301, 300), (105, 100), (106, 100), (6, 0), (203, 200), (107, 100), (7, 0)]
+                .into_iter()
+                .enumerate()
+                .map(|(i, (id, topic))| Msg { date: 1_790_000_000 + 60 * i as i64, ..msg(id, topic, format!("Тема {}, сообщение {id}", topic.max(1))) })
+                .collect();
+            let _ = tx.send(Event::History { chat: *chat, msgs, older: false }).await;
+        }
         Cmd::OpenTopic { chat, topic } => {
             let (first, mark) = if *topic == 1 { (2, 0) } else { (*topic + 1, *topic) };
             let mut msgs: Vec<Msg> = (first..first + 12).map(|id| msg(id, mark, format!("Тема {topic}, сообщение {id}"))).collect();

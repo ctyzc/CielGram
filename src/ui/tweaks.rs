@@ -62,7 +62,7 @@ impl Cielgram {
         }
         let last = self.msgs.get(&chat).into_iter().flatten().filter(|m| !m.outgoing && !m.deleted && m.id > 0).map(|m| m.id).max();
         if let Some(max_id) = last {
-            let topic = self.open_topic(chat).filter(|_| self.is_forum(chat));
+            let topic = self.topic_of_message(chat, max_id);
             self.send_cmd(Cmd::ReadNow { chat, topic, max_id });
         }
     }
@@ -129,7 +129,7 @@ impl Cielgram {
         }
         if ghost::reads() && !m.outgoing && id > 0 && !self.comments.on(chat) {
             out.push(entry(IconName::CheckCheck, tr("Прочитать до этого места", "Read until here"), move |this, _, _| {
-                let topic = this.open_topic(chat).filter(|_| this.is_forum(chat));
+                let topic = this.topic_of_message(chat, id);
                 this.send_cmd(Cmd::ReadNow { chat, topic, max_id: id });
             }));
         }
