@@ -158,7 +158,7 @@ impl Updates {
         // Пока качается, перерисовываем счётчик.
         cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(250)).await;
+                cx.background_executor().timer(Duration::from_millis(100)).await;
                 let going = this.update(cx, |this, cx| {
                     cx.notify();
                     matches!(this.state, State::Downloading(..))
@@ -179,6 +179,30 @@ impl Updates {
 
 fn title(r: &Release) -> String {
     tf!("Вышла версия {}", "Version {} is out", r.version)
+}
+
+/// Доля скачанного; `None`, пока размер неизвестен.
+fn fraction(done: u64, total: u64) -> Option<f32> {
+    (total > 0).then(|| (done as f64 / total as f64).min(1.) as f32)
+}
+
+/// Полоска загрузки в карточке.
+fn bar(part: f32) -> Div {
+    div()
+        .w_full()
+        .h(px(4.))
+        .rounded(px(2.))
+        .bg(c(theme::DIALOG_ACTIVE))
+        .child(div().h_full().w(relative(part)).rounded(px(2.)).bg(c(theme::on_colors().0)))
+}
+
+/// «7.5 из 24.1 МБ · 31%»; без размера — только сколько получено.
+fn progress(done: u64, total: u64) -> String {
+    let mb = |n: u64| n as f64 / 1_048_576.;
+    match fraction(done, total) {
+        Some(part) => tf!("{:.1} из {:.1} МБ · {}%", "{:.1} of {:.1} MB · {}%", mb(done), mb(total), (part * 100.) as u32),
+        None => tf!("{:.1} МБ", "{:.1} MB", mb(done)),
+    }
 }
 
 fn button(id: &'static str, label: &str, main: bool, cx: &mut Context<Updates>, on: fn(&mut Updates, &mut Context<Updates>)) -> impl IntoElement {
@@ -211,9 +235,13 @@ impl Render for Updates {
             ),
             State::Downloading(r, done) => (
                 tf!("Скачиваю версию {}", "Downloading version {}", r.version),
-                tf!("{:.1} МБ", "{:.1} MB", done.load(Ordering::Relaxed) as f64 / 1_048_576.),
+                progress(done.load(Ordering::Relaxed), r.size),
             ),
             State::Failed(e) => (tr("Обновление не удалось", "Update failed").to_string(), e.clone()),
+        };
+        let part = match &self.state {
+            State::Downloading(r, done) => fraction(done.load(Ordering::Relaxed), r.size),
+            _ => None,
         };
         let buttons = match &self.state {
             State::Available(_) => {
@@ -244,9 +272,22 @@ impl Render for Updates {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(div().text_color(c(theme::FG)).child(title))
                 .child(div().text_xs().text_color(c(theme::SUB)).child(hint))
+                .children(part.map(bar))
                 .child(div().flex().gap_2().children(buttons)),
         )
         .with_priority(30)
         .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fraction;
+
+    #[test]
+    fn the_bar_needs_a_known_size() {
+        assert_eq!(fraction(5, 0), None);
+        assert_eq!(fraction(5, 20), Some(0.25));
+        assert_eq!(fraction(30, 20), Some(1.));
     }
 }

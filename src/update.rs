@@ -23,6 +23,8 @@ const MAX_TEXT: u64 = 1024 * 1024;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Release {
     pub version: String,
+    /// Размер установщика в байтах; 0, если GitHub его не прислал.
+    pub size: u64,
     tag: String,
     /// SHA-256 из ответа GitHub, если он его прислал.
     digest: Option<String>,
@@ -52,6 +54,8 @@ struct ApiRelease {
 #[derive(serde::Deserialize)]
 struct ApiAsset {
     name: String,
+    #[serde(default)]
+    size: u64,
     #[serde(default)]
     digest: Option<String>,
 }
@@ -131,6 +135,7 @@ fn pick(json: &str, current: &str) -> Result<Option<Release>> {
     // Метка попадает в адрес и имя файла: берём только вид vX.Y.Z (проверен выше).
     let mut release = Release {
         version: format!("{}.{}.{}", new[0], new[1], new[2]),
+        size: 0,
         tag: api.tag_name,
         digest: None,
     };
@@ -140,6 +145,7 @@ fn pick(json: &str, current: &str) -> Result<Option<Release>> {
         return Ok(None);
     }
     let Some(asset) = api.assets.into_iter().find(|a| a.name == name) else { return Ok(None) };
+    release.size = asset.size;
     release.digest = asset.digest.and_then(|d| d.strip_prefix("sha256:").map(str::to_ascii_lowercase));
     Ok(Some(release))
 }
@@ -240,9 +246,8 @@ pub fn download(release: &Release, done: &AtomicU64) -> Result<Verified> {
 
 /// Запускает установщик поверх копии в `dir`. После этого программа должна выйти.
 pub fn run_installer(installer: &Verified, dir: &Path) -> Result<()> {
-    let quiet = if test_url().is_some() { "/VERYSILENT" } else { "/SILENT" };
     std::process::Command::new(&installer.path)
-        .args([quiet, "/SP-", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/UPDATE=1"])
+        .args(["/VERYSILENT", "/SP-", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/UPDATE=1"])
         .arg(format!("/DIR={}", dir.display()))
         .spawn()
         .context(tr("установщик не запустился", "the installer did not start"))?;
