@@ -283,7 +283,7 @@ impl Cielgram {
             .collect();
         let worn = glassy.unwrap_or(&glass::VARIANTS[0]);
         tiles.push(
-            tile("glass".into(), "Liquid Glass".into(), worn.card(), glassy.is_some())
+            tile("glass".into(), tr("Аврора", "Aurora").into(), worn.card(), glassy.is_some())
                 .on_click(cx.listener(|this, _, _, cx| {
                     let file = format!("{}{}", glass::PREFIX, glass::VARIANTS[0].id);
                     if glass::variant(&themes::current()).is_none() {
@@ -338,6 +338,19 @@ impl Cielgram {
                     tr("Загрузить тему из файла", "Load a theme from a file"),
                     tr("Темы Telegram Desktop: .tdesktop-theme и .tdesktop-palette", "Telegram Desktop themes: .tdesktop-theme and .tdesktop-palette"),
                 ))
+                .into_any_element(),
+        );
+        let glassy_panels = extras::glass();
+        out.push(
+            mac::row()
+                .id("liquid-glass")
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    extras::change(|e| e.glass = !glassy_panels);
+                    this.repaint(cx);
+                }))
+                .child(mac::label("Liquid Glass", tr("Стеклянные панели, как в macOS. Работает с любой темой", "Glass panels, as in macOS. Works with any theme")))
+                .child(mac::switch(glassy_panels))
                 .into_any_element(),
         );
         if custom.is_empty() {

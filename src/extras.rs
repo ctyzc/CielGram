@@ -2,7 +2,7 @@
 //! выключено. Лежит отдельным файлом `cielgram.json` рядом с остальными настройками.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{OnceLock, RwLock};
 
 use crate::tweaks::{self, PeerId, Tweaks};
@@ -125,6 +125,8 @@ pub struct Extras {
     /// Свой цвет акцента, `0xrrggbb`.
     pub accent_color: u32,
     pub density: Density,
+    /// Liquid Glass: стеклянные панели и лента под полем ввода, как в macOS.
+    pub glass: bool,
     /// «Хвостик»: острый угол пузыря со стороны отправителя.
     pub tail: bool,
     pub tweaks: Tweaks,
@@ -146,6 +148,7 @@ impl Default for Extras {
             bubble_radius: 17,
             icons: IconSet::Regular,
             springs: false,
+            glass: true,
             look: Look::Dark,
             tone: Tone::Graphite,
             wallpaper: Wallpaper::Plain,
@@ -163,6 +166,7 @@ impl Default for Extras {
 /// Оттенок отдельно: его спрашивает каждый цвет при каждой отрисовке.
 static TONE: AtomicU8 = AtomicU8::new(0);
 static LOOK: AtomicU8 = AtomicU8::new(0);
+static GLASS: AtomicBool = AtomicBool::new(true);
 static CURRENT: RwLock<Option<Extras>> = RwLock::new(None);
 static FILE: OnceLock<PathBuf> = OnceLock::new();
 
@@ -171,10 +175,16 @@ pub fn load(dir: &Path) {
     let read = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Extras>(&b).ok());
     TONE.store(read.as_ref().map_or(0, |e| e.tone as u8), Ordering::Relaxed);
     LOOK.store(read.as_ref().map_or(0, |e| e.look as u8), Ordering::Relaxed);
+    GLASS.store(read.as_ref().is_none_or(|e| e.glass), Ordering::Relaxed);
     if let Ok(mut current) = CURRENT.write() {
         *current = read;
     }
     let _ = FILE.set(file);
+}
+
+/// Включены ли стеклянные панели; спрашивает каждая панель при каждой отрисовке.
+pub fn glass() -> bool {
+    GLASS.load(Ordering::Relaxed)
 }
 
 pub fn get() -> Extras {
@@ -314,6 +324,7 @@ pub fn change(edit: impl FnOnce(&mut Extras)) {
     }
     TONE.store(now.tone as u8, Ordering::Relaxed);
     LOOK.store(now.look as u8, Ordering::Relaxed);
+    GLASS.store(now.glass, Ordering::Relaxed);
     if let Ok(mut current) = CURRENT.write() {
         *current = Some(now);
     }

@@ -17,10 +17,13 @@ use gpui_kit::{
 };
 
 use super::{
-    Cielgram, motion,
+    Cielgram, feed::FeedState, motion,
     touch::{self, Touch as _},
 };
-use crate::theme::{self, c};
+use crate::{
+    extras,
+    theme::{self, c},
+};
 
 /// Значок из набора Lucide.
 pub(super) fn icon(name: IconName, size: f32, color: u32) -> Icon {
@@ -54,14 +57,31 @@ pub(super) fn traffic_lights() -> Div {
         .child(light("win-max", 0x28c840, WindowControlArea::Max))
 }
 
+/// Заливка стекла: чуть светлее обычной панели. Размытия под стеклом в GPUI нет, поэтому оно
+/// почти плотное: то, что под ним, не должно читаться. Без градиента и тени: без видеокарты
+/// они добавляли процессору пятую часть работы.
+pub(super) fn frost(density: f32) -> Hsla {
+    let base = c(theme::COMPOSE);
+    if !extras::glass() {
+        return base;
+    }
+    Hsla { l: base.l + (1. - base.l) * 0.035, a: base.a.min(density), ..base }
+}
+
+/// Кромка панели; у стекла — светлый блик.
+pub(super) fn rim() -> Hsla {
+    if extras::glass() { theme::glow(0.13) } else { c(theme::BORDER) }
+}
+
 /// Капсула шапки и поля ввода: тёмная, с тонкой обводкой.
 pub(super) fn capsule() -> Div {
-    div().rounded(px(24.)).bg(c(theme::COMPOSE)).border_1().border_color(c(theme::BORDER))
+    div().rounded(px(24.)).bg(frost(0.86)).border_1().border_color(rim())
 }
 
 /// Слой шапки поверх ленты: уходящее под него гаснет в цвет фона. `height` — высота шапки.
 pub(super) fn over_feed(height: f32) -> Div {
     let back = c(theme::BACKDROP);
+    let shade = fade();
     div()
         .absolute()
         .top_0()
@@ -70,9 +90,57 @@ pub(super) fn over_feed(height: f32) -> Div {
         .block_mouse_except_scroll()
         .child(div().absolute().top_0().left_0().right_0().h(px(height + 14.)).bg(linear_gradient(
             180.,
-            linear_color_stop(Hsla { a: 0.92, ..back }, 0.45),
+            linear_color_stop(Hsla { a: shade, ..back }, 0.45),
             linear_color_stop(Hsla { a: 0., ..back }, 1.),
         )))
+}
+
+/// Насколько гаснет уходящее под плавающие панели; под стеклом оно видно лучше.
+fn fade() -> f32 {
+    if extras::glass() { 0.72 } else { 0.92 }
+}
+
+/// То, что под лентой: поле ввода и полосы над ним. Под стеклом они лежат поверх ленты,
+/// и сообщения уходят под них; ленте сообщается высота, чтобы последнее не пряталось.
+pub(super) fn dock(stack: Div, feed: Entity<FeedState>) -> Div {
+    if !extras::glass() {
+        return stack.flex_none();
+    }
+    // У «Авроры» фон внизу темнее, чем сверху: гаснуть надо в него.
+    let back = match crate::themes::paper() {
+        Some(paper) => {
+            let [r, g, b] = paper.at(0.6, 0.95);
+            rgb(u32::from_be_bytes([0, r, g, b])).into()
+        }
+        None => c(theme::BACKDROP),
+    };
+    let shade = fade();
+    let measure = canvas(
+        move |bounds, window, cx| {
+            let height = f32::from(bounds.size.height);
+            if feed.read(cx).bottom() != height {
+                window.defer(cx, move |_, cx| {
+                    feed.update(cx, |s, cx| {
+                        s.over(height);
+                        cx.notify();
+                    })
+                });
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full();
+    stack
+        .absolute()
+        .bottom_0()
+        .left_0()
+        .right_0()
+        .block_mouse_except_scroll()
+        .bg(linear_gradient(0., linear_color_stop(Hsla { a: shade, ..back }, 0.25), linear_color_stop(Hsla { a: 0., ..back }, 1.)))
+        .child(measure)
 }
 
 /// Значок-кнопка без фона, для капсул и шапки боковой панели.
@@ -98,7 +166,7 @@ pub(super) fn icon_button_id(id: impl Into<ElementId>, name: IconName) -> Statef
 
 /// Отдельная круглая кнопка у поля ввода. `lit` — подсвечена (есть что отправить).
 pub(super) fn round_button(id: &'static str, name: IconName, lit: bool) -> Stateful<Div> {
-    let (bg, ink) = if lit { (theme::out_bg(), theme::out_fg()) } else { (theme::COMPOSE, theme::FG) };
+    let (bg, ink) = if lit { (c(theme::out_bg()), theme::out_fg()) } else { (frost(0.86), theme::FG) };
     div()
         .id(id)
         .size(px(44.))
@@ -108,7 +176,7 @@ pub(super) fn round_button(id: &'static str, name: IconName, lit: bool) -> State
         .justify_center()
         .rounded_full()
         .cursor_pointer()
-        .plate(c(bg), Some(c(theme::BORDER)), ink)
+        .plate(bg, Some(rim()), ink)
         .child(touch::icon(name, 20., ink))
 }
 
@@ -203,9 +271,15 @@ impl Cielgram {
             .p(px(3.))
             .rounded_full()
             // У стекла этот цвет почти прозрачный, а сквозь панель не должно читаться то, что под ней.
-            .bg(if crate::themes::paper().is_some() { c(theme::MENU_BG) } else { Hsla { a: 0.985, ..c(theme::DIALOG_OVER) } })
+            .bg(if extras::glass() {
+                frost(0.92)
+            } else if crate::themes::paper().is_some() {
+                c(theme::MENU_BG)
+            } else {
+                Hsla { a: 0.985, ..c(theme::DIALOG_OVER) }
+            })
             .border_1()
-            .border_color(c(theme::BORDER))
+            .border_color(rim())
             .occlude()
             .child(div().relative().size_full().flex()
             // Пилюля под выбранным пунктом переезжает.
@@ -306,7 +380,7 @@ pub(super) fn separator() -> Div {
 
 /// Карточка-группа: строки разделены тонкими линиями.
 pub(super) fn card(rows: Vec<AnyElement>) -> Div {
-    let mut card = div().flex_none().flex().flex_col().rounded(px(theme::R_CARD)).bg(c(theme::PANEL)).overflow_hidden();
+    let mut card = div().flex_none().flex().flex_col().rounded(px(theme::R_CARD)).bg(c(theme::PANEL)).overflow_hidden().when(extras::glass(), |d| d.border_1().border_color(rim()));
     for (i, row) in rows.into_iter().enumerate() {
         if i > 0 {
             card = card.child(separator());
@@ -750,6 +824,7 @@ pub(super) fn confirm(text: &str, yes: Stateful<Div>, no: Stateful<Div>, shown: 
         .text_size(theme::text(theme::T_SETTING * k))
         .rounded(px(theme::R_DIALOG * k))
         .bg(c(theme::DIALOG_BG))
+        .when(extras::glass(), |d| d.border_1().border_color(rim()))
         .child(div().w_full().py(px(8. * k)).flex().flex_col().gap_1().text_center().children(lines).children(rest))
         .child(div().flex().gap(px(8. * k)).child(button(no)).child(button(yes)))
 }

@@ -3837,7 +3837,7 @@ impl Cielgram {
             .rounded(px(theme::R_PANEL))
             .bg(c(theme::PANEL))
             .border_1()
-            .border_color(c(theme::BORDER))
+            .border_color(mac::rim())
             .overflow_hidden()
             .child(header);
         // Чаты, контакты и настройки въезжают с той стороны, где их кнопка внизу.
@@ -3917,7 +3917,13 @@ impl Cielgram {
         let tabs = self.selected.and_then(|id| self.topic_tabs(id, window, cx));
         let peeking = self.peeking();
         let header_height = if peeking { 0. } else { theme::HEADER + if tabs.is_some() { theme::TOPIC_TABS } else { 0. } };
-        self.scroller.update(cx, |s, _| s.under(header_height));
+        self.scroller.update(cx, |s, _| {
+            s.under(header_height);
+            if !crate::extras::glass() {
+                s.over(0.);
+            }
+        });
+        let dock_height = self.scroller.read(cx).bottom();
         let scroller = self.scroller.clone();
         let list = feed::feed(&scroller, move |ix, window, cx| {
             // Список сообщает только о смене «прокручено / внизу», но не о том, что дошли до начала.
@@ -4134,7 +4140,7 @@ impl Cielgram {
             let row = if shot_spot.get().is_some_and(|(at, _)| at == id) { shot::watch(row, id, header_height, shot_spot.clone()) } else { row };
             let row = rows::row(&row_motion, key, spaced(row), window);
             match seen {
-                Some(id) => unread::watch(row, chat_open, id, header_height, this.clone()),
+                Some(id) => unread::watch(row, chat_open, id, header_height, dock_height, this.clone()),
                 None => row,
             }
         }, window, cx);
@@ -4191,12 +4197,13 @@ impl Cielgram {
                     .flex_col()
                     .children(extras::wallpaper())
                     // При поиске результаты начинаются под шапкой, а лента уходит под неё.
-                    .child(div().flex_1().min_h_0().when(self.search_open, |d| d.pt(px(header_height + theme::HEADER))).child(if self.search_open {
+                    .child(div().flex_1().min_h_0().when(self.search_open, |d| d.pt(px(header_height + theme::HEADER)).pb(px(dock_height))).child(if self.search_open {
                         if self.pins_shown() { self.pins_view(id, cx) } else { self.results_view(id, cx) }
                     } else {
                         self.with_down_button(id, list, cx)
                     }))
                     // Там, где вместо поля ввода другая полоса, ответ остаётся над ней.
+                    .child(mac::dock(div().flex().flex_col()
                     .child(motion::Glide::new("slot-reply", (self.voice.is_some() || self.selecting()).then(|| self.reply_context(cx)).flatten().map(|r| r.px_4().py_1())))
                     .child(motion::Glide::new("slot-error", self.error.clone().map(|e| {
                         div()
@@ -4235,7 +4242,7 @@ impl Cielgram {
                         (None, Some(start)) => start,
                         (None, None) => self.compose_bar(cx),
                     })
-                    .child(motion::Glide::new("slot-keyboard", self.reply_keyboard(id, cx)))
+                    .child(motion::Glide::new("slot-keyboard", self.reply_keyboard(id, cx))), self.scroller.clone()))
                     .children((!peeking).then(|| {
                         mac::over_feed(header_height)
                             .child(self.chat_header(id, &title, cx))
