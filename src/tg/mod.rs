@@ -3891,7 +3891,7 @@ pub fn demo() -> Handle {
                     }
                     Cmd::CheckInvite(link) => {
                         let channel = false;
-                        let title = match &link { crate::find::Invite::Chat(_) => "Клуб любителей ciel", crate::find::Invite::Stickers(_) => "Коты" };
+                        let title = match &link { crate::find::Invite::Chat(_) => "Клуб любителей ciel", crate::find::Invite::Stickers(_) => "Коты", crate::find::Invite::Theme(_) => "DarkRiff" };
                         let _ = ev_tx.send(Event::Invite(Box::new(crate::find::Preview { link, title: title.into(), count: 24, channel }))).await;
                     }
                     Cmd::AcceptInvite(crate::find::Invite::Stickers(_)) => {

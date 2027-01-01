@@ -181,6 +181,8 @@ impl Cielgram {
         crate::ghost::reset();
         crate::alerts::change(|a| *a = Default::default());
         settings::reset();
+        crate::themes::activate("");
+        self.repaint(cx);
         crate::privacy::apply_capture();
         crate::apply_font(cx);
         crate::appicon::apply();

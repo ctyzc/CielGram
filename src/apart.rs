@@ -49,6 +49,7 @@ pub fn to(ev: &Event) -> To {
         | Event::Open { .. }
         | Event::SecretOpen(_)
         | Event::Invite(_)
+        | Event::ThemeFile { .. }
         | Event::Call(_)
         | Event::Talk(_)
         | Event::CallLog(_)

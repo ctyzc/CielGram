@@ -114,21 +114,21 @@ pub fn theme_params() -> Value {
     let hex = |v: u32| format!("#{v:06x}");
     let (button, ink) = t::on_colors();
     json!({
-        "bg_color": hex(t::BACKDROP),
-        "secondary_bg_color": hex(t::PANEL),
-        "section_bg_color": hex(t::PANEL),
-        "header_bg_color": hex(t::PANEL),
-        "bottom_bar_bg_color": hex(t::PANEL),
-        "section_separator_color": hex(t::BORDER),
-        "text_color": hex(t::FG),
-        "hint_color": hex(t::SUB),
-        "subtitle_text_color": hex(t::SUB),
-        "section_header_text_color": hex(t::SUB),
-        "link_color": hex(t::link(false)),
-        "accent_text_color": hex(t::link(false)),
-        "destructive_text_color": hex(t::RED),
-        "button_color": hex(button),
-        "button_text_color": hex(ink),
+        "bg_color": hex(t::shade(t::BACKDROP)),
+        "secondary_bg_color": hex(t::shade(t::PANEL)),
+        "section_bg_color": hex(t::shade(t::PANEL)),
+        "header_bg_color": hex(t::shade(t::PANEL)),
+        "bottom_bar_bg_color": hex(t::shade(t::PANEL)),
+        "section_separator_color": hex(t::shade(t::BORDER)),
+        "text_color": hex(t::shade(t::FG)),
+        "hint_color": hex(t::shade(t::SUB)),
+        "subtitle_text_color": hex(t::shade(t::SUB)),
+        "section_header_text_color": hex(t::shade(t::SUB)),
+        "link_color": hex(t::shade(t::link(false))),
+        "accent_text_color": hex(t::shade(t::link(false))),
+        "destructive_text_color": hex(t::shade(t::RED)),
+        "button_color": hex(t::shade(button)),
+        "button_text_color": hex(t::shade(ink)),
     })
 }
 

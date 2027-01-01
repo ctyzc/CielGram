@@ -374,7 +374,7 @@ impl Cielgram {
                 .into_any_element()
         });
         // Строка, обрезанная полем ввода, гаснет, а не обрывается. На своём фоне затемнение было бы видно.
-        let fade = (away && extras::wallpaper().is_none()).then(|| {
+        let fade = (away && extras::wallpaper().is_none() && crate::themes::paper().is_none()).then(|| {
             let back = c(theme::BACKDROP);
             div().absolute().left_0().right_0().bottom_0().h(px(18.)).bg(linear_gradient(180., linear_color_stop(Hsla { a: 0., ..back }, 0.), linear_color_stop(back, 1.)))
         });

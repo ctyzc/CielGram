@@ -120,6 +120,10 @@ pub struct Extras {
     pub tone: Tone,
     pub wallpaper: Wallpaper,
     pub picture: String,
+    /// Включённая тема из файла (имя в папке тем); пусто — своя.
+    pub theme: String,
+    /// Свой цвет акцента, `0xrrggbb`.
+    pub accent_color: u32,
     pub density: Density,
     /// «Хвостик»: острый угол пузыря со стороны отправителя.
     pub tail: bool,
@@ -146,6 +150,8 @@ impl Default for Extras {
             tone: Tone::Graphite,
             wallpaper: Wallpaper::Plain,
             picture: String::new(),
+            theme: String::new(),
+            accent_color: crate::theme::HUES[0],
             density: Density::Normal,
             tail: true,
             tweaks: Tweaks::default(),
@@ -270,6 +276,10 @@ pub fn tone() -> Tone {
         2 => Tone::Navy,
         _ => Tone::Graphite,
     }
+}
+
+pub fn accent_color() -> u32 {
+    read(|e| e.accent_color).unwrap_or(crate::theme::HUES[0]) & 0xff_ffff
 }
 
 pub fn density() -> Density {

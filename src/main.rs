@@ -79,6 +79,7 @@ mod sticker_lottie;
 mod stories;
 mod stream;
 mod tg;
+mod themes;
 mod translators;
 mod tray;
 mod tunes;
@@ -167,6 +168,7 @@ fn main() {
     // Настройки нужны раньше сети: режим призрака должен действовать с первого запроса.
     settings::load(&data_dir());
     extras::load(&data_dir());
+    themes::load(&data_dir(), &extras::get().theme);
     passcode::load();
     alerts::load(&data_dir());
     // Кэш картинок и видео зашифрован; всё, что лежит открытым (от прошлых сборок), стирается.
@@ -205,6 +207,15 @@ fn main() {
         settings::set_english(true);
         settings::set_accent(1);
         settings::set_font_size(18);
+    }
+    // CIEL_DEMO_THEME=файл: тема из файла в демо.
+    if let Some(path) = std::env::var_os("CIEL_DEMO_THEME").filter(|_| std::env::var_os("CIEL_DEMO").is_some()) {
+        let path = std::path::PathBuf::from(path);
+        if let (Some(name), Ok(bytes)) = (path.file_name().and_then(|n| n.to_str()), std::fs::read(&path))
+            && let Some(file) = themes::import(name, &bytes)
+        {
+            themes::activate(&file);
+        }
     }
     let accounts = if std::env::var_os("CIEL_DEMO").is_some() {
         accounts::Accounts::demo()

@@ -160,8 +160,8 @@ impl Cielgram {
             // Цветной акцент красит плитку значка; на выбранной (светлой) строке — сам значок.
             let (tile_bg, tile_ink) = match (theme::tinted(), on) {
                 (_, true) if theme::light() => (*tile, 0xffffff),
-                (true, false) => (theme::out_bg(), theme::OUT_FG),
-                (true, true) => (theme::OUT_FG, theme::out_bg()),
+                (true, false) => (theme::ACCENT, theme::ON_ACCENT),
+                (true, true) => (theme::ON_ACCENT, theme::ACCENT),
                 (false, false) => (*tile, 0xffffff),
                 (false, true) => (theme::OUT_FG, 0xffffff),
             };

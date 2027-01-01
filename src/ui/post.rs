@@ -54,7 +54,7 @@ pub(super) fn quote(q: Quoted, outgoing: bool, weak: &WeakEntity<Cielgram>) -> D
         .gap_2()
         .rounded(px(6.))
         .overflow_hidden()
-        .map(|d| if outgoing && theme::out_dark() { d.bg(c(theme::OUT_QUOTE)) } else { d.bg(c(ink).opacity(0.13)) })
+        .map(|d| if outgoing && theme::out_dark() && theme::plain() { d.bg(c(theme::OUT_QUOTE)) } else { d.bg(c(ink).opacity(0.13)) })
         .cursor_pointer()
         .ink(0x808080)
         .on_mouse_down(MouseButton::Left, move |_, _, cx| {

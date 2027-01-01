@@ -133,6 +133,7 @@ impl Cielgram {
             Invite::Chat(_) if preview.channel => (tf!("Канал, подписчиков: {n}", "Channel, subscribers: {n}"), tr("Подписаться", "Subscribe")),
             Invite::Chat(_) => (tf!("Группа, участников: {n}", "Group, members: {n}"), tr("Вступить", "Join")),
             Invite::Stickers(_) => (tf!("Набор стикеров: {n}", "Sticker set: {n}"), tr("Добавить", "Add")),
+            Invite::Theme(_) => (tr("Тема оформления", "Colour theme").to_string(), tr("Применить тему", "Apply theme")),
         };
         let card = mac::sheet(theme::DIALOG_SMALL)
             .child(div().text_center().font_weight(FontWeight::SEMIBOLD).child(preview.title))

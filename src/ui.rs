@@ -79,6 +79,7 @@ mod stories;
 mod story_post;
 mod ticks;
 mod toast;
+mod themes;
 pub(crate) mod touch;
 mod tweaks;
 mod translate;
@@ -225,6 +226,8 @@ fn photo_stem(label: &str) -> String {
 }
 
 pub struct Cielgram {
+    /// В «Цвете акцента» показаны все цвета.
+    themes_open: bool,
     accounts: accounts::Bar,
     /// Меню чата в списке: чей и где открыто.
     chat_menu: Option<(i64, Point<Pixels>)>,
@@ -807,6 +810,7 @@ impl Cielgram {
             apps: Default::default(),
             translations: Default::default(),
             extra: Default::default(),
+            themes_open: false,
             info: HashMap::new(),
             shared: Default::default(),
             shared_menu: None,
@@ -1436,6 +1440,7 @@ impl Cielgram {
                 cx.notify();
             }
             Event::Invite(preview) => self.invite = Some(*preview),
+            Event::ThemeFile { name, bytes } => self.use_theme(&name, &bytes, cx),
             // Вкладка стикеров спросит список наборов заново.
             Event::StickersChanged => self.sticker_tab.borrow_mut().reopen(),
             Event::Mentioned(list) => {
@@ -2798,6 +2803,9 @@ impl Cielgram {
         if let Some(p) = target {
             if photo {
                 self.open_photo(chat, id, window, cx);
+            } else if let Some(name) = self.media_info(key).map(|mi| mi.label.clone()).filter(|name| crate::themes::is_theme_file(name)) {
+                let (theme, question) = (p.clone(), tf!("Применить тему из файла «{name}»?", "Apply the theme from “{name}”?"));
+                self.ask_calm(question.into(), tr("Применить", "Apply"), move |this, _, cx| this.use_theme_file(theme.clone(), Some(name.clone()), cx), cx);
             } else {
                 open_path(&p);
             }
@@ -3438,6 +3446,8 @@ impl Cielgram {
         let ticks = (chat.last_out && chat.kind != ChatKind::Channel && self.myself != Some(id))
             .then(|| chat.top <= self.read_out.get(&id).copied().unwrap_or(chat.read_outbox));
         let badge_free = chat.unread == 0 && !chat.unread_mark && !self.mentions.contains(&chat.id);
+        // Тема из файла красит выбранную строку по-своему.
+        let (fg, sub, dim) = if active { (theme::ACTIVE_FG, theme::ACTIVE_SUB, theme::ACTIVE_SUB) } else { (theme::FG, theme::SUB, theme::DIALOG_TEXT) };
         // Строка во всю ширину колонки; выделение внутри неё с отступом, черта — под ним.
         div()
             .id(("chat", id as usize))
@@ -3486,12 +3496,12 @@ impl Cielgram {
                                     .items_center()
                                     .gap_1()
                                     .line_height(theme::text(17.))
-                                    .child(div().min_w_0().truncate().text_size(theme::text(theme::T_NAME)).font_weight(FontWeight::SEMIBOLD).text_color(c(theme::FG)).child(chat.name.clone()))
+                                    .child(div().min_w_0().truncate().text_size(theme::text(theme::T_NAME)).font_weight(FontWeight::SEMIBOLD).text_color(c(fg)).child(chat.name.clone()))
                                     .children(secret::lock(id))
-                                    .children(chat.muted.then(|| mac::icon(IconName::VolumeOff, 12., theme::SUB)))
+                                    .children(chat.muted.then(|| mac::icon(IconName::VolumeOff, 12., sub)))
                                     .child(div().flex_1())
-                                    .children(ticks.map(|read| mac::icon(if read { IconName::CheckCheck } else { IconName::Check }, 14., theme::SUB)))
-                                    .child(div().flex_none().text_size(theme::text(theme::T_TIME)).text_color(c(theme::SUB)).child(crate::days::in_list(chat.last_date, crate::days::now(), crate::model::local_offset_secs(), crate::settings::english()))),
+                                    .children(ticks.map(|read| mac::icon(if read { IconName::CheckCheck } else { IconName::Check }, 14., sub)))
+                                    .child(div().flex_none().text_size(theme::text(theme::T_TIME)).text_color(c(sub)).child(crate::days::in_list(chat.last_date, crate::days::now(), crate::model::local_offset_secs(), crate::settings::english()))),
                             )
                             .child(
                                 div()
@@ -3508,7 +3518,7 @@ impl Cielgram {
                                             .overflow_hidden()
                                             .line_clamp(lines)
                                             .text_ellipsis()
-                                            .text_color(c(theme::DIALOG_TEXT))
+                                            .text_color(c(dim))
                                             .child(preview),
                                     )
                                     .child(
@@ -3523,7 +3533,7 @@ impl Cielgram {
                                                 column::counter(if chat.unread > 0 { chat.unread.to_string() } else { "•".to_string() }, chat.muted)
                                             }))
                                             // Значок закрепления стоит там, где нет счётчика.
-                                            .children((chat.pinned && badge_free && !chat.app).then(|| mac::icon(IconName::Pin, 14., theme::SUB)))
+                                            .children((chat.pinned && badge_free && !chat.app).then(|| mac::icon(IconName::Pin, 14., sub)))
                                             .children(chat.app.then(|| self.row_app_button(id, cx))),
                                     ),
                             ),
@@ -5001,6 +5011,8 @@ fn media_block(m: &Msg, st: &MediaState, weak: &WeakEntity<Cielgram>) -> Option<
                 l.as_str()
             } else if st.busy.contains(&key) {
                 tr("скачивается…", "downloading…")
+            } else if done && crate::themes::is_theme_file(&mi.label) {
+                tr("Применить тему", "Apply theme")
             } else if done {
                 tr("Открыть", "Open")
             } else {
@@ -5624,6 +5636,7 @@ impl Render for Cielgram {
         div().relative().size_full().bg(c(theme::BACKDROP)).text_color(c(theme::FG))
         // Первым: колесо перехватывается раньше всех прочих слушателей.
         .child(motion::smooth_wheel())
+        .children(themes::paper())
         .child(motion::enter(body, ("screen", step), theme::SLIDE, move |el, t| el.opacity(if first { 1.0 } else { t })))
         .children(before_login.then(|| {
             div()
