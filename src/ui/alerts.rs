@@ -213,7 +213,7 @@ impl Cielgram {
         };
         let tone = if let Tone::Ringtone(id) = r.tone { Some(id) } else { None };
         self.want_tone(tone);
-        crate::tray::post(crate::tray::Note { account: crate::tray::account(), chat, title, sender: Some(name).filter(|n| !n.is_empty() && who != chat), text, silent: r.tone == Tone::None, tone });
+        crate::tray::post(crate::tray::Note { account: crate::tray::account(), chat, title, sender: Some(name).filter(|n| !n.is_empty() && who != chat), text, silent: r.tone == Tone::None, tone, answer: None });
     }
 
     // ---- число на значке ----

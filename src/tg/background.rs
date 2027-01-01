@@ -21,6 +21,10 @@ use crate::filters::Filters;
 use crate::lang::tr;
 use crate::model::{Chat, ChatKind, Event};
 use crate::notify::{Rules, Scope};
+use crate::tray::Answer;
+
+/// Ответ из окошка уведомления: чат и что написали.
+pub type Replies = tokio::sync::mpsc::UnboundedSender<(i64, Answer, String)>;
 
 /// Старше этого сообщение только считается: после долгого перерыва их приходит пачка.
 const FRESH: i64 = 120;
@@ -28,7 +32,9 @@ const FRESH: i64 = 120;
 pub enum Watch {
     /// Сколько непрочитанных в чатах со звуком.
     Unread(u32),
-    Message { id: i64, chat: String, text: String, silent: bool, tone: Option<i64> },
+    Message { id: i64, chat: String, text: String, silent: bool, tone: Option<i64>, answer: Option<Answer> },
+    /// Ответ из окошка не ушёл.
+    Unsent { id: i64, chat: String, error: String },
     /// Звонят: сигнала здесь нет, только уведомление. `call` отдают открывающему аккаунт.
     Ringing { user: i64, name: String, call: Call },
     /// Звонок кончился, так и не открытый.
@@ -121,7 +127,7 @@ struct Secret {
 impl Secret {
     /// Текст в уведомление не попадает: только то, что он есть.
     fn news(&mut self, event: Event, now: i64) -> Option<Watch> {
-        let about = |row: &crate::secret::Row, text: &str, silent| Watch::Message { id: row.chat.id, chat: row.chat.name.clone(), text: text.to_string(), silent, tone: None };
+        let about = |row: &crate::secret::Row, text: &str, silent| Watch::Message { id: row.chat.id, chat: row.chat.name.clone(), text: text.to_string(), silent, tone: None, answer: None };
         match event {
             Event::New(m) if !m.outgoing && m.service.is_none() && now - m.date < FRESH => {
                 let row = self.rows.as_ref()?.get(&m.chat_id).filter(|r| !r.chat.muted)?;
@@ -141,7 +147,8 @@ impl Secret {
 }
 
 /// Слушает аккаунт из папки `dir`. Поток кончается по `Stopper` или если аккаунт не открыть.
-pub fn watch(root: PathBuf, dir: PathBuf) -> (async_channel::Receiver<Watch>, Stopper) {
+pub fn watch(root: PathBuf, dir: PathBuf) -> (async_channel::Receiver<Watch>, Replies, Stopper) {
+    let (say, said) = tokio::sync::mpsc::unbounded_channel();
     let (tx, rx) = async_channel::unbounded();
     let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
     let (done_tx, done_rx) = std::sync::mpsc::channel();
@@ -150,16 +157,16 @@ pub fn watch(root: PathBuf, dir: PathBuf) -> (async_channel::Receiver<Watch>, St
         .spawn(move || {
             if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
                 // Ошибки не показываем: открытый аккаунт работает и без соседей.
-                rt.block_on(listen(root, dir, tx, stop_rx));
+                rt.block_on(listen(root, dir, tx, said, stop_rx));
                 drop(rt);
             }
             let _ = done_tx.send(());
         })
         .ok();
-    (rx, Stopper { stop: stop_tx, done: done_rx })
+    (rx, say, Stopper { stop: stop_tx, done: done_rx })
 }
 
-async fn listen(root: PathBuf, dir: PathBuf, tx: async_channel::Sender<Watch>, mut stop: tokio::sync::oneshot::Receiver<()>) {
+async fn listen(root: PathBuf, dir: PathBuf, tx: async_channel::Sender<Watch>, mut said: tokio::sync::mpsc::UnboundedReceiver<(i64, Answer, String)>, mut stop: tokio::sync::oneshot::Receiver<()>) {
     let session_file = dir.join(crate::accounts::SESSION);
     // Пустой файл сессии не создаём.
     if !session_file.is_file() {
@@ -218,10 +225,34 @@ async fn listen(root: PathBuf, dir: PathBuf, tx: async_channel::Sender<Watch>, m
     // Звук тем форумов, о которых уже спросили.
     let mut topics: HashMap<(i64, i32), Option<i32>> = HashMap::new();
     let gate = Arc::new(tokio::sync::Semaphore::new(2));
+    // Кому можно ответить из окошка: только тем, о ком уже сообщали.
+    let mut peers = HashMap::new();
     loop {
         tokio::select! {
             biased;
             _ = &mut stop => break,
+            Some((chat, answer, text)) = said.recv() => {
+                let error = match peers.get(&chat) {
+                    Some(peer) => {
+                        let message = super::formatted(&text).link_preview(true).reply_to(answer.to);
+                        match client.send_message(*peer, message).await {
+                            Ok(_) => {
+                                // Как в Telegram: ответил — значит прочитал.
+                                if !crate::ghost::get().reads.on || crate::ghost::get().reads_after_action() {
+                                    let _ = client.mark_as_read(*peer).await;
+                                }
+                                None
+                            }
+                            Err(e) => Some(e.to_string()),
+                        }
+                    }
+                    None => Some(tr("чат не найден", "chat not found").to_string()),
+                };
+                if let Some(error) = error {
+                    let name = counter.0.get(&chat).map(|c| c.name.clone()).unwrap_or_default();
+                    let _ = tx.send(Watch::Unsent { id: chat, chat: name, error }).await;
+                }
+            }
             Ok(event) = news.recv() => {
                 let before = secret.unread;
                 if let Some(told) = secret.news(event, now_secs()) {
@@ -266,7 +297,15 @@ async fn listen(root: PathBuf, dir: PathBuf, tx: async_channel::Sender<Watch>, m
                                     let manner = rules.manner(chat);
                                     let silent = manner.silent || super::is_silent(&m);
                                     let text = if manner.hidden { tr("Новое сообщение", "New message").to_string() } else if m.text().is_empty() { tr("Вложение", "Attachment").to_string() } else { m.text().chars().take(120).collect() };
-                                    let _ = tx.send(Watch::Message { id: chat, chat: name, text, silent, tone: manner.tone }).await;
+                                    // В канале отвечать нечем; без текста в окошке не видно, на что.
+                                    let mut answer = None;
+                                    if kind != ChatKind::Channel && !manner.hidden {
+                                        if let Ok(Some(peer)) = m.peer_ref().await {
+                                            peers.insert(chat, peer);
+                                            answer = Some(Answer { msg: m.id(), to: (kind == ChatKind::Group).then(|| m.id()) });
+                                        }
+                                    }
+                                    let _ = tx.send(Watch::Message { id: chat, chat: name, text, silent, tone: manner.tone, answer }).await;
                                     let path = avatars.join(format!("{chat}.jpg"));
                                     if let Some(peer) = m.peer().filter(|_| !path.is_file() && asked.insert(chat)) {
                                         let (client, peer, gate) = (client.clone(), peer.clone(), gate.clone());
@@ -376,7 +415,7 @@ mod tests {
         let port = proxy.local_addr().unwrap().port();
         let before = crate::settings::proxy();
         crate::settings::set_proxy(format!("tg://proxy?server=127.0.0.1&port={port}&secret=00112233445566778899aabbccddeeff"));
-        let (_events, stopper) = watch(root.clone(), root.clone());
+        let (_events, _say, stopper) = watch(root.clone(), root.clone());
         let started = std::time::Instant::now();
         let mut reached = false;
         while !reached && started.elapsed() < Duration::from_secs(20) {

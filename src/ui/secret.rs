@@ -115,7 +115,7 @@ impl Cielgram {
         }
         let name = self.chats.iter().find(|c| c.id == chat).map(|c| c.name.clone()).unwrap_or_default();
         let (title, text) = privacy::notification(privacy::on(), name, tr("Предлагает секретный чат", "Offers a secret chat").into());
-        crate::tray::post(crate::tray::Note { account: crate::tray::account(), chat, title, sender: None, text, silent: false, tone: None });
+        crate::tray::post(crate::tray::Note { account: crate::tray::account(), chat, title, sender: None, text, silent: false, tone: None, answer: None });
     }
 
     /// Фото собеседника годится и его секретным чатам.
