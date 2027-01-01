@@ -460,7 +460,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let screen = div().relative().size_full().bg(c(theme::BACKDROP));
+        let screen = div().relative().size_full().when(crate::themes::paper().is_none(), |d| d.bg(c(theme::BACKDROP)));
         if crate::passcode::locked() {
             return screen.child(self.lock_screen(window, cx));
         }

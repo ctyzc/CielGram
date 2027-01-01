@@ -1,7 +1,10 @@
 //! Темы в «Кастомизации»: карточки готовых и загруженных из файла, цвет акцента.
 //! Расставлено как в Telegram Desktop.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+};
 
 use super::touch::Touch as _;
 use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
@@ -161,18 +164,33 @@ fn row(title: &str, body: impl IntoElement) -> AnyElement {
         .into_any_element()
 }
 
-/// Фон окна под стеклом Liquid Glass: градиент и свечение в углу.
+/// Фон окна под стеклом Liquid Glass: градиент и свечение в углах.
+///
+/// Заранее нарисованная маленькая картинка, растянутая на окно. Слоями градиентов это считалось
+/// бы заново в каждом кадре для каждой точки: без видеокарты (виртуалка) процессор не успевал.
 pub(super) fn paper() -> Option<Div> {
     let p = themes::paper().filter(|_| !theme::night())?;
-    let full = || div().absolute().top_0().left_0().size_full();
-    let glow = |alpha: f32| Hsla::from(rgb(p.glow)).opacity(alpha);
-    Some(
-        full()
-            .bg(linear_gradient(180., linear_color_stop(rgb(p.top), 0.), linear_color_stop(rgb(p.bottom), 1.)))
-            .child(full().bg(linear_gradient(150., linear_color_stop(glow(p.strength), 0.), linear_color_stop(glow(0.), 0.65))))
-            .child(full().bg(linear_gradient(330., linear_color_stop(glow(p.strength * 0.6), 0.), linear_color_stop(glow(0.), 0.5)))),
-    )
+    Some(div().absolute().top_0().left_0().size_full().child(img(painted(p)).size_full().object_fit(ObjectFit::Fill)))
 }
+
+/// Картинка фона; рисуется один раз на каждый набор цветов.
+fn painted(p: glass::Paper) -> Arc<RenderImage> {
+    static DRAWN: Mutex<Vec<(glass::Paper, Arc<RenderImage>)>> = Mutex::new(Vec::new());
+    let mut drawn = DRAWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, picture)) = drawn.iter().find(|(of, _)| *of == p) {
+        return picture.clone();
+    }
+    let pixels = image::RgbaImage::from_fn(PAPER.0, PAPER.1, |x, y| {
+        let [r, g, b] = p.at((x as f32 + 0.5) / PAPER.0 as f32, (y as f32 + 0.5) / PAPER.1 as f32);
+        // GPUI ждёт байты в порядке BGRA.
+        image::Rgba([b, g, r, 255])
+    });
+    let picture = Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]));
+    drawn.push((p, picture.clone()));
+    picture
+}
+
+const PAPER: (u32, u32) = (256, 160);
 
 /// Читает файл темы, не принимая слишком большой.
 fn read_theme(path: &Path) -> Option<Vec<u8>> {
