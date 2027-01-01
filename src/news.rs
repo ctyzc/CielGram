@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Номер нынешних текстов.
-pub const ISSUE: u32 = 2;
+pub const ISSUE: u32 = 3;
 /// Где лежит номер последних показанных.
 const FILE: &str = "news.txt";
 
@@ -19,21 +19,21 @@ pub struct Item {
 
 pub const ITEMS: &[Item] = &[
     Item {
-        title: ("Видно, как качается обновление", "See the update downloading"),
-        text: ("В карточке обновления появилась полоска загрузки.", "The update card now has a progress bar."),
-    },
-    Item {
-        title: ("Обновление без окна установщика", "Updates without the installer window"),
+        title: ("Liquid Glass во всём интерфейсе", "Liquid Glass across the whole app"),
         text: (
-            "CielGram закроется, обновится и откроется сам.",
-            "CielGram closes, updates and opens again by itself.",
+            "Выключается в «Кастомизации». Прежняя цветная тема теперь называется «Аврора».",
+            "Turn it off in “Customisation”. The old colour theme is now called “Aurora”.",
         ),
     },
     Item {
-        title: ("Самолётики под значок", "Planes that match your icon"),
+        title: ("Стекло больше не тормозит", "Glass no longer lags"),
+        text: ("Liquid Glass стал быстрее в виртуалке.", "Liquid Glass is now faster in a virtual machine."),
+    },
+    Item {
+        title: ("Группы и чаты", "Groups and chats"),
         text: (
-            "В этом окне они теперь того же цвета, что и выбранный значок.",
-            "In this window they now have the colour of the icon you chose.",
+            "Группы с темами открываются на «Все». Щелчок по открытому чату листает вниз.",
+            "Groups with topics open on “All”. A click on the open chat scrolls down.",
         ),
     },
 ];
