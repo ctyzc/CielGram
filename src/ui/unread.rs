@@ -144,6 +144,12 @@ impl Cielgram {
         self.focused() || (crate::tg::demo_unread() && !self.peeking())
     }
 
+    /// Лента сменилась целиком: черта и ожидаемое продолжение были от прежней.
+    pub(super) fn forget_place(&mut self) {
+        self.reading.line = None;
+        self.reading.newer = None;
+    }
+
     /// Открывают чат: запоминаем, что в нём не прочитано.
     pub(super) fn want_unread(&mut self, chat: i64) {
         self.reading.line = None;
@@ -167,7 +173,8 @@ impl Cielgram {
         let Some((_, unread)) = self.reading.want.filter(|(c, _)| *c == chat) else { return };
         self.reading.want = None;
         let Some(msgs) = self.msgs.get(&chat) else { return };
-        let mut mark = self.reading.mark(chat);
+        // У группы с темами старая отметка не годится: темы читают и по отдельности.
+        let mut mark = if self.is_forum(chat) { 0 } else { self.reading.mark(chat) };
         if mark == 0 {
             // В секретном чате служебные строки в счёт не идут.
             let counted: Vec<Msg> = if crate::secret::is(chat) { msgs.iter().filter(|m| m.service.is_none()).cloned().collect() } else { Vec::new() };
@@ -308,7 +315,7 @@ impl Cielgram {
         if idle {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
-                this.update(cx, |this, _| this.flush_read()).ok();
+                this.update(cx, |this, cx| this.flush_read(cx)).ok();
             })
             .detach();
         }
@@ -316,9 +323,14 @@ impl Cielgram {
     }
 
     /// Отправляет накопленные отметки прочтения.
-    pub(super) fn flush_read(&mut self) {
-        for (chat, max_id) in self.reading.queued.drain() {
-            let _ = self.tg.cmds.send(Cmd::ReadUpTo { chat, max_id });
+    pub(super) fn flush_read(&mut self, cx: &mut Context<Self>) {
+        let queued: Vec<(i64, i32)> = self.reading.queued.drain().collect();
+        for (chat, max_id) in queued {
+            if self.is_forum(chat) {
+                self.read_in_all(chat, max_id, cx);
+            } else {
+                let _ = self.tg.cmds.send(Cmd::ReadUpTo { chat, max_id });
+            }
         }
     }
 

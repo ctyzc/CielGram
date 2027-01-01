@@ -407,7 +407,7 @@ impl Shell {
         if let Some((view, _)) = &self.view {
             let saved = view.update(cx, |view, cx| {
                 view.keep_draft(cx);
-                view.flush_read();
+                view.flush_read(cx);
                 view.close_mini_app();
                 view.close_apart(cx);
                 (std::mem::take(&mut view.drafts), std::mem::take(&mut view.forum.drafts))

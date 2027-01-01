@@ -1002,7 +1002,7 @@ impl Cielgram {
                         let reply_to = self.take_reply();
                         self.take_quote(reply_to);
                         self.dispatch(Cmd::Card(crate::cards::Request::Dice { chat, reply_to, emoji }));
-                        match self.open_topic(chat) {
+                        match self.draft_topic(chat) {
                             Some(topic) => self.drop_thread_draft(chat, topic),
                             None => self.sync_draft(chat, ""),
                         }
@@ -1011,7 +1011,7 @@ impl Cielgram {
                         let quote = self.take_quote(reply_to);
                         let _ = self.dispatch(Cmd::Send { chat, text, reply_to, quote, plain: false });
                         // Отправленное больше не черновик и на других устройствах.
-                        match self.open_topic(chat) {
+                        match self.draft_topic(chat) {
                             Some(topic) => self.drop_thread_draft(chat, topic),
                             None => self.sync_draft(chat, ""),
                         }
@@ -1312,7 +1312,9 @@ impl Cielgram {
             Event::TopicHistory { chat, topic, msgs, older } => {
                 // Ответ по теме, из которой уже ушли, не показываем.
                 if self.open_topic(chat) == Some(topic) {
+                    self.forum.from_topic = true;
                     self.on_event(Event::History { chat, msgs, older }, window, cx);
+                    self.forum.from_topic = false;
                     // Прочитано, только если тему видят: после обрыва связи она перечитывается и без хозяина.
                     if !older && self.selected == Some(chat) && self.focused() {
                         self.read_topic(chat);
@@ -1331,14 +1333,17 @@ impl Cielgram {
                         cx.notify();
                         return;
                     };
-                    // Сообщение из другой темы (поиск, ссылка, цитата): открываем её.
-                    if self.open_topic(chat) != Some(topic) {
-                        if self.selected != Some(chat) {
-                            return;
+                    // Во вкладке «Все» общая тема приходит вместе со всей группой, переключать нечего.
+                    if !(self.shows_all(chat) && topic == 1) {
+                        // Сообщение из другой темы (поиск, ссылка, цитата): открываем её.
+                        if self.open_topic(chat) != Some(topic) {
+                            if self.selected != Some(chat) {
+                                return;
+                            }
+                            self.switch_topic(chat, topic, window, cx);
                         }
-                        self.switch_topic(chat, topic, window, cx);
+                        msgs.retain(|m| crate::model::in_topic(m.topic, topic));
                     }
-                    msgs.retain(|m| crate::model::in_topic(m.topic, topic));
                 }
                 self.msgs.insert(chat, msgs);
                 self.restore(chat, false);
@@ -1469,8 +1474,8 @@ impl Cielgram {
                     self.folder = self.folder.min(self.folders.len()).max(self.home_folder());
                 }
             }
-            // В форуме закреп у каждой темы свой, его приносит `TopicPinned`.
-            Event::Pinned { chat, .. } if self.is_forum(chat) => {}
+            // В открытой теме форума закреп свой, его приносит `TopicPinned`.
+            Event::Pinned { chat, .. } if self.is_forum(chat) && self.threaded(chat) => {}
             Event::Pinned { chat, msg } => match msg {
                 Some(m) => {
                     self.pinned.insert(chat, m);
@@ -1546,7 +1551,7 @@ impl Cielgram {
             }
             Event::History { chat, msgs, older } => {
                 // Это переписка всей группы, а открыта одна ветка комментариев.
-                if self.comments.on(chat) {
+                if self.comments.on(chat) || (self.is_forum(chat) && self.threaded(chat) && !self.forum.from_topic) {
                     return;
                 }
                 if older {
@@ -1780,8 +1785,8 @@ impl Cielgram {
                 // Один и тот же ответ может прийти дважды: счётчик растёт только на новом.
                 if !self.msgs.get(&chat).is_some_and(|l| l.iter().any(|x| x.id == m.id)) {
                     let text = crate::tg::preview_text(&m);
-                    // Обычный чат читается тем, что побывало на экране; форум — целиком, как раньше.
-                    let seen = self.is_forum(chat) && self.selected == Some(chat) && self.focused() && self.topic_shows(&m);
+                    // Обычный чат читается тем, что побывало на экране; открытая тема — целиком, как раньше.
+                    let seen = self.is_forum(chat) && self.threaded(chat) && self.selected == Some(chat) && self.focused() && self.topic_shows(&m);
                     crate::model::bump_chat(&mut self.chats, chat, m.id, &text, m.date, m.outgoing, seen);
                     // У служебного события галочек нет.
                     if m.service.is_some() {
@@ -1810,7 +1815,8 @@ impl Cielgram {
                     return;
                 }
                 // Открытая тема, но окна не видно: счётчик темы нужен, чтобы потом снять его и у чата.
-                if self.threaded(chat) && !self.focused() {
+                // Во вкладке «Все» темы считаются всегда: снимает их то, что побывало на экране.
+                if (self.threaded(chat) && !self.focused()) || self.shows_all(chat) {
                     self.count_new(&m, cx);
                 }
                 let read_now = !m.outgoing && self.threaded(chat) && self.selected == Some(chat) && self.focused();
@@ -1916,7 +1922,7 @@ impl Cielgram {
                 }
                 // Список чатов: сразу берём предыдущее из открытой переписки, а верное спрашиваем у сервера.
                 for c in crate::model::lost_previews(&self.chats, chat, &ids) {
-                    let complete = self.synced.contains(&c) && !self.detached.contains(&c) && !self.threaded(c);
+                    let complete = self.synced.contains(&c) && !self.detached.contains(&c) && !self.threaded(c) && !self.is_forum(c);
                     let last = self.msgs.get(&c).filter(|_| complete).and_then(|l| l.iter().rev().find(|m| !m.deleted));
                     if let Some((top, text, date, out)) = last.map(|m| (m.id, crate::tg::preview_text(m), m.date, m.outgoing && m.service.is_none())) {
                         crate::model::set_preview(&mut self.chats, c, top, &text, date, out);
@@ -2044,7 +2050,7 @@ impl Cielgram {
         // Как в Telegram: ответил — значит прочитал. Призрак читает так, только если ему разрешили.
         let ghost = crate::ghost::get();
         if !ghost.reads.on || ghost.reads_after_action() {
-            let topic = self.msgs.get(&chat).and_then(|l| l.iter().find(|m| m.id == answer.msg)).map(|m| m.topic).filter(|t| *t > 0 && self.is_forum(chat));
+            let topic = self.topic_of_message(chat, answer.msg);
             self.send_cmd(Cmd::ReadNow { chat, topic, max_id: answer.msg });
         }
         cx.notify();
@@ -2096,7 +2102,7 @@ impl Cielgram {
         self.reading.release(chat);
         self.detached.remove(&chat);
         self.ready.remove(&chat);
-        if !self.threaded(chat) {
+        if !self.threaded(chat) && !self.is_forum(chat) {
             self.show_cached(chat, true);
             self.refresh_list(true, true, cx);
         }
@@ -2120,7 +2126,8 @@ impl Cielgram {
         self.loaded.insert(chat);
         self.ready.insert(chat);
         self.older_pending = None;
-        if !self.threaded(chat) {
+        // Кэш тему сообщения не хранит, поэтому группы с темами в него не кладутся.
+        if !self.threaded(chat) && !self.is_forum(chat) {
             crate::history_cache::save(chat, fresh);
         }
         self.apply_read(chat);
@@ -2157,7 +2164,7 @@ impl Cielgram {
 
     /// Кладёт хвост открытого чата в кэш.
     fn remember(&self, chat: i64) {
-        if self.synced.contains(&chat) && !self.detached.contains(&chat) && !self.threaded(chat) {
+        if self.synced.contains(&chat) && !self.detached.contains(&chat) && !self.threaded(chat) && !self.is_forum(chat) {
             if let Some(list) = self.msgs.get(&chat) {
                 crate::history_cache::save(chat, list);
             }
@@ -2295,11 +2302,11 @@ impl Cielgram {
         // Текст изменяемого сообщения черновиком не считается.
         self.keep_draft(cx);
         self.leave_topic();
-        // У форума своя лента у каждой темы: открывается список тем.
+        // Группа с темами открывается целиком, а в памяти могли остаться только новые сообщения.
         if self.is_forum(id) {
             self.msgs.remove(&id);
         }
-        let draft = self.drafts.get(id).to_string();
+        let draft = if self.is_forum(id) { self.thread_draft(id, 1) } else { self.drafts.get(id).to_string() };
         self.compose.update(cx, |s, cx| compose::put(s, draft, window, cx));
         self.selected = Some(id);
         // Упоминание в непрочитанном увидят, когда долистают; у форума отметки по экрану нет.
@@ -2455,6 +2462,14 @@ impl Cielgram {
 
     /// Проставляет «прочитано» у своих сообщений чата по последней известной отметке.
     fn apply_read(&mut self, chat: i64) {
+        // Во вкладке «Все» у каждой темы своя отметка.
+        if self.shows_all(chat) {
+            let marks = self.topic_read_outbox(chat);
+            for m in self.msgs.get_mut(&chat).into_iter().flatten() {
+                m.read = m.outgoing && marks.get(&m.topic.max(1)).is_some_and(|max| m.id <= *max);
+            }
+            return;
+        }
         let max = self.read_out.get(&chat).copied().unwrap_or(0);
         if let Some(list) = self.msgs.get_mut(&chat) {
             for m in list.iter_mut() {
@@ -3910,6 +3925,7 @@ impl Cielgram {
         let channel = self.chats.iter().find(|ch| ch.id == chat_open && ch.kind == ChatKind::Channel && !in_thread).map(|ch| privacy::chat_name(privacy::on(), ch));
         let chat_title = self.chats.iter().find(|ch| ch.id == chat_open).map(|ch| ch.name.clone()).unwrap_or_default();
         let replied: HashMap<i32, Msg> = self.replied.iter().filter(|((c, _), _)| *c == chat_open).map(|((_, id), m)| (*id, m.clone())).collect();
+        let topic_labels = self.topic_labels(chat_open);
         let line = self.reading.line.filter(|(c, _)| *c == chat_open && !in_thread).map(|(_, id)| id);
         let mark = self.reading.mark(chat_open);
         let detached = self.detached.contains(&chat_open);
@@ -3971,6 +3987,22 @@ impl Cielgram {
             let spaced = move |el: AnyElement| match day {
                 Some(day) => div().w_full().flex().flex_col().child(day_line(day)).child(spaced(el)).into_any_element(),
                 None => spaced(el),
+            };
+            // Общая лента группы с темами: над первым сообщением темы — её название.
+            let spaced = {
+                let label = topic_labels
+                    .get(&head.topic.max(1))
+                    .filter(|_| before.is_none_or(|b| b.topic.max(1) != head.topic.max(1)))
+                    .map(|t| {
+                        let (this, topic) = (this.clone(), t.id);
+                        forum::topic_label(t).on_click(move |_, window, cx| {
+                            this.update(cx, |this, cx| this.open_label(chat_open, topic, window, cx)).ok();
+                        })
+                    });
+                move |el: AnyElement| match label {
+                    Some(label) => div().w_full().flex().flex_col().child(div().flex().justify_center().py(px(4.)).child(label)).child(spaced(el)).into_any_element(),
+                    None => spaced(el),
+                }
             };
             let unread_above = line == Some(head.id);
             let spaced = move |el: AnyElement| {

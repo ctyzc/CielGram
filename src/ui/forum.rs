@@ -19,8 +19,12 @@ fn topic_name(hide: bool, t: &Topic) -> String {
 
 #[derive(Default)]
 pub(super) struct Forum {
-    /// Открытая тема: чат и номер темы.
+    /// Открытая тема: чат и номер темы. Без неё группа показана целиком — вкладка «Все».
     open: Option<(i64, i32)>,
+    /// Группа, в которой вместо ленты открыт список тем.
+    listing: Option<i64>,
+    /// История, которую кладём сейчас, — открытой темы, а не всей группы.
+    pub(super) from_topic: bool,
     topics: HashMap<i64, Vec<Topic>>,
     /// Недописанный текст по темам.
     pub(super) drafts: Drafts<(i64, i32)>,
@@ -56,22 +60,39 @@ impl Cielgram {
         self.forum.open.filter(|(c, _)| *c == chat).map(|(_, t)| t)
     }
 
-    /// В ленте чата не вся переписка, а одна её ветка: тема форума или комментарии к посту.
+    /// В ленте чата не вся переписка, а одна её ветка (тема форума или комментарии к посту)
+    /// или вместо ленты список тем.
     pub(super) fn threaded(&self, chat: i64) -> bool {
-        self.is_forum(chat) || self.comments.on(chat)
+        self.comments.on(chat) || (self.is_forum(chat) && (self.open_topic(chat).is_some() || self.shows_topics(chat)))
     }
 
     /// Вместо ленты показывается список тем.
     pub(super) fn shows_topics(&self, chat: i64) -> bool {
-        self.is_forum(chat) && self.open_topic(chat).is_none()
+        self.is_forum(chat) && self.forum.listing == Some(chat)
     }
 
-    /// Виден ли сейчас чату этот пришедший или найденный текст: в форуме — только своя тема.
+    /// Группа с темами показана целиком, вкладка «Все».
+    pub(super) fn shows_all(&self, chat: i64) -> bool {
+        self.is_forum(chat) && !self.threaded(chat)
+    }
+
+    /// Чей черновик в поле ввода, если не всего чата. Во вкладке «Все» пишут в общую тему.
+    pub(super) fn draft_topic(&self, chat: i64) -> Option<i32> {
+        if self.shows_topics(chat) {
+            return None;
+        }
+        self.open_topic(chat).or_else(|| self.is_forum(chat).then_some(1))
+    }
+
+    /// Виден ли сейчас чату этот пришедший или найденный текст: в открытой теме — только её.
     pub(super) fn topic_shows(&self, m: &Msg) -> bool {
         if let Some(thread) = self.comments.in_chat(m.chat_id) {
             return thread.shows(m);
         }
-        !self.is_forum(m.chat_id) || self.open_topic(m.chat_id).is_some_and(|t| in_topic(m.topic, t))
+        match self.open_topic(m.chat_id) {
+            Some(t) if self.is_forum(m.chat_id) => in_topic(m.topic, t),
+            _ => !self.shows_topics(m.chat_id),
+        }
     }
 
     /// Первое сообщение открытой темы: ответ на него и кладёт сообщение в тему.
@@ -88,7 +109,7 @@ impl Cielgram {
     pub(super) fn take_reply(&mut self) -> Option<i32> {
         let reply_to = self.reply.take().or_else(|| self.topic_root());
         if let Some(chat) = self.selected {
-            match self.open_topic(chat) {
+            match self.draft_topic(chat) {
                 Some(topic) => self.forum.sent.insert((chat, reply_to), topic),
                 None => self.forum.sent.remove(&(chat, reply_to)),
             };
@@ -107,7 +128,7 @@ impl Cielgram {
             return !self.msgs.get(&chat).is_some_and(|l| l.iter().any(|m| m.id == id));
         }
         let from = self.forum.sent.get(&(chat, reply_to)).copied();
-        if from.is_some() && from == self.open_topic(chat) && self.selected == Some(chat) {
+        if from.is_some() && from == self.draft_topic(chat) && self.selected == Some(chat) {
             return false;
         }
         // Писали в саму группу, а сейчас в ней открыты комментарии: текст ждёт в черновике группы.
@@ -131,8 +152,14 @@ impl Cielgram {
         }
         let cmd = match self.open_topic(chat) {
             Some(topic) if self.is_forum(chat) => Cmd::OpenTopic { chat, topic },
-            _ if self.is_forum(chat) => Cmd::Topics { chat },
-            _ => Cmd::OpenChat(chat),
+            _ if self.shows_topics(chat) => Cmd::Topics { chat },
+            _ => {
+                // Вкладкам и подписям тем в общей ленте нужен список тем.
+                if self.is_forum(chat) {
+                    let _ = self.tg.cmds.send(Cmd::Topics { chat });
+                }
+                Cmd::OpenChat(chat)
+            }
         };
         let _ = self.tg.cmds.send(cmd);
     }
@@ -145,7 +172,7 @@ impl Cielgram {
             return;
         }
         let text = self.compose.read(cx).value().to_string();
-        match self.open_topic(chat) {
+        match self.draft_topic(chat) {
             Some(topic) => self.save_topic_draft(chat, topic, &text),
             // В списке тем поля ввода нет, сохранять нечего.
             None if self.is_forum(chat) => {}
@@ -176,7 +203,7 @@ impl Cielgram {
         if !self.is_forum(chat) {
             return;
         }
-        let open = self.selected == Some(chat) && self.open_topic(chat) == Some(topic) && self.editing.is_none();
+        let open = self.selected == Some(chat) && self.draft_topic(chat) == Some(topic) && self.editing.is_none();
         if open {
             let typed = self.compose.read(cx).value().to_string();
             if let Some(text) = self.forum.drafts.remote((chat, topic), &text, &typed) {
@@ -206,7 +233,7 @@ impl Cielgram {
             return false;
         }
         let draft = match self.selected {
-            Some(chat) => match self.open_topic(chat) {
+            Some(chat) => match self.draft_topic(chat) {
                 Some(topic) => self.thread_draft(chat, topic),
                 None => self.drafts.get(chat).to_string(),
             },
@@ -229,12 +256,12 @@ impl Cielgram {
         if self.editing.is_some() || self.comments.on(chat) || self.shows_topics(chat) {
             return;
         }
-        let topic = self.open_topic(chat);
+        let topic = self.draft_topic(chat);
         let typed = self.compose.read(cx).value().to_string();
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(std::time::Duration::from_secs(3)).await;
             this.update(cx, |this, cx| {
-                let same = this.selected == Some(chat) && this.open_topic(chat) == topic && !this.comments.on(chat);
+                let same = this.selected == Some(chat) && this.draft_topic(chat) == topic && !this.comments.on(chat);
                 if same && this.editing.is_none() && *this.compose.read(cx).value() == *typed {
                     this.keep_draft(cx);
                 }
@@ -244,10 +271,14 @@ impl Cielgram {
         .detach();
     }
 
-    /// Чат открыт заново: тема не выбрана, комментарии закрыты.
+    /// Чат открыт заново: тема не выбрана, список тем и комментарии закрыты.
     pub(super) fn leave_topic(&mut self) {
         self.drop_comments();
-        self.forum.open = None;
+        // Оставшееся от темы — не вся переписка группы.
+        if let Some((chat, _)) = self.forum.open.take() {
+            self.msgs.remove(&chat);
+        }
+        self.forum.listing = None;
     }
 
     fn clear_pane(&mut self, chat: i64, cx: &mut Context<Self>) {
@@ -257,6 +288,7 @@ impl Cielgram {
         self.exhausted.remove(&chat);
         self.pinned.remove(&chat);
         self.older_pending = None;
+        self.forget_place();
         self.search_open = false;
         self.results = None;
         self.picked.set(None);
@@ -270,6 +302,7 @@ impl Cielgram {
     /// Ставит на экран другую тему, пока пустую: её сообщения кладёт или просит вызвавший.
     pub(super) fn switch_topic(&mut self, chat: i64, topic: i32, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_draft(cx);
+        self.forum.listing = None;
         self.forum.open = Some((chat, topic));
         self.clear_pane(chat, cx);
         let draft = self.thread_draft(chat, topic);
@@ -310,11 +343,56 @@ impl Cielgram {
     fn back_to_topics(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_draft(cx);
         self.forum.open = None;
+        self.forum.listing = Some(chat);
         self.clear_pane(chat, cx);
         self.compose.update(cx, |s, cx| super::compose::put(s, "", window, cx));
         // Список перечитывается: счётчики и последние сообщения могли измениться.
         self.reload(chat);
         cx.notify();
+    }
+
+    /// Вся группа одной лентой: из темы или из списка тем.
+    fn show_all(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_draft(cx);
+        self.forum.open = None;
+        self.forum.listing = None;
+        self.clear_pane(chat, cx);
+        let draft = self.thread_draft(chat, 1);
+        self.compose.update(cx, |s, cx| super::compose::put(s, draft, window, cx));
+        self.want_unread(chat);
+        self.reload(chat);
+        cx.notify();
+    }
+
+    /// Сообщения из общей ленты группы прочитаны до `max_id`: Telegram отмечает это по темам.
+    pub(super) fn read_in_all(&mut self, chat: i64, max_id: i32, cx: &mut Context<Self>) {
+        if crate::ghost::reads() {
+            return;
+        }
+        let mut upto: HashMap<i32, i32> = HashMap::new();
+        for m in self.msgs.get(&chat).into_iter().flatten().filter(|m| m.id > 0 && m.id <= max_id && !crate::migrated::is_old(m.id)) {
+            let top = upto.entry(m.topic.max(1)).or_insert(0);
+            *top = (*top).max(m.id);
+        }
+        let mut sent = false;
+        for (topic, id) in upto {
+            let known = self.forum.topics.get(&chat).and_then(|l| l.iter().find(|t| t.id == topic));
+            if known.is_some_and(|t| t.unread == 0) || self.forum.seen.get(&(chat, topic)).is_some_and(|seen| *seen >= id) {
+                continue;
+            }
+            self.forum.seen.insert((chat, topic), id);
+            if known.is_some_and(|t| t.top <= id) {
+                if let Some(t) = self.forum.topics.get_mut(&chat).and_then(|l| l.iter_mut().find(|t| t.id == topic)) {
+                    t.unread = 0;
+                }
+            }
+            let _ = self.tg.cmds.send(Cmd::ReadTopic { chat, topic, max_id: id });
+            sent = true;
+        }
+        // Сколько осталось в темах, прочитанных не до конца, знает только сервер.
+        if sent {
+            self.topics_stale(chat, cx);
+        }
     }
 
     /// Снимает счётчик темы и вычитает его из счётчика чата. Возвращает, было ли что снимать.
@@ -410,6 +488,11 @@ impl Cielgram {
         }
         let outbox = list.iter().find(|t| Some(t.id) == open).map(|t| t.read_outbox);
         self.forum.topics.insert(chat, list);
+        // Подписи тем и галочки в общей ленте берутся из этого списка.
+        if self.selected == Some(chat) && self.shows_all(chat) {
+            self.apply_read(chat);
+            self.refresh_list(false, false, cx);
+        }
         if let (Some(topic), Some(max)) = (open, outbox) {
             self.topic_outbox(chat, topic, max, cx);
             if self.focused() && self.ready.contains(&chat) {
@@ -435,6 +518,9 @@ impl Cielgram {
             *e = (*e).max(max);
             self.apply_read(chat);
             self.refresh_list(false, false, cx);
+        } else if self.selected == Some(chat) && self.shows_all(chat) {
+            self.apply_read(chat);
+            self.refresh_list(false, false, cx);
         }
     }
 
@@ -450,6 +536,31 @@ impl Cielgram {
             // Прочитана часть темы: сколько осталось, знает только сервер.
             self.topics_stale(chat, cx);
         }
+    }
+
+    /// В какой теме отметить прочитанным сообщение `id`: в открытой, а во вкладке «Все» — в его.
+    pub(super) fn topic_of_message(&self, chat: i64, id: i32) -> Option<i32> {
+        if !self.is_forum(chat) {
+            return None;
+        }
+        self.open_topic(chat).or_else(|| self.msgs.get(&chat)?.iter().find(|m| m.id == id).map(|m| m.topic.max(1)))
+    }
+
+    /// До какого моего сообщения тему прочитали собеседники.
+    pub(super) fn topic_read_outbox(&self, chat: i64) -> HashMap<i32, i32> {
+        self.forum.topics.get(&chat).into_iter().flatten().map(|t| (t.id, t.read_outbox)).collect()
+    }
+
+    /// Значки и названия тем для подписей в общей ленте.
+    pub(super) fn topic_labels(&self, chat: i64) -> HashMap<i32, Topic> {
+        if !self.shows_all(chat) {
+            return HashMap::new();
+        }
+        self.forum.topics.get(&chat).into_iter().flatten().map(|t| (t.id, t.clone())).collect()
+    }
+
+    pub(super) fn open_label(&mut self, chat: i64, topic: i32, window: &mut Window, cx: &mut Context<Self>) {
+        self.enter_topic(chat, topic, window, cx);
     }
 
     /// Молчать ли о сообщении. Звук незнакомой темы сначала спрашиваем и до ответа молчим.
@@ -529,7 +640,7 @@ impl Cielgram {
     }
 
     pub(super) fn enter_rang(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(topic) = self.forum.rang.remove(&chat).filter(|_| self.shows_topics(chat)) {
+        if let Some(topic) = self.forum.rang.remove(&chat).filter(|_| self.is_forum(chat) && self.open_topic(chat) != Some(1)) {
             self.enter_topic(chat, topic, window, cx);
         }
     }
@@ -554,10 +665,13 @@ impl Cielgram {
         if self.comments.on(chat) || !self.is_forum(chat) || self.settings_open || self.info_open {
             return None;
         }
-        let open = self.open_topic(chat)?;
+        if self.shows_topics(chat) {
+            return None;
+        }
+        let open = self.open_topic(chat);
         let tab = |id: i32, on: bool| {
             div()
-                .id(("topic-tab", id as usize))
+                .id(("topic-tab", (id + 1) as usize))
                 .flex_none()
                 .h_full()
                 .relative()
@@ -570,12 +684,19 @@ impl Cielgram {
                 .sense()
                 .when(on, |d| d.child(div().absolute().bottom_0().left(px(7.)).right(px(7.)).h(px(2.)).rounded_full().bg(c(theme::FG))))
         };
-        let all = tab(0, false)
+        // Первая кнопка открывает список тем, за ней — вся группа одной лентой.
+        let list = tab(-1, false)
             .child(mac::icon(IconName::PanelLeft, 17., theme::SUB))
-            .child(touch::tinted(theme::SUB, theme::FG, tr("Все", "All")))
             .on_click(cx.listener(move |this, _, window, cx| this.back_to_topics(chat, window, cx)));
+        let all = tab(0, open.is_none())
+            .child(touch::tinted(if open.is_none() { theme::FG } else { theme::SUB }, theme::FG, tr("Все", "All")))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if this.open_topic(chat).is_some() {
+                    this.show_all(chat, window, cx);
+                }
+            }));
         let tabs = self.forum.topics.get(&chat).into_iter().flatten().map(|t| {
-            let (id, on) = (t.id, t.id == open);
+            let (id, on) = (t.id, Some(t.id) == open);
             let quiet = self.topic_quiet(chat, t.quiet);
             tab(id, on)
                 .child(topic_icon(t, 18.))
@@ -591,7 +712,7 @@ impl Cielgram {
         Some(
             div().pb(px(theme::TOPIC_TABS - theme::CAPSULE)).px_3().child(
                 mac::capsule().h(px(theme::CAPSULE)).px(px(8.)).overflow_hidden().text_size(theme::text(theme::T_BODY)).child(
-                    div().id("topic-tabs").size_full().flex().overflow_x_scroll().track_scroll(&self.forum.tabs).child(all).children(tabs),
+                    div().id("topic-tabs").size_full().flex().overflow_x_scroll().track_scroll(&self.forum.tabs).child(list).child(all).children(tabs),
                 ),
             ),
         )
@@ -607,7 +728,21 @@ impl Cielgram {
             Some(list) => {
                 let last = list.len() - 1;
                 let rows: Vec<AnyElement> = list.iter().enumerate().map(|(i, t)| self.topic_row(chat, t, i == last, cx)).collect();
-                div().w_full().max_w(px(theme::PROFILE_COLUMN)).p(px(4.)).rounded(px(theme::R_CARD)).bg(c(theme::PANEL)).children(rows)
+                let all = div()
+                    .id("topics-all")
+                    .h(theme::text(40.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(theme::R_SELECTED + 3.))
+                    .cursor_pointer()
+                    .text_size(theme::text(theme::T_BODY))
+                    .text_color(c(theme::FG))
+                    .wash(c(theme::DIALOG_OVER))
+                    .child(tr("Все сообщения", "All messages"))
+                    .on_click(cx.listener(move |this, _, window, cx| this.show_all(chat, window, cx)));
+                div().w_full().max_w(px(theme::PROFILE_COLUMN)).p(px(4.)).rounded(px(theme::R_CARD)).bg(c(theme::PANEL)).child(all).children(rows)
             }
         };
         div()
@@ -693,6 +828,20 @@ impl Cielgram {
             )
             .into_any_element()
     }
+}
+
+/// Подпись над первым сообщением темы в общей ленте.
+pub(super) fn topic_label(t: &Topic) -> Stateful<Div> {
+    div()
+        .id(("topic-label", t.id as usize))
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .cursor_pointer()
+        .text_size(theme::text(theme::T_TIME))
+        .text_color(c(theme::SUB))
+        .child(topic_icon(t, 15.))
+        .child(div().max_w(px(260.)).truncate().child(topic_name(privacy::on(), t)))
 }
 
 /// Значок темы: первая буква на её цвете, у общей — решётка.
