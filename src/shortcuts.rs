@@ -77,6 +77,12 @@ fn same(a: &Path, b: &Path) -> bool {
     a.as_os_str().to_string_lossy().to_lowercase() == b.as_os_str().to_string_lossy().to_lowercase()
 }
 
+/// Тот же файл программы, даже если один путь записан короткими именами (`RUNNER~1`).
+fn same_program(a: &Path, exe: &Path) -> bool {
+    let lower = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    same(a, exe) || (lower(a) == lower(exe) && matches!((a.canonicalize(), exe.canonicalize()), (Ok(a), Ok(b)) if a == b))
+}
+
 /// Один ярлык: если он ведёт на эту программу, получает значок из `file` или её собственный.
 /// Значок, выбранный руками (не из наших в `own`), остаётся. `true` — ярлык переписан.
 unsafe fn one(path: &Path, exe: &Path, own: &Path, file: Option<&Path>) -> Result<bool> {
@@ -88,14 +94,14 @@ unsafe fn one(path: &Path, exe: &Path, own: &Path, file: Option<&Path>) -> Resul
         let mut buffer = [0u16; 1024];
         let mut found = WIN32_FIND_DATAW::default();
         link.GetPath(&mut buffer, &mut found, 0)?;
-        if !same(&text(&buffer), exe) {
+        if !same_program(&text(&buffer), exe) {
             return Ok(false);
         }
         buffer.fill(0);
         let mut index = 0;
         link.GetIconLocation(&mut buffer, &mut index)?;
         let now = text(&buffer);
-        let usual = now.as_os_str().is_empty() || same(&now, exe);
+        let usual = now.as_os_str().is_empty() || same_program(&now, exe);
         let ours = now.parent().is_some_and(|folder| same(folder, own));
         if index != 0 || !(usual || ours) || file.map_or(usual, |f| same(f, &now)) {
             return Ok(false);
