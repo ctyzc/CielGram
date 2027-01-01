@@ -54,6 +54,7 @@ mod markup;
 mod days;
 mod model;
 mod msg_search;
+mod news;
 mod notify;
 mod options;
 mod appicon;
@@ -156,6 +157,12 @@ fn main() {
         shell_link::ask(link);
     }
     ui::launched();
+    // «Что нового»: до того, как в папку данных что-то запишут.
+    if std::env::var_os("CIEL_DEMO").is_none() {
+        news::launched(&data_dir());
+    } else if std::env::var_os("CIEL_DEMO_NEWS").is_some() {
+        news::demo();
+    }
     // Настройки нужны раньше сети: режим призрака должен действовать с первого запроса.
     settings::load(&data_dir());
     extras::load(&data_dir());
