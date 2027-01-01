@@ -2019,7 +2019,22 @@ impl Cielgram {
         };
         let (name, body) = privacy::notification(privacy::on(), name, body);
         self.want_tone(manner.tone);
-        crate::tray::post(crate::tray::Note { account: crate::tray::account(), chat, title: name, sender, text: body, silent, tone: manner.tone });
+        let group = self.chats.iter().any(|c| c.id == chat && c.kind == ChatKind::Group);
+        let answerable = m.id > 0 && m.service.is_none() && !manner.hidden && !crate::secret::is(chat) && !privacy::on() && self.can_write(chat);
+        let answer = answerable.then(|| crate::tray::Answer { msg: m.id, to: group.then_some(m.id) });
+        crate::tray::post(crate::tray::Note { account: crate::tray::account(), chat, title: name, sender, text: body, silent, tone: manner.tone, answer });
+    }
+
+    /// Отправляет набранное в окошке уведомления, не открывая чат.
+    fn reply_from_popup(&mut self, chat: i64, answer: crate::tray::Answer, text: String, cx: &mut Context<Self>) {
+        self.dispatch(Cmd::Send { chat, text, reply_to: answer.to, quote: None, plain: false });
+        // Как в Telegram: ответил — значит прочитал. Призрак читает так, только если ему разрешили.
+        let ghost = crate::ghost::get();
+        if !ghost.reads.on || ghost.reads_after_action() {
+            let topic = self.msgs.get(&chat).and_then(|l| l.iter().find(|m| m.id == answer.msg)).map(|m| m.topic).filter(|t| *t > 0 && self.is_forum(chat));
+            self.send_cmd(Cmd::ReadNow { chat, topic, max_id: answer.msg });
+        }
+        cx.notify();
     }
 
     fn open_notified(&mut self, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
