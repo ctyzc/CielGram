@@ -214,9 +214,11 @@ pub(super) const ITEMS: &[Item] = &[
     item(CIEL, HERE, "Окно шире", "Wider window", "мини-приложения mini apps"),
 
     // Кастомизация
-    item(CUSTOM, HERE, "Тема", "Theme", "тёмная светлая ночная dark light"),
-    item(CUSTOM, HERE, "Цвет окна", "Window colour", "графит чёрный синий"),
+    item(CUSTOM, HERE, "Тема", "Theme", "тёмная светлая ночная классика синяя чёрная графит стекло ciel dark light night tinted liquid glass"),
+    item(CUSTOM, HERE, "Загрузить тему из файла", "Load a theme from a file", "tdesktop палитра своя кастомная palette custom"),
+    item(CUSTOM, HERE, "Светлая и тёмная как в Windows", "Light and dark as in Windows", "тема авто ночной режим"),
     item(CUSTOM, HERE, "Цвет акцента", "Accent colour", "color"),
+    item(CUSTOM, HERE, "Цвет акцента из Windows", "Accent colour from Windows", "системный system"),
     item(CUSTOM, HERE, "Размер шрифта", "Font size", "текст крупнее мельче масштаб"),
     item(CUSTOM, HERE, "Фон переписки", "Chat background", "обои wallpaper картинка"),
     item(CUSTOM, HERE, "Плотность", "Density", "список чатов компактный"),
@@ -453,6 +455,7 @@ mod tests {
             include_str!("alerts.rs"),
             include_str!("extras.rs"),
             include_str!("look.rs"),
+            include_str!("themes.rs"),
             include_str!("ghost_view.rs"),
             include_str!("safety.rs"),
             include_str!("folders.rs"),

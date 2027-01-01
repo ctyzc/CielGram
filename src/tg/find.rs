@@ -191,9 +191,32 @@ async fn run_one(client: &Client, tx: &Tx, refs: &Refs, cmd: Cmd) -> anyhow::Res
             client.invoke(&tl::functions::messages::InstallStickerSet { stickerset: by_name(name.clone()), archived: false }).await?;
             let _ = tx.send(Event::StickersChanged).await;
         }
+        Cmd::CheckInvite(Invite::Theme(slug)) => {
+            let tl::enums::Theme::Theme(theme) = client.invoke(&theme_by(slug.clone())).await?;
+            let preview = Preview { link: Invite::Theme(slug), title: theme.title, count: 0, channel: false };
+            let _ = tx.send(Event::Invite(Box::new(preview))).await;
+        }
+        Cmd::AcceptInvite(Invite::Theme(slug)) => {
+            let tl::enums::Theme::Theme(theme) = client.invoke(&theme_by(slug)).await?;
+            let Some(tl::enums::Document::Document(d)) = theme.document else {
+                anyhow::bail!(tr("В этой теме нет файла для компьютера", "This theme has no desktop file"));
+            };
+            anyhow::ensure!(d.size >= 0 && d.size as u64 <= crate::themes::MAX_FILE, tr("Файл темы слишком большой", "The theme file is too large"));
+            let mut parts = client.iter_download(&super::stickers::document(d));
+            let mut bytes = Vec::new();
+            while let Some(part) = parts.next().await? {
+                bytes.extend_from_slice(&part);
+                anyhow::ensure!(bytes.len() as u64 <= crate::themes::MAX_FILE, tr("Файл темы слишком большой", "The theme file is too large"));
+            }
+            let _ = tx.send(Event::ThemeFile { name: theme.title, bytes }).await;
+        }
         _ => {}
     }
     Ok(())
+}
+
+fn theme_by(slug: String) -> tl::functions::account::GetTheme {
+    tl::functions::account::GetTheme { format: "tdesktop".into(), theme: tl::types::InputThemeSlug { slug }.into() }
 }
 
 fn by_name(short_name: String) -> tl::enums::InputStickerSet {

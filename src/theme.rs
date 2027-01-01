@@ -5,7 +5,7 @@
 #![allow(dead_code)]
 
 use std::{
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
     time::Duration,
 };
 
@@ -14,7 +14,78 @@ use gpui_kit::{Hsla, Rems, Rgba, hsla, rems, rgb};
 use crate::extras::{Look, Tone};
 
 pub fn c(hex: u32) -> Hsla {
-    Hsla::from(Rgba::from(rgb(if light() { bright(hex) } else { toned(hex, crate::extras::tone()) })))
+    // Стекло Liquid Glass: сквозь такие цвета виден фон окна.
+    if !night()
+        && let Some((tone, alpha)) = crate::themes::see_through(hex)
+    {
+        return Hsla::from(Rgba::from(rgb(tone))).opacity(alpha);
+    }
+    Hsla::from(Rgba::from(rgb(shade(hex))))
+}
+
+/// Какой цвет на самом деле рисуется вместо `hex` при выбранной теме и акценте.
+pub fn shade(hex: u32) -> u32 {
+    let custom = !night();
+    if let Some(color) = custom.then(|| crate::themes::color(hex)).flatten() {
+        return color;
+    }
+    if let Some(color) = tint(hex) {
+        return color;
+    }
+    if light() { bright(hex) } else { toned(hex, crate::extras::tone()) }
+}
+
+/// Цветной акцент красит и то, что в графите белое: счётчики, выбранный раздел, переключатели.
+fn tint(hex: u32) -> Option<u32> {
+    if !matches!(hex, ACCENT | ACCENT_CELL | ON_ACCENT | SWITCH_ON) || crate::themes::on() {
+        return None;
+    }
+    let strong = strong()?;
+    Some(if hex == ON_ACCENT { crate::themes::ink(strong) } else { strong })
+}
+
+/// Насыщенный цвет выбранного акцента; `None` — графит и белый.
+fn strong() -> Option<u32> {
+    match crate::settings::accent() {
+        i @ 1..=5 => Some(STRONG[usize::from(i) - 1]),
+        CUSTOM_ACCENT => Some(crate::extras::accent_color()),
+        SYSTEM_ACCENT => Some(system_accent()),
+        _ => None,
+    }
+}
+
+/// Насыщенные цвета для `ACCENTS[1..=5]`.
+const STRONG: [u32; 5] = [0x4d82bc, 0x4f9148, 0x8a70c4, 0xb8722f, 0xbd5a7b];
+/// Номера акцента сверх `ACCENTS`: свой цвет и цвет из настроек Windows.
+pub const CUSTOM_ACCENT: u8 = 100;
+pub const SYSTEM_ACCENT: u8 = 101;
+/// Цвета на выбор в «своём».
+pub const HUES: [u32; 18] = [
+    0x5288c1, 0x3390ec, 0x74bce0, 0x2ea6a6, 0x4f9148, 0x7a9a3c, 0x9a8452, 0xc9a227, 0xd17c3a, 0xa05a4c, 0xd0443e, 0xc4486b, 0xa46485, 0xa05cc0, 0x907abd, 0x6c63d2, 0x6e7c96, 0x555b66,
+];
+
+/// Цвет акцента Windows; 0 — ещё не спрашивали.
+static WINDOWS_ACCENT: AtomicU32 = AtomicU32::new(0);
+
+pub fn system_accent() -> u32 {
+    match WINDOWS_ACCENT.load(Ordering::Relaxed) {
+        0 => read_system_accent(),
+        color => color,
+    }
+}
+
+/// Спрашивает Windows заново. Не узнали — обычный голубой.
+pub fn read_system_accent() -> u32 {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (key, name) = (wide(r"Software\Microsoft\Windows\DWM"), wide("AccentColor"));
+    let (mut value, mut size) = (0u32, 4u32);
+    // SAFETY: строки оканчиваются нулём, а под значение отведено `size` байт.
+    let done = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&raw mut value).cast(), &mut size) };
+    // Хранится как ABGR.
+    let color = if done == 0 { (value.swap_bytes() >> 8).max(1) } else { STRONG[0] };
+    WINDOWS_ACCENT.store(color, Ordering::Relaxed);
+    color
 }
 
 /// Как Windows показывает свои окна; спрашивается, когда вид выбран «как в системе».
@@ -31,6 +102,11 @@ pub fn system_is(light: bool) -> bool {
 }
 
 pub fn light() -> bool {
+    if !NIGHT.get()
+        && let Some(light) = crate::themes::light()
+    {
+        return light;
+    }
     !NIGHT.get()
         && match crate::extras::look() {
             Look::Dark => false,
@@ -69,7 +145,7 @@ pub fn over(hex: u32) -> u32 {
 /// Светлая палитра. Как и в `toned`, цвет узнаётся по значению в графите;
 /// чего здесь нет (фото, аватарки, цветные кнопки), то остаётся как есть.
 fn bright(hex: u32) -> u32 {
-    const DAY: [(u32, u32); 33] = [
+    const DAY: [(u32, u32); 40] = [
         (BACKDROP, 0xffffff),
         (PANEL, 0xf5f5f7),
         (COMPOSE, 0xf2f2f4),
@@ -102,6 +178,13 @@ fn bright(hex: u32) -> u32 {
         (RED, 0xd23b3b),
         (RING_SEEN, 0xc3c3c9),
         (BOT_BUTTON, 0xdfdfe4),
+        (ACTIVE_FG, 0x141416),
+        (ACTIVE_SUB, 0x6d6d73),
+        (DIALOG_TEXT, 0x6d6d73),
+        (OUT_TEXT, 0x141416),
+        (OUT_SUB, 0x6d6d73),
+        (MENU_TEXT, 0x141416),
+        (MENU_HINT, 0x8a8a90),
         (0xf5f6f9, 0xe3e5ea), // белый акцент: на белом фоне его не было бы видно
     ];
     DAY.iter().find(|(graphite, _)| *graphite == hex).map_or(hex, |(_, day)| *day)
@@ -148,7 +231,15 @@ pub const FG: u32 = 0xe4e4e4;
 pub const SUB: u32 = 0xadadad;
 pub const DIALOG_OVER: u32 = 0x222222; // наведение на строку
 pub const DIALOG_ACTIVE: u32 = 0x393939; // выбранный чат и выбранный вариант
-pub const DIALOG_TEXT: u32 = 0xadadad;
+// Почти те же, что `SUB` и `FG`, но темы красят их по-своему, поэтому значения разные.
+pub const DIALOG_TEXT: u32 = 0xadadae;
+pub const ACTIVE_FG: u32 = 0xe4e4e6; // имя в выбранной строке
+pub const ACTIVE_SUB: u32 = 0xadadaf; // остальной её текст
+pub const OUT_TEXT: u32 = 0xe4e4e7; // текст своего сообщения
+pub const OUT_SUB: u32 = 0xadadb0; // время в нём
+pub const READ_TICK: u32 = 0x5eb5f6; // галочки прочитанного, когда их красит тема
+pub const LINK_IN: u32 = 0x7ab3fe; // ссылки, когда их красит тема
+pub const LINK_OUT: u32 = 0x7ab3fd;
 pub const IN_BG: u32 = 0x222223; // входящий пузырь; на шаг от DIALOG_OVER, чтобы различать в палитрах
 /// Свой пузырь на графитовом акценте и цитата внутри него.
 pub const OUT_GRAPHITE: u32 = 0x3e3e3e;
@@ -168,7 +259,7 @@ pub const MENU_OVER: u32 = 0x353535;
 /// Цвета своих сообщений и включённых кнопок: фон, мелкий текст на нём, основной текст.
 /// Первый — графит, как в macOS; остальные светлые, с тёмным текстом.
 pub const ACCENTS: [(u32, u32, u32); 7] = [
-    (OUT_GRAPHITE, SUB, FG), // графит
+    (OUT_GRAPHITE, OUT_SUB, OUT_TEXT), // графит
     (0xcfe3ff, 0x54657d, OUT_FG), // голубой
     (0xd3f2d0, 0x56704f, OUT_FG), // зелёный
     (0xe6dcff, 0x665c80, OUT_FG), // сиреневый
@@ -177,8 +268,21 @@ pub const ACCENTS: [(u32, u32, u32); 7] = [
     (0xf5f6f9, 0x6e6f72, OUT_FG), // белый
 ];
 
+/// Свой пузырь: фон, мелкий текст на нём и основной текст.
 fn accent() -> (u32, u32, u32) {
-    ACCENTS.get(usize::from(crate::settings::accent())).copied().unwrap_or(ACCENTS[0])
+    if crate::themes::on() && !night() {
+        return ACCENTS[0];
+    }
+    match crate::settings::accent() {
+        CUSTOM_ACCENT => painted(crate::extras::accent_color()),
+        SYSTEM_ACCENT => painted(system_accent()),
+        i => ACCENTS.get(usize::from(i)).copied().unwrap_or(ACCENTS[0]),
+    }
+}
+/// Пузырь своего цвета: текст белый или тёмный, что читается.
+fn painted(color: u32) -> (u32, u32, u32) {
+    let ink = crate::themes::ink(color);
+    (color, crate::themes::mix(color, ink, 0.78), ink)
 }
 pub fn out_bg() -> u32 {
     accent().0
@@ -189,21 +293,29 @@ pub fn out_date() -> u32 {
 pub fn out_fg() -> u32 {
     accent().2
 }
-/// Обычный графитовый акцент, без цвета.
+/// Обычный графитовый акцент, без цвета; тема из файла считается таким же.
 pub fn plain() -> bool {
-    out_fg() != OUT_FG
+    out_fg() == OUT_TEXT
 }
 /// Тёмный ли пузырь своих сообщений: от этого зависит оттенок ссылок.
 pub fn out_dark() -> bool {
-    plain() && !light()
+    c(out_bg()).l < 0.62
 }
-/// Фон и текст включённой кнопки: на графитовом акценте она должна отличаться от выключенной.
+/// Фон и текст главной кнопки; цвет акцента или темы подставляется сам.
 pub fn on_colors() -> (u32, u32) {
-    if plain() { (ACCENT, ON_ACCENT) } else { (out_bg(), out_fg()) }
+    (ACCENT, ON_ACCENT)
 }
 /// Галочки прочитанного: голубые и на тёмном, и на светлом пузыре.
 pub fn read_tick() -> u32 {
-    if out_dark() { 0x5eb5f7 } else { 0x1b86e0 }
+    if crate::themes::on() && !night() {
+        READ_TICK
+    } else if !out_dark() {
+        0x1b86e0
+    } else if plain() {
+        0x5eb5f7
+    } else {
+        0xffffff
+    }
 }
 /// Цветной ли акцент: графит по умолчанию значки настроек не красит.
 pub fn tinted() -> bool {
@@ -211,7 +323,20 @@ pub fn tinted() -> bool {
 }
 /// Цвет упоминаний, хэштегов и карточек ссылок.
 pub fn link(outgoing: bool) -> u32 {
-    if light() || (outgoing && !out_dark()) { 0x1d5fbf } else { 0x7ab3ff }
+    if crate::themes::on() && !night() {
+        return if outgoing { LINK_OUT } else { LINK_IN };
+    }
+    if outgoing {
+        match (out_dark(), plain()) {
+            (false, _) => 0x1d5fbf,
+            (true, true) => 0x7ab3ff,
+            (true, false) => 0xffffff,
+        }
+    } else if light() {
+        0x1d5fbf
+    } else {
+        0x7ab3ff
+    }
 }
 /// Тёмный текст на светлом: значки непрочитанного и светлые акценты.
 pub const OUT_FG: u32 = 0x0d0e11;
@@ -234,8 +359,8 @@ pub const R_SELECTED: f32 = 13.0; // выбранный чат
 // Меню: то, чего нет в общих значениях выше.
 pub const MENU_EDGE: u32 = 0x3c3c3c; // кромка панели
 pub const MENU_LINE: u32 = 0x383838; // разделитель
-pub const MENU_TEXT: u32 = 0xe4e4e4;
-pub const MENU_HINT: u32 = 0x878787; // сочетания клавиш и стрелка подменю
+pub const MENU_TEXT: u32 = 0xe4e4e5;
+pub const MENU_HINT: u32 = 0x878788; // сочетания клавиш и стрелка подменю
 pub const R_MENU_ROW: f32 = 7.0;
 pub const MENU_ROW: f32 = 28.0; // шаг строк
 pub const R_BUTTON: f32 = 17.0;

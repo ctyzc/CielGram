@@ -119,6 +119,8 @@ def main():
         out += ["", rule, *owners, rule, text]
     out += ["", rule, "Inter font (SIL Open Font License 1.1)", rule,
             (ROOT / "assets" / "fonts" / "LICENSE.txt").read_text(encoding="utf-8").strip()]
+    out += ["", rule, "Liquid Glass colours from CielMusic (MIT)", rule,
+            (ROOT / "assets" / "themes" / "LICENSE-CielMusic.txt").read_text(encoding="utf-8").strip()]
     out += ["", rule, "NTgCalls: LICENSE", rule, (calls / "LICENSE").read_text(encoding="utf-8").strip()]
     out += ["", rule, "NTgCalls: third-party notices", rule, notices, ""]
     named = {o.split(" (")[0] for owners in texts.values() for o in owners}

@@ -9,7 +9,7 @@ use gpui_kit::{assets::IconName, prelude::FluentBuilder as _, *};
 use super::{Cielgram, mac};
 use crate::{
     calc::{self, Found},
-    extras::{self, Density, DoubleClick, IconSet, Look, Tone, Wallpaper},
+    extras::{self, Density, DoubleClick, IconSet, Wallpaper},
     lang::tr,
     model::{ChatKind, Cmd, Msg},
     rates,
@@ -93,6 +93,13 @@ pub(super) fn wallpaper() -> Option<Div> {
     let layer = div().absolute().top_0().left_0().size_full().rounded(px(theme::R_PANEL)).overflow_hidden();
     if let Some((top, bottom)) = gradient(now.wallpaper) {
         return Some(layer.bg(linear_gradient(180., linear_color_stop(c(top), 0.), linear_color_stop(c(bottom), 1.))));
+    }
+    // Фон из темы: пока не выбран свой.
+    if now.wallpaper == Wallpaper::Plain
+        && !theme::night()
+        && let Some(path) = crate::themes::background()
+    {
+        return Some(layer.child(img(path).size_full().rounded(px(theme::R_PANEL)).object_fit(ObjectFit::Cover)));
     }
     if now.wallpaper != Wallpaper::Picture || now.picture.is_empty() {
         return None;
@@ -328,9 +335,6 @@ impl Cielgram {
     fn shape_cards(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let now = extras::get();
         let sets = self.options("x-icons", now.icons, &[(IconSet::Thin, tr("Тонкие", "Thin")), (IconSet::Regular, tr("Обычные", "Regular")), (IconSet::Bold, tr("Жирные", "Bold"))], |e, v| e.icons = v, cx);
-        let tones = self.options("x-tone", now.tone, &[(Tone::Graphite, tr("Графит", "Graphite")), (Tone::Black, tr("Чёрный", "Black")), (Tone::Navy, tr("Тёмно-синий", "Navy"))], |e, v| e.tone = v, cx);
-        let looks = self.options("x-look", now.look, &[(Look::Dark, tr("Тёмная", "Dark")), (Look::Light, tr("Светлая", "Light")), (Look::System, tr("Как в Windows", "As in Windows"))], |e, v| e.look = v, cx);
-        let shade = (!theme::light()).then(|| choice(tr("Цвет окна", "Window colour"), tones));
         let mut papers = self.options(
             "x-paper",
             now.wallpaper,
@@ -340,7 +344,9 @@ impl Cielgram {
         );
         papers.push(pill(("x-picture", 0), tr("Своя картинка…", "Your picture…"), now.wallpaper == Wallpaper::Picture).on_click(cx.listener(|this, _, _, cx| this.pick_wallpaper(cx))));
         let densities = self.options("x-density", now.density, &[(Density::Compact, tr("Плотно", "Compact")), (Density::Normal, tr("Обычно", "Normal")), (Density::Roomy, tr("Просторно", "Roomy"))], |e, v| e.density = v, cx);
-        let [font_size, accent] = self.text_rows(cx);
+        let font_size = self.font_row(cx);
+        let themes = self.theme_rows(cx);
+        let accent = self.accent_rows(cx);
         // Образец: аватарка, пузырь и несколько значков с выбранными настройками.
         let sample = div()
             .px_3()
@@ -355,8 +361,10 @@ impl Cielgram {
             .into_any_element();
         vec![
             mac::card(vec![sample]).into_any_element(),
+            mac::section_title(tr("Темы", "Themes")).into_any_element(),
+            mac::card(themes).into_any_element(),
             mac::section_title(tr("Цвета и текст", "Colours and text")).into_any_element(),
-            mac::card([choice(tr("Тема", "Theme"), looks)].into_iter().chain(shade).chain([accent, font_size]).collect()).into_any_element(),
+            mac::card(accent.into_iter().chain([font_size]).collect()).into_any_element(),
             mac::section_title(tr("Фон переписки", "Chat background")).into_any_element(),
             mac::card(vec![choice(tr("Фон", "Background"), papers)]).into_any_element(),
             mac::section_title(tr("Список чатов", "Chat list")).into_any_element(),

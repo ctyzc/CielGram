@@ -1,4 +1,4 @@
-//! Настройки внешнего вида: язык, размер шрифта, цвет акцента. Шрифт и акцент показаны в «Кастомизации».
+//! Настройки внешнего вида: язык и размер шрифта (он показан в «Кастомизации»). Темы — в `themes`.
 
 use super::touch::Touch as _;
 use gpui_kit::{prelude::FluentBuilder as _, *};
@@ -28,8 +28,8 @@ impl Cielgram {
         mac::card(languages).into_any_element()
     }
 
-    /// Строки карточки: размер шрифта и цвет акцента.
-    pub(super) fn text_rows(&self, cx: &mut Context<Self>) -> [AnyElement; 2] {
+    /// Строка карточки: размер шрифта.
+    pub(super) fn font_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let sizes: Vec<_> = settings::FONT_SIZES
             .into_iter()
             .enumerate()
@@ -46,32 +46,14 @@ impl Cielgram {
                 }))
             })
             .collect();
-        let accents: Vec<_> = theme::ACCENTS
-            .into_iter()
-            .enumerate()
-            .map(|(i, (color, ..))| {
-                div()
-                    .id(("accent", i))
-                    .size(px(24.))
-                    .rounded_full()
-                    .cursor_pointer()
-                    .bg(c(color))
-                    .border_2()
-                    .border_color(c(if usize::from(settings::accent()) == i { theme::link(false) } else { theme::PANEL }))
-                    .ink(0x000000)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        settings::set_accent(i as u8);
-                        settings::save();
-                        this.refresh_list(false, false, cx);
-                        cx.notify();
-                    }))
-            })
-            .collect();
-        let row = |title: &str, line: Div| div().px_3().py_2().text_size(theme::text(theme::T_SETTING)).child(mac::spotted(title, div().child(title.to_string()))).child(line.mt_1()).into_any_element();
-        [
-            row(tr("Размер шрифта", "Font size"), div().flex().flex_wrap().gap_1().children(sizes)),
-            row(tr("Цвет акцента", "Accent colour"), div().flex().flex_wrap().gap_2().pt_1().children(accents)),
-        ]
+        let title = tr("Размер шрифта", "Font size");
+        div()
+            .px_3()
+            .py_2()
+            .text_size(theme::text(theme::T_SETTING))
+            .child(mac::spotted(title, div().child(title.to_string())))
+            .child(div().mt_1().flex().flex_wrap().gap_1().children(sizes))
+            .into_any_element()
     }
 }
 

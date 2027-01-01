@@ -788,6 +788,8 @@ pub enum Event {
     /// Черновики из Telegram.
     Drafts(Vec<(i64, String)>),
     Invite(Box<crate::find::Preview>),
+    /// Файл темы, полученный по ссылке `t.me/addtheme/…`.
+    ThemeFile { name: String, bytes: Vec<u8> },
     /// Наборы, избранное, недавние или сохранённые GIF изменились, возможно, на другом устройстве.
     StickersChanged,
     /// В этом сообщении меня упомянули; приходит перед ним самим.

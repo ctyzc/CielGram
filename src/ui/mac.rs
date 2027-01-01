@@ -202,7 +202,8 @@ impl Cielgram {
             .h(px(theme::TAB_BAR))
             .p(px(3.))
             .rounded_full()
-            .bg(Hsla { a: 0.985, ..c(theme::DIALOG_OVER) })
+            // У стекла этот цвет почти прозрачный, а сквозь панель не должно читаться то, что под ней.
+            .bg(if crate::themes::paper().is_some() { c(theme::MENU_BG) } else { Hsla { a: 0.985, ..c(theme::DIALOG_OVER) } })
             .border_1()
             .border_color(c(theme::BORDER))
             .occlude()
@@ -293,7 +294,9 @@ fn scrolled(id: &'static str, width: f32, content: Vec<AnyElement>, handle: Opti
         .items_center()
         .child(div().w_full().max_w(px(width + 32.)).flex_none().px_4().pt_3().pb_6().flex().flex_col().gap_2().children(content));
     let fade = linear_gradient(180., linear_color_stop(c(theme::BACKDROP), 0.), linear_color_stop(c(theme::BACKDROP).opacity(0.), 1.));
-    div().flex_1().min_h_0().relative().child(scroll).child(div().absolute().top_0().left_0().w_full().h(px(12.)).bg(fade))
+    // На градиенте стекла полоса сплошного цвета была бы видна.
+    let fade = crate::themes::paper().is_none().then(|| div().absolute().top_0().left_0().w_full().h(px(12.)).bg(fade));
+    div().flex_1().min_h_0().relative().child(scroll).children(fade)
 }
 
 /// Черта между строками карточки: с отступом от обоих краёв.
@@ -451,14 +454,12 @@ impl RenderOnce for Switch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let on = self.on;
         let v = motion::value("switch", f32::from(u8::from(on)), theme::SWITCH_MOVE, window, cx);
-        let track = match theme::plain() {
-            true => theme::SWITCH_ON,
-            false => theme::out_bg(),
-        };
+        // Цвет акцента или темы подставляется сам, см. `theme::shade`.
+        let track = theme::SWITCH_ON;
         // Как в Material: у выключенного рамка и маленькая ручка, у включённого — большая.
         if crate::extras::tweak(|t| t.material_switch) {
             let knob = 10. + 6. * v;
-            let ink = if on && !theme::plain() { theme::OUT_FG } else if on { theme::SWITCH_KNOB } else { theme::SUB };
+            let ink = if on { theme::SWITCH_KNOB } else { theme::SUB };
             return div()
                 .relative()
                 .w(px(40.))
@@ -477,7 +478,6 @@ impl RenderOnce for Switch {
             .rounded_full()
             .bg(c(theme::SWITCH_OFF))
             .child(div().absolute().top_0().left_0().size_full().rounded_full().bg(c(track)).opacity(v))
-            // Светлый акцент: белая ручка на нём не видна, берём тёмную.
             // Под нажатием ручка вытягивается к середине дорожки, как в macOS.
             .child(touch::live(move |look| {
                 let long = 4. * look.press.clamp(0., 1.);
@@ -488,7 +488,7 @@ impl RenderOnce for Switch {
                     .w(px(26. + long))
                     .h(px(16.))
                     .rounded_full()
-                    .bg(c(if on && !theme::plain() { theme::OUT_FG } else { theme::SWITCH_KNOB }))
+                    .bg(c(theme::SWITCH_KNOB))
                     .into_any_element()
             }))
     }
@@ -545,7 +545,7 @@ impl Slider {
                 set(slid(ev.position.x, track), window, cx);
             })
             .child(line(theme::SWITCH_OFF).w_full())
-            .child(line(if theme::plain() { theme::SWITCH_ON } else { theme::out_bg() }).w(relative(at)))
+            .child(line(theme::SWITCH_ON).w(relative(at)))
             .child(
                 // Ручка ездит по дорожке, укороченной на свою ширину.
                 div().absolute().top_0().left_0().h_full().w_full().pr(px(KNOB)).child(
