@@ -82,9 +82,11 @@ GPUI window (ui.rs)  --Cmd-->  network thread (tg/mod.rs)  --Telegram-->  server
 
 По-русски: списки строят только видимые строки; закрывающееся окно не принимает щелчки и клавиши; второй щелчок двойного не действует на соседнюю строку; перед необратимым спрашиваем; номера сообщений старой группы отрицательные.
 
+The “What's new” texts live in `src/news.rs`: when they change, add one to `ISSUE`, or nobody sees them.
+
 ## Demo mode / Демо-режим
 
-`CIEL_DEMO=1` starts with fake chats and messages and keeps its files in a temporary folder, never in the real data folder. Nothing is sent anywhere. Extra switches (`CIEL_DEMO_<NAME>=1`): `OPEN`, `MENU`, `CHATMENU`, `INFO`, `SETTINGS`, `LOOK`, `SEARCH`, `MEDIA`, `SHARED`, `PHOTO`, `DRAFT`, `AUDIO`, `GIF`, `AUTOGIF`, `PASTE`, `FILES`, `DOWNLOAD`, `FAIL`, `JUMP`, `FORWARD`, `KEPT`, `KEYS`, `QR`, `FORUM`, `EMOJI`, `ALBUM`, `POLLS`, `BOTS`, `STORIES`, `MANAGE`, `CHANNEL`, `BASIC`, `MIGRATED`, `HEAVY`, `REFUSE`, `SELF`, `EDGE`. `CIEL_DEMO=1 CIEL_DEMO_HEAVY=1 CIEL_DEMO_PERF=file` measures frame times on a large account.
+`CIEL_DEMO=1` starts with fake chats and messages and keeps its files in a temporary folder, never in the real data folder. Nothing is sent anywhere. Extra switches (`CIEL_DEMO_<NAME>=1`): `OPEN`, `MENU`, `CHATMENU`, `INFO`, `SETTINGS`, `LOOK`, `SEARCH`, `MEDIA`, `SHARED`, `PHOTO`, `DRAFT`, `AUDIO`, `GIF`, `AUTOGIF`, `PASTE`, `FILES`, `DOWNLOAD`, `FAIL`, `JUMP`, `FORWARD`, `KEPT`, `KEYS`, `QR`, `FORUM`, `EMOJI`, `ALBUM`, `POLLS`, `BOTS`, `STORIES`, `MANAGE`, `CHANNEL`, `BASIC`, `MIGRATED`, `HEAVY`, `REFUSE`, `SELF`, `EDGE`, `NEWS` (the “What's new” window). `CIEL_DEMO=1 CIEL_DEMO_HEAVY=1 CIEL_DEMO_PERF=file` measures frame times on a large account.
 
 ## Chat export / Экспорт чата
 
