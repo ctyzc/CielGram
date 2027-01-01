@@ -90,6 +90,8 @@ en.CloseToMove=CielGram is still running and holds its data folder. Quit it (als
 ru.CloseToMove=CielGram ещё работает и держит папку с данными. Закройте его (и значок в трее тоже) и запустите установку снова. Ничего не изменено.
 en.CloseFirst=CielGram is still running. Quit it (also from the tray icon), then try again.
 ru.CloseFirst=CielGram ещё работает. Закройте его (и значок в трее тоже), затем повторите.
+en.UpdateFailed=CielGram could not be updated. The previous version stays and will open now. Try the update again later.
+ru.UpdateFailed=Не удалось обновить CielGram. Прежняя версия осталась и сейчас откроется. Попробуйте обновить ещё раз позже.
 en.SetupRunning=CielGram is being installed or updated right now. Wait for it to finish, then try again.
 ru.SetupRunning=Сейчас идёт установка или обновление CielGram. Дождитесь окончания и повторите.
 
@@ -124,9 +126,53 @@ Filename: "{app}\CielGram.exe"; Description: "{cm:LaunchProgram,CielGram}"; Flag
 Filename: "{app}\CielGram.exe"; Flags: nowait; Check: IsUpdate
 
 [Code]
+var
+  // For the in-app update: where the program is, and whether the new files got there.
+  Home: String;
+  Installed: Boolean;
+
 function IsUpdate: Boolean;
 begin
   Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;
+
+function HasSwitch(Name: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to ParamCount do
+    if CompareText(ParamStr(I), Name) = 0 then
+      Result := True;
+end;
+
+// The in-app update shows no window. Copies up to build 18 start Setup with /SILENT, which
+// still draws a progress window: Setup then starts itself again with /VERYSILENT.
+function InitializeSetup: Boolean;
+var
+  I, Code: Integer;
+  Args, One: String;
+begin
+  Result := True;
+  if not IsUpdate or HasSwitch('/VERYSILENT') then
+    Exit;
+  Args := '/VERYSILENT';
+  for I := 1 to ParamCount do
+  begin
+    One := ParamStr(I);
+    // /SL5= is Setup's own note to itself.
+    if (CompareText(One, '/SILENT') <> 0) and (Pos('/SL5=', Uppercase(One)) <> 1) then
+      Args := Args + ' "' + One + '"';
+  end;
+  // If it does not start, this one goes on, with its window.
+  if Exec(ExpandConstant('{srcexe}'), Args, '', SW_SHOWNORMAL, ewNoWait, Code) then
+    Result := False
+  // Refused to start itself directly: cmd can, and answers whether it did.
+  else if Exec(ExpandConstant('{cmd}'), '/c "start "" "' + ExpandConstant('{srcexe}') + '" ' + Args + '"', '',
+    SW_HIDE, ewWaitUntilTerminated, Code) then
+    Result := Code <> 0;
+  if not Result then
+    Installed := True;
 end;
 
 // A running exe cannot be opened for writing. Uninstalling then would leave it behind.
@@ -278,6 +324,7 @@ var
   N, Tries: Integer;
 begin
   Result := '';
+  Home := ExpandConstant('{app}');
   Old := ExpandConstant('{#OldDataDir}');
   Data := ExpandConstant('{#DataDir}');
   if not DirExists(Old) then
@@ -409,6 +456,7 @@ begin
   // After the new files and shortcuts are there.
   if CurStep = ssPostInstall then
   begin
+    Installed := True;
     RemoveOld(ExpandConstant('{#LegacyDir}'));
     RemoveOld(ExpandConstant('{#PreviousDir}'));
   end;
@@ -458,3 +506,24 @@ begin
       MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
     DelTree(Data, True, True, True);
 end;
+
+// A silent update that failed says so and brings the old version back.
+procedure DeinitializeSetup;
+var
+  Exe: String;
+  Code: Integer;
+begin
+  if not IsUpdate or Installed or not HasSwitch('/VERYSILENT') then
+    Exit;
+  MsgBox(CustomMessage('UpdateFailed'), mbError, MB_OK);
+  Exe := Home + '\CielGram.exe';
+  if (Home = '') or not FileExists(Exe) then
+    Exe := ExpandConstant('{#DataDir}\CielGram.exe');
+  if not FileExists(Exe) then
+    Exe := ExpandConstant('{#OldDataDir}\cielgram.exe');
+  if not FileExists(Exe) then
+    Exe := PreviousExe;
+  if FileExists(Exe) then
+    Exec(Exe, '', ExtractFileDir(Exe), SW_SHOWNORMAL, ewNoWait, Code);
+end;
+
