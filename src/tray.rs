@@ -425,6 +425,34 @@ pub struct Note {
     pub silent: bool,
     /// Свой звук чата; `None` — обычный.
     pub tone: Option<i64>,
+    /// Можно ли ответить прямо из окошка и на что.
+    pub answer: Option<Answer>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Answer {
+    /// Сообщение из уведомления: до него чат считается прочитанным после ответа.
+    pub msg: i32,
+    /// Что цитировать: в группах само сообщение, в личном чате ничего.
+    pub to: Option<i32>,
+}
+
+/// Ответ, набранный в окошке уведомления.
+pub struct Replied {
+    pub account: u32,
+    pub chat: i64,
+    pub answer: Answer,
+    pub text: String,
+}
+
+static REPLIES: std::sync::LazyLock<(async_channel::Sender<Replied>, async_channel::Receiver<Replied>)> = std::sync::LazyLock::new(async_channel::unbounded);
+
+pub fn replies() -> async_channel::Receiver<Replied> {
+    REPLIES.1.clone()
+}
+
+pub fn replied(reply: Replied) {
+    let _ = REPLIES.0.try_send(reply);
 }
 
 static NOTES: std::sync::LazyLock<(async_channel::Sender<Note>, async_channel::Receiver<Note>)> = std::sync::LazyLock::new(async_channel::unbounded);
@@ -436,12 +464,15 @@ pub fn notes() -> async_channel::Receiver<Note> {
 
 /// Просит показать окошко уведомления.
 pub fn notify(chat: i64, title: &str, text: &str) {
-    post(Note { account: account(), chat, title: title.into(), sender: None, text: text.into(), silent: false, tone: None });
+    post(Note { account: account(), chat, title: title.into(), sender: None, text: text.into(), silent: false, tone: None, answer: None });
 }
 
 pub fn post(note: Note) {
-    let (title, sender, text) = crate::alerts::get().words(note.title, note.sender, note.text);
-    let _ = NOTES.0.try_send(Note { title, sender, text, ..note });
+    let alerts = crate::alerts::get();
+    // Не видно, на что отвечаешь, — не предлагаем.
+    let answer = note.answer.filter(|_| alerts.detail == crate::alerts::Detail::NameAndText);
+    let (title, sender, text) = alerts.words(note.title, note.sender, note.text);
+    let _ = NOTES.0.try_send(Note { title, sender, text, answer, ..note });
 }
 
 /// Щёлкнули по уведомлению: показываем окно и чат, о котором оно было.

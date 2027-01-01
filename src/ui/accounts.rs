@@ -88,6 +88,8 @@ type Saved = (Drafts, Drafts<(i64, i32)>);
 struct Watcher {
     id: u32,
     stopper: tg::Stopper,
+    /// Ответы из окошек уведомлений этого аккаунта.
+    say: tg::background::Replies,
     _events: Task<()>,
 }
 
@@ -107,6 +109,7 @@ pub struct Shell {
     /// Щелчок по уведомлению другого аккаунта: открыть этот чат, когда переключимся.
     opening: Option<(u32, i64)>,
     _clicks: Task<()>,
+    _replies: Task<()>,
     /// Ссылки `tg://` из браузера.
     _links: Task<()>,
     pub(super) lock: super::lock::Lock,
@@ -153,6 +156,14 @@ impl Shell {
                 }
             }
         });
+        let replies = crate::tray::replies();
+        let _replies = cx.spawn(async move |this, cx| {
+            while let Ok(reply) = replies.recv().await {
+                if this.update(cx, |this, cx| this.replied(reply, cx)).is_err() {
+                    break;
+                }
+            }
+        });
         let links = crate::shell_link::links();
         let _links = cx.spawn_in(window, async move |this, cx| {
             while let Ok(link) = links.recv().await {
@@ -182,9 +193,21 @@ impl Shell {
         }
         crate::appicon::apply();
         let lock = super::lock::Lock::new(window, cx);
-        let mut shell = Self { accounts, current, view: None, stopper: None, error: None, watchers: Vec::new(), unread, drafts: HashMap::new(), calls: HashMap::new(), opening: None, _clicks, _links, lock };
+        let mut shell = Self { accounts, current, view: None, stopper: None, error: None, watchers: Vec::new(), unread, drafts: HashMap::new(), calls: HashMap::new(), opening: None, _clicks, _replies, _links, lock };
         shell.open(current, window, cx);
         shell
+    }
+
+    /// Ответ из окошка: открытый аккаунт отправляет его сам, остальные — их тихие потоки.
+    fn replied(&mut self, reply: crate::tray::Replied, cx: &mut Context<Self>) {
+        let crate::tray::Replied { account, chat, answer, text } = reply;
+        if account == self.current {
+            if let Some((view, _)) = &self.view {
+                view.update(cx, |view, cx| view.reply_from_popup(chat, answer, text, cx));
+            }
+        } else if let Some(watcher) = self.watchers.iter().find(|w| w.id == account) {
+            let _ = watcher.say.send((chat, answer, text));
+        }
     }
 
     fn clicked(&mut self, account: u32, chat: i64, window: &mut Window, cx: &mut Context<Self>) {
@@ -278,7 +301,7 @@ impl Shell {
             if self.watchers.iter().any(|w| w.id == id) {
                 continue;
             }
-            let (events, stopper) = tg::background::watch(root.clone(), accounts::dir_of(&root, id));
+            let (events, say, stopper) = tg::background::watch(root.clone(), accounts::dir_of(&root, id));
             let task = cx.spawn(async move |this, cx| {
                 while let Ok(event) = events.recv().await {
                     if this.update(cx, |this, cx| this.heard(id, event, cx)).is_err() {
@@ -286,7 +309,7 @@ impl Shell {
                     }
                 }
             });
-            self.watchers.push(Watcher { id, stopper, _events: task });
+            self.watchers.push(Watcher { id, stopper, say, _events: task });
         }
     }
 
@@ -302,8 +325,12 @@ impl Shell {
                     let text = tr("Входящий звонок. Нажмите, чтобы переключиться", "Incoming call. Click to switch").to_string();
                     let (name, body) = crate::privacy::notification(crate::privacy::on(), name, text);
                     let account = self.accounts.list().iter().find(|a| a.id == id).map(title).unwrap_or_default();
-                    crate::tray::post(crate::tray::Note { account: id, chat: user, title: format!("{name} → {account}"), sender: None, text: body, silent: false, tone: None });
+                    crate::tray::post(crate::tray::Note { account: id, chat: user, title: format!("{name} → {account}"), sender: None, text: body, silent: false, tone: None, answer: None });
                 }
+            }
+            Watch::Unsent { id: chat_id, chat, error } => {
+                let text = tf!("Не отправлено: {error}", "Not sent: {error}");
+                crate::tray::post(crate::tray::Note { account: id, chat: chat_id, title: chat, sender: None, text, silent: true, tone: None, answer: None });
             }
             Watch::Missed { call } => {
                 self.calls.retain(|account, c| *account != id || !matches!(c, Call::Requested { peer, .. } if peer.id == call));
@@ -312,7 +339,7 @@ impl Shell {
                 self.unread.insert(id, count);
                 self.refresh(cx);
             }
-            Watch::Message { id: chat_id, chat, text, silent, tone } => {
+            Watch::Message { id: chat_id, chat, text, silent, tone, answer } => {
                 if !crate::alerts::get().other_accounts {
                     return;
                 }
@@ -322,7 +349,7 @@ impl Shell {
                 if crate::settings::notify() {
                     let (name, body) = crate::privacy::notification(crate::privacy::on(), chat, text);
                     let account = self.accounts.list().iter().find(|a| a.id == id).map(title).unwrap_or_default();
-                    crate::tray::post(crate::tray::Note { account: id, chat: chat_id, title: format!("{name} → {account}"), sender: None, text: body, silent, tone });
+                    crate::tray::post(crate::tray::Note { account: id, chat: chat_id, title: format!("{name} → {account}"), sender: None, text: body, silent, tone, answer: answer.filter(|_| !crate::privacy::on()) });
                 }
             }
         }
