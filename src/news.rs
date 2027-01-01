@@ -35,8 +35,8 @@ pub const ITEMS: &[Item] = &[
     Item {
         title: ("Темы как в Telegram", "Themes like in Telegram"),
         text: (
-            "Готовые карточки и свой цвет в «Кастомизации». Тему Telegram Desktop можно загрузить из файла, чата или по ссылке.",
-            "Ready-made cards and your own colour in “Appearance”. A Telegram Desktop theme can be loaded from a file, a chat or a link.",
+            "Готовые карточки, Liquid Glass из CielMusic и свой цвет в «Кастомизации». Тему Telegram Desktop можно загрузить из файла, чата или по ссылке.",
+            "Ready-made cards, Liquid Glass from CielMusic and your own colour in “Appearance”. A Telegram Desktop theme can be loaded from a file, a chat or a link.",
         ),
     },
 ];
