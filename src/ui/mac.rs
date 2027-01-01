@@ -811,7 +811,11 @@ pub(super) fn segment(id: &'static str, text: &str, on: bool) -> Stateful<Div> {
 
 /// Значок программы на экранах входа.
 pub(super) fn logo() -> Div {
-    static PICTURE: std::sync::LazyLock<std::sync::Arc<Image>> =
-        std::sync::LazyLock::new(|| std::sync::Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../../assets/icon.png").to_vec())));
-    div().size(px(88.)).flex_none().child(img(PICTURE.clone()).size_full())
+    static PICTURES: [std::sync::OnceLock<Option<std::sync::Arc<Image>>>; crate::appicon::LOOKS.len()] = [const { std::sync::OnceLock::new() }; crate::appicon::LOOKS.len()];
+    let look = crate::appicon::chosen();
+    let picture = PICTURES[look].get_or_init(|| {
+        let png = crate::appicon::png(&crate::appicon::picture(look, 256)?)?;
+        Some(std::sync::Arc::new(Image::from_bytes(ImageFormat::Png, png)))
+    });
+    div().size(px(88.)).flex_none().children(picture.clone().map(|p| img(p).size_full()))
 }

@@ -472,7 +472,8 @@ mod tests {
     fn the_icon_holds_the_picture_unchanged() {
         for count in [0, 3, 99] {
             unsafe {
-                let want = picture(tray_side(), count).unwrap();
+                let mut want = picture(tray_side(), count).unwrap();
+                crate::appicon::paint(&mut want, crate::appicon::chosen());
                 let side = want.width() as i32;
                 let icon = tray_icon(count).unwrap();
                 let mut parts: ICONINFO = std::mem::zeroed();

@@ -69,6 +69,7 @@ mod schedule;
 mod settings;
 mod shared;
 mod shell_link;
+mod shortcuts;
 mod retouch;
 mod sticker;
 mod stretch;

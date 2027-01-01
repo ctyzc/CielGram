@@ -136,7 +136,7 @@ pub struct Tweaks {
     pub web_wide: bool,
 
     /// Номер значка программы, см. `appicon`.
-    pub app_icon: u8,
+    pub icon_look: u8,
     pub hide_badge: bool,
     /// Скругление аватарок 0–23: 23 — круг. `None` — прежний выбор формы.
     pub avatar_radius: Option<u8>,
@@ -187,7 +187,7 @@ impl Default for Tweaks {
             web_android: false,
             web_tall: false,
             web_wide: false,
-            app_icon: 0,
+            icon_look: 0,
             hide_badge: false,
             avatar_radius: None,
             same_radius: false,
