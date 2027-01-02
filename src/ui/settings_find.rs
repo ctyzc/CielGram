@@ -214,7 +214,7 @@ pub(super) const ITEMS: &[Item] = &[
     item(CIEL, HERE, "Окно шире", "Wider window", "мини-приложения mini apps"),
 
     // Кастомизация
-    item(CUSTOM, HERE, "Тема", "Theme", "тёмная светлая ночная классика синяя чёрная графит аврора ciel dark light night tinted aurora"),
+    item(CUSTOM, HERE, "Тема", "Theme", "тёмная светлая ночная классика синяя чёрная графит ciel dark light night tinted"),
     item(CUSTOM, HERE, "Liquid Glass", "Liquid Glass", "стекло панели прозрачность macos glass эффект"),
     item(CUSTOM, HERE, "Загрузить тему из файла", "Load a theme from a file", "tdesktop палитра своя кастомная palette custom"),
     item(CUSTOM, HERE, "Светлая и тёмная как в Windows", "Light and dark as in Windows", "тема авто ночной режим"),
