@@ -1,7 +1,5 @@
 //! Какая это сборка. Номер ставит GitHub Actions: `CIEL_BUILD` — номер запуска.
 
-use crate::lang::tr;
-
 pub const NUMBER: &str = env!("CARGO_PKG_VERSION");
 
 /// Номер этой сборки; `None` у собранной не в GitHub Actions.
@@ -9,26 +7,26 @@ pub fn build() -> Option<u64> {
     option_env!("CIEL_BUILD").and_then(|n| n.trim().parse().ok())
 }
 
-/// Как показывать: «0.2.1 (сборка 17)».
+/// Что видно в программе: только версия.
 pub fn text() -> String {
-    written(build())
+    build().map_or_else(|| NUMBER.to_string(), of)
 }
 
-fn written(build: Option<u64>) -> String {
-    match build {
-        Some(n) => tf!("{} (сборка {})", "{} (build {})", NUMBER, n),
-        None => format!("{NUMBER} ({})", tr("собрана вручную", "local build")),
-    }
+/// Версия по номеру сборки, по цифрам: 19 — «0.1.9», 21 — «0.2.1», 100 — «1.0.0».
+/// Без номера (релиз или сборка на своём компьютере) — версия из `Cargo.toml`.
+/// Новее ли сборка, по-прежнему решает номер, а не эта запись.
+pub fn of(build: u64) -> String {
+    format!("{}.{}.{}", build / 100, build / 10 % 10, build % 10)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::of;
 
     #[test]
-    fn the_build_number_stands_beside_the_version() {
-        let text = written(Some(17));
-        assert!(text.starts_with(NUMBER) && text.contains("17"), "{text}");
-        assert!(written(None).starts_with(NUMBER));
+    fn the_version_is_read_from_the_build_number() {
+        for (build, version) in [(7, "0.0.7"), (19, "0.1.9"), (20, "0.2.0"), (21, "0.2.1"), (30, "0.3.0"), (100, "1.0.0")] {
+            assert_eq!(of(build), version);
+        }
     }
 }

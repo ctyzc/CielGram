@@ -26,6 +26,25 @@ pub struct Updates {
     news: Option<Release>,
     /// Строку с этим закрыли крестиком: до перезапуска молчим о нём.
     hidden: Option<Release>,
+    /// Нажали «Не сейчас»: большое окно уезжает влево вверх.
+    leaving: Option<Instant>,
+}
+
+/// От этой версии уже отмахнулись: большое окно само больше не выходит, о ней
+/// напоминает строка. Одна на все аккаунты, до перезапуска.
+static DISMISSED: Mutex<Option<Release>> = Mutex::new(None);
+
+/// Сколько окно уезжает.
+const LEAVE: Duration = Duration::from_millis(280);
+
+fn dismissed(release: &Release) -> bool {
+    DISMISSED.lock().is_ok_and(|d| d.as_ref() == Some(release))
+}
+
+fn dismiss(release: Option<Release>) {
+    if let Ok(mut d) = DISMISSED.lock() {
+        *d = release;
+    }
 }
 
 /// Что ответил GitHub в последний раз. Окон и аккаунтов бывает несколько, спрашивает одно.
@@ -57,7 +76,7 @@ impl Updates {
             }
         })
         .detach();
-        Self { state: State::Idle, news: None, hidden: None }
+        Self { state: State::Idle, news: None, hidden: None, leaving: None }
     }
 
     /// `asked`: нажали кнопку, тогда показываем и «обновлений нет», и ошибки.
@@ -89,9 +108,13 @@ impl Updates {
                     this.news = found.clone();
                 }
                 match found {
-                    Ok(Some(release)) if asked => this.state = State::Available(release),
-                    // Нашли сами: карточка не выскакивает, хватает строки. Открытая показывает свежее.
+                    Ok(Some(release)) if asked => {
+                        dismiss(None);
+                        this.state = State::Available(release);
+                    }
+                    // Нашли сами и впервые: большое окно. После «Не сейчас» хватает строки.
                     Ok(Some(release)) if matches!(this.state, State::Available(_)) => this.state = State::Available(release),
+                    Ok(Some(release)) if !dismissed(&release) && matches!(this.state, State::Idle | State::UpToDate) => this.state = State::Available(release),
                     Ok(Some(_)) => {}
                     Ok(None) if asked => this.state = State::UpToDate,
                     Err(e) if asked => this.state = State::Failed(format!("{e:#}")),
@@ -104,9 +127,10 @@ impl Updates {
         .detach();
     }
 
-    /// Заголовок строки «вышла новая»; `None` — показывать нечего.
+    /// Заголовок строки «вышла новая»; `None` — показывать нечего. Строка появляется,
+    /// только когда от большого окна уже отмахнулись.
     pub fn news(&self) -> Option<String> {
-        let release = self.news.as_ref().filter(|r| self.hidden.as_ref() != Some(*r))?;
+        let release = self.news.as_ref().filter(|r| self.hidden.as_ref() != Some(*r) && dismissed(r))?;
         Some(title(release))
     }
 
@@ -134,8 +158,10 @@ impl Updates {
         let release = release.clone();
         let Some(dir) = update::installed_dir() else {
             crate::desktop::open_url(cx, &release.page());
+            self.later(cx);
             return;
         };
+        dismiss(Some(release.clone()));
         let done = Arc::new(AtomicU64::new(0));
         self.state = State::Downloading(release.clone(), done.clone());
         cx.notify();
@@ -174,6 +200,29 @@ impl Updates {
     fn close(&mut self, cx: &mut Context<Self>) {
         self.state = State::Idle;
         cx.notify();
+    }
+
+    /// «Не сейчас»: окно уезжает влево вверх, и на его месте появляется строка.
+    fn later(&mut self, cx: &mut Context<Self>) {
+        let State::Available(release) = &self.state else { return };
+        if self.leaving.is_some() {
+            return;
+        }
+        let release = release.clone();
+        self.leaving = Some(Instant::now());
+        cx.notify();
+        let wait = if cx.reduce_motion() { Duration::ZERO } else { LEAVE };
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |this, cx| {
+                dismiss(Some(release));
+                this.leaving = None;
+                this.state = State::Idle;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 }
 
@@ -220,19 +269,31 @@ fn button(id: &'static str, label: &str, main: bool, cx: &mut Context<Updates>, 
 }
 
 impl Render for Updates {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (title, hint) = match &self.state {
-            State::Idle => return div().into_any_element(),
-            State::Checking => (tr("Проверяю обновления…", "Checking for updates…").to_string(), String::new()),
-            State::UpToDate => (tr("Обновлений нет", "No updates").to_string(), tf!("У вас версия {}", "You have version {}", crate::version::text())),
-            State::Available(r) => (
-                title(r),
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let State::Available(r) = &self.state {
+            // В другом аккаунте от этой версии уже отмахнулись.
+            if self.leaving.is_none() && dismissed(r) {
+                return div().into_any_element();
+            }
+            let gone = self.leaving.map_or(0., |at| {
+                window.request_animation_frame();
+                (at.elapsed().as_secs_f32() / LEAVE.as_secs_f32()).min(1.)
+            });
+            let title = title(r);
+            let hint =
                 if update::installed_dir().is_some() {
                     tf!("У вас {}. Программа закроется, обновится и откроется снова.", "You have {}. The program will close, update and open again.", crate::version::text())
                 } else {
                     tf!("У вас {}. Эта копия запущена без установки, скачайте новую со страницы релиза.", "You have {}. This copy runs without installation, download the new one from the release page.", crate::version::text())
-                },
-            ),
+                };
+            let go = if update::installed_dir().is_some() { tr("Обновить и перезагрузить", "Update and restart") } else { tr("Открыть страницу", "Open page") };
+            return crate::ui::fresh::offer(title, hint, go, gone, window, cx, Self::install, Self::later);
+        }
+        let (title, hint) = match &self.state {
+            State::Idle => return div().into_any_element(),
+            State::Checking => (tr("Проверяю обновления…", "Checking for updates…").to_string(), String::new()),
+            State::UpToDate => (tr("Обновлений нет", "No updates").to_string(), tf!("У вас версия {}", "You have version {}", crate::version::text())),
+            State::Available(_) => return div().into_any_element(),
             State::Downloading(r, done) => (
                 tf!("Скачиваю версию {}", "Downloading version {}", r.version),
                 progress(done.load(Ordering::Relaxed), r.size),
@@ -244,13 +305,6 @@ impl Render for Updates {
             _ => None,
         };
         let buttons = match &self.state {
-            State::Available(_) => {
-                let label = if update::installed_dir().is_some() { tr("Обновить", "Update") } else { tr("Открыть страницу", "Open page") };
-                vec![
-                    button("update-go", label, true, cx, Self::install).into_any_element(),
-                    button("update-later", tr("Позже", "Later"), false, cx, Self::close).into_any_element(),
-                ]
-            }
             State::UpToDate | State::Failed(_) => vec![button("update-close", tr("Закрыть", "Close"), false, cx, Self::close).into_any_element()],
             _ => Vec::new(),
         };

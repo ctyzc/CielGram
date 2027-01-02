@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Номер нынешних текстов.
-pub const ISSUE: u32 = 3;
+pub const ISSUE: u32 = 4;
 /// Где лежит номер последних показанных.
 const FILE: &str = "news.txt";
 
@@ -19,22 +19,22 @@ pub struct Item {
 
 pub const ITEMS: &[Item] = &[
     Item {
-        title: ("Liquid Glass во всём интерфейсе", "Liquid Glass across the whole app"),
+        title: ("Новое окно обновления", "A new update window"),
         text: (
-            "Выключается в «Кастомизации». Прежняя цветная тема теперь называется «Аврора».",
-            "Turn it off in “Customisation”. The old colour theme is now called “Aurora”.",
+            "О новой версии сначала скажет большое окно. После «Не сейчас» останется строка над чатами.",
+            "A big window tells you about a new version first. After “Not now” a line stays above the chats.",
         ),
     },
     Item {
-        title: ("Стекло больше не тормозит", "Glass no longer lags"),
-        text: ("Liquid Glass стал быстрее в виртуалке.", "Liquid Glass is now faster in a virtual machine."),
+        title: ("Настройки без лишнего", "Tidier settings"),
+        text: (
+            "Строки об обновлении там больше нет, а курсор в поиске не налезает на подсказку.",
+            "The update line is gone from there, and the search cursor no longer covers the hint.",
+        ),
     },
     Item {
-        title: ("Группы и чаты", "Groups and chats"),
-        text: (
-            "Группы с темами открываются на «Все». Щелчок по открытому чату листает вниз.",
-            "Groups with topics open on “All”. A click on the open chat scrolls down.",
-        ),
+        title: ("Только версия", "Just the version"),
+        text: ("Номера сборки больше нигде не видно.", "The build number is not shown anywhere now."),
     },
 ];
 
