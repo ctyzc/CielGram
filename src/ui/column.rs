@@ -81,14 +81,15 @@ impl Cielgram {
             .relative()
             .flex()
             .items_center()
-            .pl(px(26.))
+            // Курсор пустого поля стоит чуть левее подсказки, а не на её первой букве.
+            .pl(px(27.))
             .pr(px(26.))
             .rounded_full()
             .bg(c(theme::SEARCH_BG))
             .border_1()
             .border_color(c(theme::BORDER))
             .text_size(theme::text(theme::T_BODY))
-            .child(div().flex_1().min_w_0().child(Input::new(input).appearance(false).bordered(false)))
+            .child(div().flex_1().min_w_0().child(Input::new(input).appearance(false).bordered(false).px_0()))
             .child(
                 div()
                     .absolute()

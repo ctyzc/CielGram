@@ -6,7 +6,7 @@ mod options;
 mod shot;
 mod safety;
 mod folders;
-mod fresh;
+pub(crate) mod fresh;
 mod lock;
 mod album;
 mod alerts;
@@ -3894,7 +3894,8 @@ impl Cielgram {
                 }
             });
         let sidebar = sidebar
-            .children(self.update_bar(cx))
+            // В настройках строки нет: там она только мешает.
+            .children((!in_settings).then(|| self.update_bar(cx)).flatten())
             .child(motion::enter(body, ("sidebar", side), theme::TAB, move |el, t| el.opacity(if still { 1.0 } else { t })))
             .child(self.bottom_bar(cx));
 
