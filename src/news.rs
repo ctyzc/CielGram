@@ -33,8 +33,11 @@ pub const ITEMS: &[Item] = &[
         ),
     },
     Item {
-        title: ("Только версия", "Just the version"),
-        text: ("Номера сборки больше нигде не видно.", "The build number is not shown anywhere now."),
+        title: ("Тема Ciel", "The Ciel theme"),
+        text: (
+            "Это бывшая «Аврора», Liquid Glass при ней включён всегда.",
+            "It used to be “Aurora”, and Liquid Glass is always on with it.",
+        ),
     },
 ];
 

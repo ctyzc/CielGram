@@ -184,7 +184,8 @@ pub fn load(dir: &Path) {
 
 /// Включены ли стеклянные панели; спрашивает каждая панель при каждой отрисовке.
 pub fn glass() -> bool {
-    GLASS.load(Ordering::Relaxed)
+    // Тема Ciel без стекла не бывает; сам выключатель при этом не трогается.
+    GLASS.load(Ordering::Relaxed) || crate::themes::paper().is_some()
 }
 
 pub fn get() -> Extras {
