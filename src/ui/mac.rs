@@ -106,7 +106,7 @@ pub(super) fn dock(stack: Div, feed: Entity<FeedState>) -> Div {
     if !extras::glass() {
         return stack.flex_none();
     }
-    // У «Авроры» фон внизу темнее, чем сверху: гаснуть надо в него.
+    // У темы Ciel фон внизу темнее, чем сверху: гаснуть надо в него.
     let back = match crate::themes::paper() {
         Some(paper) => {
             let [r, g, b] = paper.at(0.6, 0.95);
